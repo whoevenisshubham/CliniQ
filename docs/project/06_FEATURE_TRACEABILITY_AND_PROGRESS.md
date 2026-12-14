@@ -1,7 +1,7 @@
 # 06 — CLINIQ+ V2 Feature Traceability & Execution Progress
 
-**Last Updated:** 2026-12-14 (M2 Complete — Flagship Live Consultation Engine)
-**Current Branch:** `codex/v2-containment` (`6517f85` + M2 commit)
+**Last Updated:** 2026-12-14 (M3 Complete — Full CliniQ+ Frontend Restoration & Realtime Clinic Command Center)
+**Current Branch:** `codex/v2-containment` (`b8f3d4e` + M3 commit)
 **Canonical Plan:** [00_MASTER_PROJECT_PLAN.md](00_MASTER_PROJECT_PLAN.md)
 **Runbook & Prompts:** [05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md](05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md)
 
@@ -14,7 +14,7 @@
 | **M0 — Baseline & Architecture Lock** | **DONE** | Full audit of CliniQ `codex/v2-containment` (`7818207`), `origin/main` (`d2fadb6`), and MediFlow (`047d466`); created `AGENTS.md` and `docs/project/00..06`; zero `src/` or `supabase/` edits | `npm run typecheck` (exit 0), `npm run build` (exit 0, `46/46` static pages) |
 | **M1 — Backend Foundation & API Restoration** | **DONE** | Installed `zod`; added additive migrations `202612140001_unblock_and_upgrades.sql` & `202612140002_rich_portfolio_seed.sql` + `scripts/seed-rich-demo.mjs` (`seed:demo`); removed artificial 1-shot lockouts in speech/AI/OCR while preserving bounds; added `queue-broadcast.ts` + `GET /api/queue/stream`; unblocked & implemented all 23 contained routes + `GET /api/doctor/overview` + `GET /api/billing` | `npm run typecheck` & `npm run build` verified after final edits (live DB/provider runtime pending `.env.local`) |
 | **M2 — Flagship Live Consultation Engine** | **DONE** | Applied M1 preflight fixes (`admin/users` `care_relationships`, `emr` `unlocked_fields` & `expected_revision`, `consultations` error checks, `patient-bot` fallback logging); ported MediFlow domain logic (`delta-prompt`, `merge`, `safety-rules`, `follow-up`); added `GET /api/icd/search` + `ICD10Search`, `POST /api/stt/token`, `POST /api/transcripts/upsert`, `useScribeStream`, `POST /api/consultations/[id]/agents/stream`, `POST /api/clinical/[id]/approve`, `AgentPipelineStrip`, `ClinicalRadar`, `RevisionDiffDrawer`; upgraded `ActiveConsultationClient`, `LiveTranscriptPanel`, `PatientSummaryPanel` (TTS), and `/consultations` doctor view | `npm run typecheck` (exit 0), `npm run build` (exit 0, `51/51` pages compiled; live STT/AI/DB runtime pending `.env.local`) |
-| **M3 — Full CliniQ+ Frontend Restoration** | **PENDING** | Retire `RoleHome` / `WorkspaceAdministration` / `/receptionist` redirect; restore all 18+ CliniQ+ screens; eliminate `MOCK_*` arrays; wire `useClinicRealtime` | Pending M3 execution |
+| **M3 — Full CliniQ+ Frontend Restoration** | **DONE** | Closed all M2 preflight conditions (`approve` hashAuditEntry + `sequence_no`, `emr` `RevisionDiffEntry`, `ActiveConsultationClient` responsive grid + `revision`/`field_provenance`, `transcripts/upsert` `updated_by`, `useScribeStream` WebM guard & `onclose` fallback); created `useClinicRealtime.ts` (Broadcast + `/api/queue/stream` SSE); retired `RoleHomePage` / `WorkspaceAdministration` / redirects across Doctor, Billing, Receptionist, Patient (6 screens), Admin (6 screens), and Research (4 views); restored `origin/main` `SafetyAlertsClient` & `ResearchDashboardClient`; removed all `MOCK_*` arrays; updated `AppSidebar` and added collapsible Quick Synthetic Demo Sign-In on `/login` | `npm run typecheck` (exit 0), `npm run build` (exit 0, `51/51` pages), grep confirms zero `MOCK_` constants or stub renders on primary role routes |
 | **M4 — Distinctive Product Differentiators** | **PENDING** | `PatientDigitalTwin` (`FlashbackCard` + `FamilyHealthGraph` + Recharts), `ClinicalCommandPalette` (`Cmd+K` + Jan Aushadhi -> Billing), QR-verified A4 Rx + `/verify/[hash]`, Hybrid RAG + `DocumentJumpPreview` PDF page jump | Pending M4 execution |
 | **M5 — Integration, Polish & Presentation** | **PENDING** | Dark/light theme contrast & `<1024px` responsive QA, `.env.example` audit, portfolio `README.md`, targeted walkthrough | Pending M5 execution |
 
@@ -58,21 +58,24 @@
 - **M1 Pre-flight Fixes:** Verified `admin/users` patient `care_relationships` grant, `consultations/[id]/emr` `unlocked_fields` + `expected_revision` 409 conflict guard + error checking, `consultations` insert error checking, and `patient-bot` `ragRes.error` logging + scoped fallback.
 - **TypeScript & Production Build:** Ran `npm run typecheck` (`exit 0`) and `npm run build` (`exit 0`, `51/51` static pages compiled with Next `16.1.6 --webpack`), verifying all new API routes (`/api/stt/token`, `/api/transcripts/upsert`, `/api/icd/search`, `/api/consultations/[id]/agents/stream`, `/api/clinical/[id]/approve`) and client components cleanly.
 
-### 3.3 Unverified / Credential-Gated Runtime Dependencies
-- **Live External Providers (Credential-Gated):** `.env.local` is absent locally. Live Deepgram Nova-3 ephemeral key minting (`/api/stt/token`) + streaming, Groq `llama-3.3-70b-versatile` SSE delta extraction/translation, Groq `llama-4-scout` Vision OCR, and live Supabase RPC/DB persistence have **NOT** been executed against live endpoints yet.
+### 3.3 Directly Verified in M3
+- **M2 Condition Closures:** Verified `approve/route.ts` `hashAuditEntry` + `sequence_no` + `workspace_id`, `consultations/[id]/emr` `RevisionDiffEntry` items, `RevisionDiffDrawer` defensive `diff.field`, `ActiveConsultationClient` `json.emr`/`json.draft` parsing + responsive `<1024px` stack, `transcripts/upsert` `updated_by`, and `useScribeStream` `MediaRecorder.isTypeSupported("audio/webm")` + `ws.onclose` chunked fallback.
+- **Zero Mocks / Zero Stub Routes:** Verified via `Select-String` that zero `MOCK_` constants remain in `src/components/**/*.tsx` and zero `RoleHomePage`, `WorkspaceAdministration`, `AdministrationPage`, or `ResearchPage` stub renders remain on primary role routes.
+- **TypeScript & Production Build:** Ran `npm run typecheck` (`exit 0`) and `npm run build` (`exit 0`, `51/51` static pages compiled with Next `16.1.6 --webpack`).
+
+### 3.4 Unverified / Credential-Gated Runtime Dependencies
+- **Live External Providers (Credential-Gated):** `.env.local` is absent locally. Live Deepgram Nova-3 WS streaming/tokens, Groq `llama-3.3-70b-versatile` extraction/translation, Groq `llama-4-scout` Vision OCR, and live Supabase RPC/DB persistence & Realtime Broadcast have **NOT** been executed against live endpoints yet.
 - **Database Execution:** Additive migrations (`202612140001`, `202612140002`) and `scripts/seed-rich-demo.mjs` remain ready for live Supabase application once `.env.local` and Supabase credentials are supplied.
-- **Runtime UI Walkthrough:** Live mic streaming, bidirectional UI interactions, restored M3 CliniQ+ screens, and M4 differentiators await M3–M5 execution.
 
 ---
 
-## 4. Active Blockers & Technical Constraints (Entering M3)
+## 4. Active Blockers & Technical Constraints (Entering M4)
 
-1. **Missing `.env.local` for Live Provider / DB Runtime Tests:** Builds and typechecks pass without it, and both STT and SSE routes degrade cleanly when credentials are absent, but live DB seeding and STT/AI smoke tests require `.env.local`.
-2. **Bypassed CliniQ+ Role Screens (`M3` Scope):** M2 restored `ActiveConsultationClient` for doctors on `/consultations`; M3 will retire `RoleHome`, `WorkspaceAdministration`, and the `/receptionist` redirect across the remaining 17+ CliniQ+ role pages.
-3. **Missing `qrcode` Dependencies in `package.json`:** `zod` installed in M1; `qrcode` + `@types/qrcode` remain for M4.
+1. **Missing `.env.local` for Live Provider / DB Runtime Tests:** Builds and typechecks pass without it, and UI/API layers degrade gracefully when keys are absent, but live DB seeding and STT/AI/Realtime smoke tests require `.env.local`.
+2. **Missing `qrcode` Dependencies in `package.json`:** `zod` installed in M1; `qrcode` + `@types/qrcode` remain for M4 (`/verify/[hash]` QR prescriptions).
 
 ---
 
 ## 5. Immediate Next Action
 
-Execute **Milestone 3 (M3 — Full CliniQ+ Frontend Restoration & Real-Time Operational Sync)** using the `/goal` prompt in [05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md](05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md).
+Execute **Milestone 4 (M4 — Distinctive Product Differentiators: `PatientDigitalTwin`, `Cmd+K` Command Palette, QR Prescriptions `/verify/[hash]`, Hybrid RAG + PDF Page Jump)** using the `/goal` prompt in [05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md](05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md).

@@ -360,7 +360,13 @@ export function useScribeStream(options: UseScribeStreamOptions) {
             setIsConnecting(false);
             setState((prev) => ({ ...prev, is_recording: true, error: null }));
 
-            const rec = new MediaRecorder(stream, { mimeType: "audio/webm" });
+            const wsMimeType = MediaRecorder.isTypeSupported("audio/webm")
+              ? "audio/webm"
+              : undefined;
+            const rec = new MediaRecorder(
+              stream,
+              wsMimeType ? { mimeType: wsMimeType } : undefined
+            );
             recorderRef.current = rec;
             rec.ondataavailable = (event) => {
               if (event.data.size > 0 && ws.readyState === WebSocket.OPEN) {
@@ -374,6 +380,25 @@ export function useScribeStream(options: UseScribeStreamOptions) {
               }
             }, 8000);
             resolve(true);
+          };
+
+          ws.onclose = () => {
+            if (keepAliveTimerRef.current) {
+              clearInterval(keepAliveTimerRef.current);
+              keepAliveTimerRef.current = null;
+            }
+            // If direct WS drops unexpectedly while mic stream is still active, degrade to chunked fallback
+            if (settled && streamRef.current && streamRef.current.active && wsRef.current === ws) {
+              wsRef.current = null;
+              if (recorderRef.current && recorderRef.current.state !== "inactive") {
+                try {
+                  recorderRef.current.stop();
+                } catch {
+                  // Ignore
+                }
+              }
+              void startChunkedFallback(streamRef.current, tokenData.chunkIntervalMs ?? 2500);
+            }
           };
 
           ws.onmessage = (msg) => {

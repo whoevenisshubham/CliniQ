@@ -1,244 +1,67 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ClipboardList, Search, Filter, FileText, Calendar, Clock,
   User, Stethoscope, Pill, FlaskConical, Activity, ChevronRight,
   ChevronDown, ChevronUp, AlertTriangle, CheckCircle2, Download,
-  Printer, Eye, X, Heart, Thermometer, Droplets, Wind
+  Printer, Eye, X, Heart, Thermometer, Droplets, Wind, Loader2, RefreshCw
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn, formatDate, getInitials } from "@/lib/utils";
 
-// ─── Comprehensive EMR Mock Data ─────────────────────────────────────────────
+interface EMRRecord {
+  id: string;
+  consultation_id: string;
+  patient_name: string;
+  patient_age: number;
+  patient_gender: string;
+  patient_id: string;
+  doctor_name: string;
+  date: string;
+  consultation_type: "general" | "followup" | "emergency";
+  status: "completed" | "in-review" | "draft";
+  chief_complaint: string;
+  vitals: {
+    bp_systolic?: number;
+    bp_diastolic?: number;
+    heart_rate?: number;
+    temperature?: number;
+    spo2?: number;
+    weight?: number;
+    height?: number;
+    respiratory_rate?: number;
+  };
+  symptoms: string[];
+  diagnosis: string[];
+  icd_codes: Array<{ code: string; description: string; confidence: number }>;
+  medications: Array<{ name: string; dosage: string; frequency: string; duration: string; route: string }>;
+  lab_tests_ordered: string[];
+  physical_examination: string;
+  clinical_summary: string;
+  gap_prompts: string[];
+  missing_fields: string[];
+}
 
-const MOCK_EMR_RECORDS = [
-  {
-    id: "emr-001",
-    consultation_id: "c-001",
-    patient_name: "Priya Sharma",
-    patient_age: 45,
-    patient_gender: "F",
-    patient_id: "p-001",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-24",
-    consultation_type: "followup" as const,
-    status: "completed" as const,
-    chief_complaint: "Uncontrolled blood sugar levels, fatigue, increased thirst",
-    vitals: {
-      bp_systolic: 148, bp_diastolic: 92,
-      heart_rate: 88, temperature: 98.4,
-      spo2: 97, weight: 72, height: 162,
-      respiratory_rate: 18,
-    },
-    symptoms: ["Polyuria", "Polydipsia", "Fatigue", "Blurred vision", "Tingling in feet"],
-    diagnosis: ["Uncontrolled Type 2 Diabetes Mellitus", "Essential Hypertension - Stage 2"],
-    icd_codes: [
-      { code: "E11.65", description: "Type 2 DM with hyperglycemia", confidence: 95 },
-      { code: "I10", description: "Essential hypertension", confidence: 92 },
-      { code: "E11.40", description: "Type 2 DM with diabetic neuropathy", confidence: 78 },
-    ],
-    medications: [
-      { name: "Metformin", dosage: "1000mg", frequency: "Twice daily", duration: "Ongoing", route: "Oral" },
-      { name: "Glimepiride", dosage: "2mg", frequency: "Once daily (morning)", duration: "Ongoing", route: "Oral" },
-      { name: "Telmisartan", dosage: "40mg", frequency: "Once daily", duration: "Ongoing", route: "Oral" },
-      { name: "Atorvastatin", dosage: "10mg", frequency: "Once daily (night)", duration: "3 months", route: "Oral" },
-    ],
-    lab_tests_ordered: ["HbA1c", "Fasting lipid profile", "Serum creatinine", "Urine microalbumin", "Fundoscopy"],
-    physical_examination: "General: Conscious, oriented. Obese (BMI 27.4). Skin: Acanthosis nigricans on neck. CVS: S1S2 normal, no murmur. RS: Bilateral clear. Abdomen: Soft, non-tender. CNS: Decreased sensation in bilateral feet (monofilament test). Pedal pulses: Present bilaterally.",
-    clinical_summary: "45F with uncontrolled T2DM (last HbA1c 9.2%) and Stage 2 HTN. Started on dual OHA + statin. Suspected early diabetic peripheral neuropathy — monofilament test abnormal. Advised strict diet, exercise, and foot care. Review in 4 weeks with labs.",
-    gap_prompts: [],
-    missing_fields: [],
-  },
-  {
-    id: "emr-002",
-    consultation_id: "c-002",
-    patient_name: "Ramesh Patel",
-    patient_age: 62,
-    patient_gender: "M",
-    patient_id: "p-002",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-24",
-    consultation_type: "general" as const,
-    status: "completed" as const,
-    chief_complaint: "Chest pain on exertion, breathlessness on climbing stairs",
-    vitals: {
-      bp_systolic: 138, bp_diastolic: 88,
-      heart_rate: 96, temperature: 98.2,
-      spo2: 94, weight: 78, height: 170,
-      respiratory_rate: 22,
-    },
-    symptoms: ["Exertional chest pain", "Dyspnea on exertion", "Orthopnea", "Ankle swelling (bilateral)"],
-    diagnosis: ["Acute exacerbation of chronic stable angina", "Bilateral pedal edema — R/O decompensated CHF"],
-    icd_codes: [
-      { code: "I20.9", description: "Angina pectoris, unspecified", confidence: 88 },
-      { code: "I50.9", description: "Heart failure, unspecified", confidence: 72 },
-      { code: "E78.5", description: "Hyperlipidemia, unspecified", confidence: 85 },
-    ],
-    medications: [
-      { name: "Isosorbide Mononitrate", dosage: "20mg", frequency: "Twice daily", duration: "Ongoing", route: "Oral" },
-      { name: "Aspirin", dosage: "75mg", frequency: "Once daily", duration: "Ongoing", route: "Oral" },
-      { name: "Atorvastatin", dosage: "40mg", frequency: "Once daily (night)", duration: "Ongoing", route: "Oral" },
-      { name: "Furosemide", dosage: "40mg", frequency: "Once daily (morning)", duration: "2 weeks", route: "Oral" },
-      { name: "Metoprolol", dosage: "25mg", frequency: "Twice daily", duration: "Ongoing", route: "Oral" },
-    ],
-    lab_tests_ordered: ["2D Echo", "Troponin I", "BNP", "ECG", "Lipid profile", "Renal function test"],
-    physical_examination: "General: Anxious, mild respiratory distress at rest. CVS: S1S2 present, S3 gallop heard, no murmur. JVP raised (6cm). RS: Bilateral basal crepitations. Abdomen: Soft, tender hepatomegaly (2cm BCM). Extremities: Bilateral pitting pedal edema (grade 2).",
-    clinical_summary: "62M known case of CAD presenting with worsening angina and features suggestive of early CHF. S3 gallop + raised JVP + basal crepitations. Started diuretic. 2D Echo and cardiac enzymes ordered urgently. If troponin positive, cardiology referral for catheterization.",
-    gap_prompts: ["Consider NT-proBNP for heart failure staging"],
-    missing_fields: [],
-  },
-  {
-    id: "emr-003",
-    consultation_id: "c-003",
-    patient_name: "Anita Verma",
-    patient_age: 34,
-    patient_gender: "F",
-    patient_id: "p-003",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-18",
-    consultation_type: "general" as const,
-    status: "completed" as const,
-    chief_complaint: "Fever, body ache, and headache for 3 days",
-    vitals: {
-      bp_systolic: 118, bp_diastolic: 76,
-      heart_rate: 102, temperature: 101.8,
-      spo2: 98, weight: 58, height: 158,
-      respiratory_rate: 20,
-    },
-    symptoms: ["High-grade fever with chills", "Myalgia", "Frontal headache", "Nausea", "Loss of appetite"],
-    diagnosis: ["Acute febrile illness — likely viral", "R/O Dengue fever"],
-    icd_codes: [
-      { code: "R50.9", description: "Fever, unspecified", confidence: 96 },
-      { code: "A90", description: "Dengue fever (classical dengue)", confidence: 65 },
-      { code: "M79.10", description: "Myalgia, unspecified", confidence: 82 },
-    ],
-    medications: [
-      { name: "Paracetamol", dosage: "650mg", frequency: "Three times daily (SOS)", duration: "5 days", route: "Oral" },
-      { name: "Ondansetron", dosage: "4mg", frequency: "Twice daily", duration: "3 days", route: "Oral" },
-      { name: "ORS", dosage: "1 packet", frequency: "Three times daily", duration: "5 days", route: "Oral" },
-    ],
-    lab_tests_ordered: ["CBC", "Dengue NS1 + IgM", "Peripheral smear for malaria", "Urine routine"],
-    physical_examination: "General: Febrile (101.8°F), flushed. No rash. No hemorrhagic manifestations. HEENT: Pharynx mildly congested. CVS: Tachycardia, no murmur. RS: Clear. Abdomen: Soft, no hepatosplenomegaly. No lymphadenopathy.",
-    clinical_summary: "34F with acute febrile illness Day 3. Clinically appears viral — differentials include dengue, chikungunya. No warning signs currently. CBC and dengue serology sent. Advised adequate hydration, monitoring for red flags. Review with reports in 48 hrs.",
-    gap_prompts: [],
-    missing_fields: [],
-  },
-  {
-    id: "emr-004",
-    consultation_id: "c-004",
-    patient_name: "Suresh Kumar",
-    patient_age: 55,
-    patient_gender: "M",
-    patient_id: "p-004",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-22",
-    consultation_type: "followup" as const,
-    status: "completed" as const,
-    chief_complaint: "BP review, medication adjustment needed",
-    vitals: {
-      bp_systolic: 156, bp_diastolic: 98,
-      heart_rate: 76, temperature: 98.6,
-      spo2: 96, weight: 85, height: 175,
-      respiratory_rate: 16,
-    },
-    symptoms: ["Occasional headache", "Morning dizziness", "Fatigue"],
-    diagnosis: ["Resistant hypertension", "Chronic Kidney Disease Stage 3a"],
-    icd_codes: [
-      { code: "I10", description: "Essential hypertension", confidence: 98 },
-      { code: "N18.31", description: "CKD Stage 3a", confidence: 90 },
-    ],
-    medications: [
-      { name: "Amlodipine", dosage: "10mg", frequency: "Once daily", duration: "Ongoing", route: "Oral" },
-      { name: "Losartan", dosage: "50mg", frequency: "Twice daily", duration: "Ongoing", route: "Oral" },
-      { name: "Chlorthalidone", dosage: "12.5mg", frequency: "Once daily (morning)", duration: "Ongoing", route: "Oral" },
-    ],
-    lab_tests_ordered: ["Serum creatinine", "Electrolytes", "24hr urine protein", "Renal Doppler USG"],
-    physical_examination: "General: Well-built, obese (BMI 27.8). CVS: S1S2 normal, no murmur. Loud A2. RS: Clear. Abdomen: Soft, no organomegaly. Fundoscopy: Grade 2 hypertensive retinopathy.",
-    clinical_summary: "55M with resistant HTN (BP 156/98 on triple therapy) and CKD3a (last eGFR 48). Added chlorthalidone. Renal Doppler ordered to R/O renal artery stenosis. 24hr urine protein to assess proteinuria. Review in 2 weeks with labs. Salt restriction reinforced.",
-    gap_prompts: ["Consider spironolactone if BP not controlled on 3 drugs"],
-    missing_fields: [],
-  },
-  {
-    id: "emr-005",
-    consultation_id: "c-005",
-    patient_name: "Meera Singh",
-    patient_age: 28,
-    patient_gender: "F",
-    patient_id: "p-005",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-15",
-    consultation_type: "general" as const,
-    status: "completed" as const,
-    chief_complaint: "Rash on arms and neck with itching for 1 week",
-    vitals: {
-      bp_systolic: 110, bp_diastolic: 70,
-      heart_rate: 74, temperature: 98.4,
-      spo2: 99, weight: 54, height: 160,
-      respiratory_rate: 16,
-    },
-    symptoms: ["Erythematous papular rash", "Pruritus", "Worse after sun exposure", "No systemic symptoms"],
-    diagnosis: ["Allergic contact dermatitis", "Photosensitive dermatitis"],
-    icd_codes: [
-      { code: "L23.9", description: "Allergic contact dermatitis, unspecified", confidence: 82 },
-      { code: "L56.0", description: "Drug phototoxic response", confidence: 45 },
-    ],
-    medications: [
-      { name: "Cetirizine", dosage: "10mg", frequency: "Once daily (night)", duration: "10 days", route: "Oral" },
-      { name: "Mometasone cream", dosage: "0.1%", frequency: "Twice daily", duration: "7 days", route: "Topical" },
-      { name: "Calamine lotion", dosage: "As needed", frequency: "Three times daily", duration: "7 days", route: "Topical" },
-    ],
-    lab_tests_ordered: ["IgE levels", "Allergy panel (if not improving)"],
-    physical_examination: "Skin: Erythematous, papular rash over bilateral forearms, dorsum of hands, and V of neck. Sparing of covered areas. No vesicles. No Nikolsky sign. No oral lesions. Distribution suggests photosensitive pattern.",
-    clinical_summary: "28F with photodistributed dermatitis. Likely contact/photosensitive dermatitis. No drug history to suggest drug phototoxicity. Topical steroids + antihistamine started. Advised sun protection. If not responding in 1 week, dermatology referral for patch testing.",
-    gap_prompts: [],
-    missing_fields: [],
-  },
-  {
-    id: "emr-006",
-    consultation_id: "c-006",
-    patient_name: "Vikram Malhotra",
-    patient_age: 71,
-    patient_gender: "M",
-    patient_id: "p-006",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-25",
-    consultation_type: "followup" as const,
-    status: "in-review" as const,
-    chief_complaint: "Increased breathlessness and productive cough for 5 days",
-    vitals: {
-      bp_systolic: 142, bp_diastolic: 86,
-      heart_rate: 108, temperature: 100.2,
-      spo2: 89, weight: 68, height: 168,
-      respiratory_rate: 28,
-    },
-    symptoms: ["Worsening dyspnea", "Productive cough (yellowish sputum)", "Wheezing", "Difficulty sleeping flat", "Irregular heartbeat awareness"],
-    diagnosis: ["Acute exacerbation of COPD (AECOPD)", "Atrial fibrillation with rapid ventricular rate", "Poorly controlled T2DM"],
-    icd_codes: [
-      { code: "J44.1", description: "COPD with acute exacerbation", confidence: 94 },
-      { code: "I48.91", description: "Unspecified atrial fibrillation", confidence: 88 },
-      { code: "E11.65", description: "Type 2 DM with hyperglycemia", confidence: 85 },
-    ],
-    medications: [
-      { name: "Salbutamol nebulization", dosage: "5mg", frequency: "Every 4 hours", duration: "3 days", route: "Nebulization" },
-      { name: "Ipratropium nebulization", dosage: "500mcg", frequency: "Every 6 hours", duration: "3 days", route: "Nebulization" },
-      { name: "Prednisolone", dosage: "40mg", frequency: "Once daily", duration: "5 days", route: "Oral" },
-      { name: "Azithromycin", dosage: "500mg", frequency: "Once daily", duration: "5 days", route: "Oral" },
-      { name: "Digoxin", dosage: "0.25mg", frequency: "Once daily", duration: "Ongoing", route: "Oral" },
-      { name: "Insulin Glargine", dosage: "18 units", frequency: "Once daily (bedtime)", duration: "Ongoing", route: "Subcutaneous" },
-    ],
-    lab_tests_ordered: ["ABG", "CBC", "Sputum culture", "CRP", "ECG", "Chest X-ray", "HbA1c", "Digoxin level"],
-    physical_examination: "General: Distressed, using accessory muscles. Cyanosis of lips. CVS: Irregularly irregular rhythm, rate 108/min. RS: Bilateral diffuse rhonchi + scattered crepitations. Air entry reduced bilaterally. Abdomen: No ascites, no hepatomegaly. Extremities: No edema.",
-    clinical_summary: "71M with COPD + AF + T2DM presenting with AECOPD (Anthonisen Type 1 — increased dyspnea + sputum purulence + sputum volume). SpO2 89% on room air. Started nebulization + systemic steroids + antibiotic. AF with RVR — digoxin added. Sugar uncontrolled on OHA — switched to basal insulin. Consider ICU if no improvement in 6 hrs.",
-    gap_prompts: ["ABG result needed for severity assessment", "Assess need for NIV", "Digoxin level at 48h"],
-    missing_fields: ["ABG results pending"],
-  },
-];
+function computeAgeYears(dob?: string | null): number {
+  if (!dob) return 0;
+  const d = new Date(dob);
+  if (Number.isNaN(d.getTime())) return 0;
+  return Math.max(0, new Date().getFullYear() - d.getFullYear());
+}
 
-type EMRRecord = typeof MOCK_EMR_RECORDS[0];
+function getEmrStats(records: EMRRecord[]) {
+  const weekAgo = Date.now() - 7 * 86400_000;
+  return [
+    { label: "Total Records", value: records.length.toString(), icon: ClipboardList, color: "text-blue-400", bg: "bg-blue-500/10" },
+    { label: "This Week", value: records.filter((r) => new Date(r.date).getTime() > weekAgo).length.toString(), icon: Calendar, color: "text-green-400", bg: "bg-green-500/10" },
+    { label: "Pending Review", value: records.filter((r) => r.status === "in-review" || r.status === "draft").length.toString(), icon: Clock, color: "text-amber-400", bg: "bg-amber-500/10" },
+    { label: "ICD Codes Mapped", value: records.reduce((sum, r) => sum + r.icd_codes.length, 0).toString(), icon: Activity, color: "text-purple-400", bg: "bg-purple-500/10" },
+  ];
+}
 
 // ─── Status & consultation type config ────────────────────────────────────────
 
@@ -253,15 +76,6 @@ const TYPE_CONFIG = {
   followup: { label: "Follow-up", color: "text-purple-400 bg-purple-500/10" },
   emergency: { label: "Emergency", color: "text-red-400 bg-red-500/10" },
 };
-
-// ─── Stats ────────────────────────────────────────────────────────────────────
-
-const STATS = [
-  { label: "Total Records", value: MOCK_EMR_RECORDS.length.toString(), icon: ClipboardList, color: "text-blue-400", bg: "bg-blue-500/10" },
-  { label: "This Week", value: MOCK_EMR_RECORDS.filter(r => new Date(r.date) > new Date("2026-02-19")).length.toString(), icon: Calendar, color: "text-green-400", bg: "bg-green-500/10" },
-  { label: "Pending Review", value: MOCK_EMR_RECORDS.filter(r => r.status === "in-review").length.toString(), icon: Clock, color: "text-amber-400", bg: "bg-amber-500/10" },
-  { label: "ICD Codes Mapped", value: MOCK_EMR_RECORDS.reduce((sum, r) => sum + r.icd_codes.length, 0).toString(), icon: Activity, color: "text-purple-400", bg: "bg-purple-500/10" },
-];
 
 // ─── EMR Detail View ──────────────────────────────────────────────────────────
 
@@ -342,14 +156,14 @@ function EMRDetail({ record, onClose }: { record: EMRRecord; onClose: () => void
           >
             <div className="grid grid-cols-4 gap-2">
               {[
-                { label: "BP", value: `${record.vitals.bp_systolic}/${record.vitals.bp_diastolic}`, unit: "mmHg", icon: Activity, alert: record.vitals.bp_systolic > 140 },
-                { label: "Heart Rate", value: record.vitals.heart_rate.toString(), unit: "bpm", icon: Heart, alert: record.vitals.heart_rate > 100 },
-                { label: "Temp", value: record.vitals.temperature.toString(), unit: "°F", icon: Thermometer, alert: record.vitals.temperature > 100 },
-                { label: "SpO₂", value: record.vitals.spo2.toString(), unit: "%", icon: Droplets, alert: record.vitals.spo2 < 94 },
-                { label: "Weight", value: record.vitals.weight.toString(), unit: "kg", icon: User, alert: false },
-                { label: "Height", value: record.vitals.height.toString(), unit: "cm", icon: User, alert: false },
-                { label: "RR", value: record.vitals.respiratory_rate.toString(), unit: "/min", icon: Wind, alert: record.vitals.respiratory_rate > 24 },
-                { label: "BMI", value: (record.vitals.weight / ((record.vitals.height / 100) ** 2)).toFixed(1), unit: "kg/m²", icon: Activity, alert: false },
+                { label: "BP", value: record.vitals.bp_systolic ? `${record.vitals.bp_systolic}/${record.vitals.bp_diastolic ?? "—"}` : "—", unit: "mmHg", icon: Activity, alert: (record.vitals.bp_systolic ?? 0) > 140 },
+                { label: "Heart Rate", value: record.vitals.heart_rate?.toString() ?? "—", unit: "bpm", icon: Heart, alert: (record.vitals.heart_rate ?? 0) > 100 },
+                { label: "Temp", value: record.vitals.temperature?.toString() ?? "—", unit: "°F", icon: Thermometer, alert: (record.vitals.temperature ?? 0) > 100 },
+                { label: "SpO₂", value: record.vitals.spo2?.toString() ?? "—", unit: "%", icon: Droplets, alert: typeof record.vitals.spo2 === "number" && record.vitals.spo2 < 94 },
+                { label: "Weight", value: record.vitals.weight?.toString() ?? "—", unit: "kg", icon: User, alert: false },
+                { label: "Height", value: record.vitals.height?.toString() ?? "—", unit: "cm", icon: User, alert: false },
+                { label: "RR", value: record.vitals.respiratory_rate?.toString() ?? "—", unit: "/min", icon: Wind, alert: (record.vitals.respiratory_rate ?? 0) > 24 },
+                { label: "BMI", value: record.vitals.weight && record.vitals.height ? (record.vitals.weight / ((record.vitals.height / 100) ** 2)).toFixed(1) : "—", unit: "kg/m²", icon: Activity, alert: false },
               ].map((v) => {
                 const Icon = v.icon;
                 return (
@@ -600,24 +414,130 @@ interface EMRRecordsClientProps {
 }
 
 export function EMRRecordsClient({ user }: EMRRecordsClientProps) {
+  const [records, setRecords] = useState<EMRRecord[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "completed" | "in-review" | "draft">("all");
   const [typeFilter, setTypeFilter] = useState<"all" | "general" | "followup" | "emergency">("all");
   const [selectedRecord, setSelectedRecord] = useState<EMRRecord | null>(null);
 
+  const loadRecords = useCallback(async () => {
+    setError(null);
+    try {
+      const res = await fetch("/api/consultations", { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as {
+        consultations?: Array<{
+          id: string;
+          patient_id: string;
+          status: string;
+          started_at: string;
+          consultation_type?: string;
+          chief_complaint?: string | null;
+          patients?: { name?: string; dob?: string | null; gender?: string | null } | null;
+          doctor?: { name?: string } | null;
+          clinical_drafts?: Array<{
+            snapshot?: Record<string, unknown>;
+            icd_codes?: Array<{ code: string; description: string; confidence?: number }>;
+            gap_prompts?: string[];
+          }>;
+          emr_versions?: Array<{
+            id: string;
+            version_no: number;
+            snapshot?: Record<string, unknown>;
+            icd_codes?: Array<{ code: string; description: string; confidence?: number }>;
+            reviewed_at?: string;
+          }>;
+        }>;
+      };
+
+      const mapped: EMRRecord[] = (json.consultations ?? []).map((c) => {
+        const ver = c.emr_versions?.[0];
+        const draft = c.clinical_drafts?.[0];
+        const snap = (ver?.snapshot ?? draft?.snapshot ?? {}) as {
+          chief_complaint?: string | null;
+          physical_examination?: string | null;
+          symptoms?: string[];
+          diagnosis?: string[];
+          medications?: Array<{ name: string; dose?: string | null; dosage?: string | null; frequency?: string | null; duration?: string | null; route?: string | null }>;
+          lab_tests_ordered?: string[];
+          vitals?: Array<{ name: string; value: number | null }>;
+          clinical_summary?: string | null;
+        };
+        const vitalsFlat: EMRRecord["vitals"] = {};
+        if (Array.isArray(snap.vitals)) {
+          for (const v of snap.vitals) {
+            if (typeof v.value === "number") {
+              (vitalsFlat as Record<string, number>)[v.name] = v.value;
+            }
+          }
+        }
+        const icds = (ver?.icd_codes ?? draft?.icd_codes ?? []).map((x) => ({
+          code: x.code,
+          description: x.description,
+          confidence: typeof x.confidence === "number" ? Math.round(x.confidence * (x.confidence <= 1 ? 100 : 1)) : 90,
+        }));
+        return {
+          id: ver?.id ?? c.id,
+          consultation_id: c.id,
+          patient_name: c.patients?.name ?? "Patient",
+          patient_age: computeAgeYears(c.patients?.dob),
+          patient_gender: c.patients?.gender ?? "—",
+          patient_id: c.patient_id,
+          doctor_name: c.doctor?.name ?? `Dr. ${user.name}`,
+          date: (ver?.reviewed_at ?? c.started_at ?? new Date().toISOString()).slice(0, 10),
+          consultation_type:
+            c.consultation_type === "followup" || c.consultation_type === "emergency"
+              ? c.consultation_type
+              : "general",
+          status: c.status === "completed" ? "completed" : c.status === "active" ? "in-review" : "draft",
+          chief_complaint: snap.chief_complaint || c.chief_complaint || "OPD Consultation",
+          vitals: vitalsFlat,
+          symptoms: snap.symptoms ?? [],
+          diagnosis: snap.diagnosis ?? [],
+          icd_codes: icds,
+          medications: (snap.medications ?? []).map((m) => ({
+            name: m.name,
+            dosage: m.dose ?? m.dosage ?? "—",
+            frequency: m.frequency ?? "—",
+            duration: m.duration ?? "—",
+            route: m.route ?? "Oral",
+          })),
+          lab_tests_ordered: snap.lab_tests_ordered ?? [],
+          physical_examination: snap.physical_examination ?? "",
+          clinical_summary: snap.clinical_summary ?? "",
+          gap_prompts: draft?.gap_prompts ?? [],
+          missing_fields: [],
+        };
+      });
+      setRecords(mapped);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load EMR records.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [user.name]);
+
+  useEffect(() => {
+    void loadRecords();
+  }, [loadRecords]);
+
+  const STATS = useMemo(() => getEmrStats(records), [records]);
+
   const filteredRecords = useMemo(() => {
-    return MOCK_EMR_RECORDS.filter((r) => {
+    return records.filter((r) => {
       const matchesSearch =
         r.patient_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         r.chief_complaint.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        r.diagnosis.some(d => d.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        r.icd_codes.some(c => c.code.toLowerCase().includes(searchQuery.toLowerCase()) || c.description.toLowerCase().includes(searchQuery.toLowerCase()));
+        r.diagnosis.some((d) => d.toLowerCase().includes(searchQuery.toLowerCase())) ||
+        r.icd_codes.some((c) => c.code.toLowerCase().includes(searchQuery.toLowerCase()) || c.description.toLowerCase().includes(searchQuery.toLowerCase()));
       if (!matchesSearch) return false;
       if (statusFilter !== "all" && r.status !== statusFilter) return false;
       if (typeFilter !== "all" && r.consultation_type !== typeFilter) return false;
       return true;
     });
-  }, [searchQuery, statusFilter, typeFilter]);
+  }, [records, searchQuery, statusFilter, typeFilter]);
 
   return (
     <div className="p-6 space-y-6 max-w-6xl mx-auto">
@@ -629,16 +549,23 @@ export function EMRRecordsClient({ user }: EMRRecordsClientProps) {
             EMR Records
           </h1>
           <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            {MOCK_EMR_RECORDS.length} records · FHIR-compliant electronic medical records
+            {records.length} records · ABDM-compliant electronic medical records
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" className="gap-1.5 text-xs">
-            <Download className="w-3.5 h-3.5" />
-            Export All
+          <Button variant="ghost" size="sm" onClick={() => void loadRecords()} className="gap-1.5 text-xs">
+            <RefreshCw className="w-3.5 h-3.5" />
+            Refresh
           </Button>
         </div>
       </div>
+
+      {error && (
+        <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 flex items-center justify-between text-xs text-red-300">
+          <span>{error}</span>
+          <Button size="sm" variant="outline" onClick={() => void loadRecords()}>Retry</Button>
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -699,7 +626,11 @@ export function EMRRecordsClient({ user }: EMRRecordsClientProps) {
 
       {/* Records List */}
       <div className="space-y-2">
-        {filteredRecords.length === 0 ? (
+        {isLoading ? (
+          <div className="flex items-center justify-center py-16 text-xs text-[var(--foreground-subtle)] gap-2">
+            <Loader2 className="w-4 h-4 animate-spin" /> Loading EMR records...
+          </div>
+        ) : filteredRecords.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-[var(--foreground-subtle)]">
             <ClipboardList className="w-10 h-10 mb-3 opacity-30" />
             <p className="text-sm">No records match your search</p>

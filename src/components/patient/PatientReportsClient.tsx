@@ -33,77 +33,44 @@ interface ConsultationReport {
     status: "completed" | "active" | "draft";
 }
 
-// ─── Fallback mock data ─────────────────────────────────────────────────────
-const MOCK_CONSULTATIONS: ConsultationReport[] = [
-    {
-        id: "c1", date: "Feb 15, 2026", doctor: "Dr. Arjun Sharma",
-        department: "Internal Medicine", type: "followup",
-        diagnosis: ["Type 2 Diabetes - Follow-up"], icd_codes: ["E11.9"],
-        chief_complaint: "Uncontrolled blood sugar, fatigue",
-        vitals: { bp: "138/88", hr: 78, temp: 98.4, spo2: 97, weight: 68 },
-        medications: ["Metformin 500mg — Twice daily", "Amlodipine 5mg — Once daily"],
-        lab_tests: ["HbA1c — 7.2%", "Fasting glucose — 142 mg/dL", "Lipid panel — Normal"],
-        summary: "Patient's blood sugar levels remain above target. Metformin dosage maintained, lifestyle modifications emphasized.",
-        status: "completed",
-    },
-    {
-        id: "c2", date: "Jan 20, 2026", doctor: "Dr. Arjun Sharma",
-        department: "Internal Medicine", type: "followup",
-        diagnosis: ["Hypertension Management"], icd_codes: ["I10"],
-        chief_complaint: "BP monitoring, dizziness",
-        vitals: { bp: "144/92", hr: 82, temp: 98.2, spo2: 98, weight: 69 },
-        medications: ["Amlodipine 5mg — Once daily", "Atorvastatin 10mg — Once at night"],
-        lab_tests: ["Serum Creatinine — 0.9 mg/dL", "Electrolytes — Normal"],
-        summary: "Blood pressure elevated. Amlodipine dose maintained, added dietary sodium restriction counseling.",
-        status: "completed",
-    },
-    {
-        id: "c3", date: "Dec 10, 2025", doctor: "Dr. Neha Patel",
-        department: "General Medicine", type: "general",
-        diagnosis: ["Seasonal Flu", "Viral Upper Respiratory Infection"], icd_codes: ["J06.9", "J11.1"],
-        chief_complaint: "Fever, body ache, cough for 3 days",
-        vitals: { bp: "130/84", hr: 88, temp: 100.8, spo2: 96, weight: 68.5 },
-        medications: ["Paracetamol 500mg — As needed", "Cetirizine 10mg — Once daily"],
-        lab_tests: ["CBC — Mild lymphocytosis", "CRP — 12 mg/L (elevated)"],
-        summary: "Viral illness, symptomatic management prescribed. Advised rest and hydration.",
-        status: "completed",
-    },
-];
-
-const HEALTH_TRENDS = [
-    { month: "Aug", bp_systolic: 132, bp_diastolic: 84, blood_sugar: 168, weight: 71 },
-    { month: "Sep", bp_systolic: 134, bp_diastolic: 85, blood_sugar: 172, weight: 70.5 },
-    { month: "Oct", bp_systolic: 136, bp_diastolic: 86, blood_sugar: 186, weight: 70 },
-    { month: "Nov", bp_systolic: 140, bp_diastolic: 88, blood_sugar: 162, weight: 69.5 },
-    { month: "Dec", bp_systolic: 130, bp_diastolic: 84, blood_sugar: 155, weight: 68.5 },
-    { month: "Jan", bp_systolic: 144, bp_diastolic: 92, blood_sugar: 148, weight: 69 },
-    { month: "Feb", bp_systolic: 138, bp_diastolic: 88, blood_sugar: 142, weight: 68 },
-];
+interface HealthTrendPoint {
+    month: string;
+    bp_systolic: number;
+    bp_diastolic: number;
+    blood_sugar: number;
+    weight: number;
+}
 
 interface PatientReportsClientProps {
     user: { id: string; name: string; email: string; role: string };
 }
 
 export function PatientReportsClient({ user }: PatientReportsClientProps) {
-    const [consultations, setConsultations] = useState<ConsultationReport[]>(MOCK_CONSULTATIONS);
+    const [consultations, setConsultations] = useState<ConsultationReport[]>([]);
+    const [healthTrends, setHealthTrends] = useState<HealthTrendPoint[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState("");
     const [expandedId, setExpandedId] = useState<string | null>(null);
     const [activeChart, setActiveChart] = useState<"bp" | "sugar" | "weight">("bp");
 
-    // Fetch from real API, fall back to mock data
     useEffect(() => {
         async function fetchData() {
             try {
-                const res = await fetch(`/api/patients/${user.id}/consultations`);
+                const res = await fetch(`/api/patients/${user.id}/consultations`, { cache: "no-store" });
                 const data = await res.json();
                 if (data.consultations?.length > 0) {
-                    // Transform DB format to component format
                     const mapped: ConsultationReport[] = data.consultations.map((c: Record<string, unknown>) => {
-                        const emr = Array.isArray(c.emr_entries) && c.emr_entries.length > 0 ? c.emr_entries[0] : null;
+                        const emr = Array.isArray(c.emr_entries) && c.emr_entries.length > 0
+                            ? c.emr_entries[0]
+                            : Array.isArray(c.emr_versions) && c.emr_versions.length > 0
+                            ? ((c.emr_versions[0] as { snapshot?: Record<string, unknown> }).snapshot ?? null)
+                            : null;
                         const doctor = c.doctor as { name?: string; department?: string } | null;
-                        const vitals = (emr?.vitals ?? {}) as Record<string, number>;
-                        const meds = (emr?.medications ?? []) as Array<{ name: string; dosage: string; frequency: string }>;
+                        const vitalsArr = Array.isArray(emr?.vitals) ? emr.vitals as Array<{ name: string; value: number }> : [];
+                        const vitalsMap: Record<string, number> = !Array.isArray(emr?.vitals) && emr?.vitals
+                            ? (emr.vitals as Record<string, number>)
+                            : Object.fromEntries(vitalsArr.map((v) => [v.name, v.value]));
+                        const meds = (emr?.medications ?? []) as Array<{ name: string; dose?: string; dosage?: string; frequency?: string }>;
                         return {
                             id: c.id as string,
                             date: new Date(c.started_at as string).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
@@ -114,22 +81,39 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                             icd_codes: ((emr?.icd_codes ?? []) as Array<{ code: string }>).map((ic) => ic.code),
                             chief_complaint: (emr?.chief_complaint ?? c.chief_complaint ?? "") as string,
                             vitals: {
-                                bp: `${vitals.bp_systolic ?? "-"}/${vitals.bp_diastolic ?? "-"}`,
-                                hr: vitals.heart_rate ?? 0,
-                                temp: vitals.temperature ?? 0,
-                                spo2: vitals.spo2 ?? 0,
-                                weight: vitals.weight ?? 0,
+                                bp: `${vitalsMap.bp_systolic ?? "-"}/${vitalsMap.bp_diastolic ?? "-"}`,
+                                hr: vitalsMap.heart_rate ?? 0,
+                                temp: vitalsMap.temperature ?? 0,
+                                spo2: vitalsMap.spo2 ?? 0,
+                                weight: vitalsMap.weight ?? 0,
                             },
-                            medications: meds.map((m) => `${m.name} ${m.dosage} — ${m.frequency}`),
+                            medications: meds.map((m) => `${m.name} ${m.dose ?? m.dosage ?? ""} — ${m.frequency ?? ""}`),
                             lab_tests: (emr?.lab_tests_ordered ?? []) as string[],
-                            summary: (emr?.physical_examination ?? "") as string,
+                            summary: (emr?.clinical_summary ?? emr?.physical_examination ?? "") as string,
                             status: (c.status ?? "completed") as "completed" | "active" | "draft",
                         };
                     });
                     setConsultations(mapped);
+                    const trends: HealthTrendPoint[] = mapped
+                        .map((m) => {
+                            const [sys, dia] = m.vitals.bp.split("/").map((n) => Number(n) || 0);
+                            return {
+                                month: m.date,
+                                bp_systolic: sys,
+                                bp_diastolic: dia,
+                                blood_sugar: 0,
+                                weight: m.vitals.weight || 0,
+                            };
+                        })
+                        .filter((t) => t.bp_systolic > 0 || t.weight > 0)
+                        .reverse();
+                    setHealthTrends(trends);
+                } else {
+                    setConsultations([]);
+                    setHealthTrends([]);
                 }
             } catch {
-                // Keep mock data on error
+                setConsultations([]);
             } finally {
                 setLoading(false);
             }
@@ -186,7 +170,7 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                     <div className="h-48">
                         <ResponsiveContainer width="100%" height="100%">
                             {activeChart === "bp" ? (
-                                <AreaChart data={HEALTH_TRENDS}>
+                                <AreaChart data={healthTrends}>
                                     <defs>
                                         <linearGradient id="bpGrad" x1="0" y1="0" x2="0" y2="1">
                                             <stop offset="5%" stopColor="#ef4444" stopOpacity={0.15} />
@@ -201,7 +185,7 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                                     <Line type="monotone" dataKey="bp_diastolic" stroke="#f97316" strokeWidth={2} dot={{ r: 3 }} name="Diastolic" />
                                 </AreaChart>
                             ) : activeChart === "sugar" ? (
-                                <AreaChart data={HEALTH_TRENDS}>
+                                <AreaChart data={healthTrends}>
                                     <defs>
                                         <linearGradient id="sugarGrad" x1="0" y1="0" x2="0" y2="1">
                                             <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.15} />
@@ -215,7 +199,7 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                                     <Area type="monotone" dataKey="blood_sugar" stroke="#3b82f6" fill="url(#sugarGrad)" strokeWidth={2} name="Fasting Glucose (mg/dL)" />
                                 </AreaChart>
                             ) : (
-                                <LineChart data={HEALTH_TRENDS}>
+                                <LineChart data={healthTrends}>
                                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                                     <XAxis dataKey="month" tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} />
                                     <YAxis tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} domain={[65, 75]} />

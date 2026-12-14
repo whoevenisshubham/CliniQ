@@ -44,96 +44,39 @@ interface ScanResult {
 const SCANNED_RX_KEY = "cliniq_scanned_prescriptions";
 const EMPTY_SCANS: ScanResult[] = [];
 
-// ─── Mock data ─────────────────────────────────────────────────────────────────
+interface ActivePrescriptionItem {
+    id: string;
+    name: string;
+    generic_name: string;
+    frequency: string;
+    duration: string;
+    prescribed_by: string;
+    prescribed_date: string;
+    brand_price: number;
+    generic_price: number;
+    jan_aushadhi_price: number;
+    jan_aushadhi_available: boolean;
+    jan_aushadhi_store: string;
+    jan_aushadhi_distance: string;
+    adherence: number;
+    refill_days: number;
+    instructions: string;
+}
 
-const MOCK_ACTIVE_PRESCRIPTIONS = [
-    {
-        id: "rx1",
-        name: "Metformin 500mg",
-        generic_name: "Metformin Hydrochloride",
-        frequency: "Twice daily (morning & night)",
-        duration: "Ongoing",
-        prescribed_by: "Dr. Arjun Sharma",
-        prescribed_date: "Oct 5, 2025",
-        brand_price: 180,
-        generic_price: 45,
-        jan_aushadhi_price: 22,
-        jan_aushadhi_available: true,
-        jan_aushadhi_store: "Jan Aushadhi Kendra, Sector 15",
-        jan_aushadhi_distance: "2.3 km",
-        adherence: 92,
-        refill_days: 12,
-        instructions: "Take with food. Do not skip doses.",
-    },
-    {
-        id: "rx2",
-        name: "Amlodipine 5mg",
-        generic_name: "Amlodipine Besylate",
-        frequency: "Once daily (morning)",
-        duration: "Ongoing",
-        prescribed_by: "Dr. Arjun Sharma",
-        prescribed_date: "Jan 20, 2026",
-        brand_price: 250,
-        generic_price: 60,
-        jan_aushadhi_price: 28,
-        jan_aushadhi_available: true,
-        jan_aushadhi_store: "Jan Aushadhi Kendra, Sector 15",
-        jan_aushadhi_distance: "2.3 km",
-        adherence: 98,
-        refill_days: 8,
-        instructions: "Take at the same time each day.",
-    },
-    {
-
-        id: "rx3",
-        name: "Atorvastatin 10mg",
-        generic_name: "Atorvastatin Calcium",
-        frequency: "Once at night",
-        duration: "Ongoing",
-        prescribed_by: "Dr. Arjun Sharma",
-        prescribed_date: "Jan 20, 2026",
-        brand_price: 320,
-        generic_price: 78,
-        jan_aushadhi_price: 35,
-        jan_aushadhi_available: true,
-        jan_aushadhi_store: "Jan Aushadhi Kendra, Sector 15",
-        jan_aushadhi_distance: "2.3 km",
-        adherence: 85,
-        refill_days: 21,
-        instructions: "Take after dinner. Avoid grapefruit juice.",
-    },
-];
-
-const MOCK_PAST_PRESCRIPTIONS = [
-    {
-        id: "rx4",
-        name: "Paracetamol 500mg",
-        generic_name: "Paracetamol",
-        frequency: "As needed (max 3/day)",
-        duration: "5 days",
-        prescribed_by: "Dr. Neha Patel",
-        prescribed_date: "Dec 10, 2025",
-        brand_price: 45,
-        generic_price: 12,
-        jan_aushadhi_price: 8,
-        jan_aushadhi_available: true,
-        status: "completed",
-    },
-    {
-        id: "rx5",
-        name: "Cetirizine 10mg",
-        generic_name: "Cetirizine Hydrochloride",
-        frequency: "Once daily",
-        duration: "7 days",
-        prescribed_by: "Dr. Neha Patel",
-        prescribed_date: "Dec 10, 2025",
-        brand_price: 95,
-        generic_price: 20,
-        jan_aushadhi_price: 10,
-        jan_aushadhi_available: true,
-        status: "completed",
-    },
-];
+interface PastPrescriptionItem {
+    id: string;
+    name: string;
+    generic_name: string;
+    frequency: string;
+    duration: string;
+    prescribed_by: string;
+    prescribed_date: string;
+    brand_price: number;
+    generic_price: number;
+    jan_aushadhi_price: number;
+    jan_aushadhi_available: boolean;
+    status: string;
+}
 
 // ─── Prescription Scanner Component ─────────────────────────────────────────
 
@@ -473,8 +416,8 @@ interface PatientPrescriptionsClientProps {
 export function PatientPrescriptionsClient({ user }: PatientPrescriptionsClientProps) {
     const [activeTab, setActiveTab] = useState<"active" | "scanned" | "past">("active");
     const [searchQuery, setSearchQuery] = useState("");
-    const [activePrescriptions, setActivePrescriptions] = useState(MOCK_ACTIVE_PRESCRIPTIONS);
-    const [pastPrescriptions, setPastPrescriptions] = useState(MOCK_PAST_PRESCRIPTIONS);
+    const [activePrescriptions, setActivePrescriptions] = useState<ActivePrescriptionItem[]>([]);
+    const [pastPrescriptions, setPastPrescriptions] = useState<PastPrescriptionItem[]>([]);
     const [scannedPrescriptions, setScannedPrescriptions] = useLocalStorageState<ScanResult[]>(`${SCANNED_RX_KEY}:${user.id}`, EMPTY_SCANS);
 
     // Fetch from API (fallback to mock)

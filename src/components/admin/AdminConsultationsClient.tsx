@@ -11,20 +11,20 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
-// ─── Mock data ─────────────────────────────────────────────────────────────────
-
-const MOCK_CONSULTATIONS = [
-    { id: "CON-001", patient: "Priya Sharma", doctor: "Dr. Arjun Sharma", date: "Feb 15, 2026", time: "10:00 AM", duration: "32 min", type: "followup", mode: "in-person", status: "completed", diagnosis: "Type 2 Diabetes - Follow-up", icd: ["E11.9"], billing: 1200 },
-    { id: "CON-002", patient: "Rajesh Kumar", doctor: "Dr. Arjun Sharma", date: "Feb 15, 2026", time: "10:45 AM", duration: "28 min", type: "general", mode: "in-person", status: "completed", diagnosis: "Acute Bronchitis", icd: ["J20.9"], billing: 800 },
-    { id: "CON-003", patient: "Anita Verma", doctor: "Dr. Neha Patel", date: "Feb 15, 2026", time: "11:30 AM", duration: "—", type: "emergency", mode: "in-person", status: "active", diagnosis: "Chest Pain - Evaluation", icd: ["R07.9"], billing: 0 },
-    { id: "CON-004", patient: "Mohan Das", doctor: "Dr. Arjun Sharma", date: "Feb 14, 2026", time: "2:00 PM", duration: "45 min", type: "followup", mode: "teleconsult", status: "completed", diagnosis: "Hypertension Management", icd: ["I10"], billing: 600 },
-    { id: "CON-005", patient: "Sunita Rao", doctor: "Dr. Neha Patel", date: "Feb 14, 2026", time: "3:30 PM", duration: "22 min", type: "general", mode: "in-person", status: "completed", diagnosis: "Urinary Tract Infection", icd: ["N39.0"], billing: 700 },
-    { id: "CON-006", patient: "Vikram Singh", doctor: "Dr. Rajesh Gupta", date: "Feb 14, 2026", time: "4:00 PM", duration: "55 min", type: "emergency", mode: "in-person", status: "completed", diagnosis: "Acute MI - STEMI", icd: ["I21.3"], billing: 15000 },
-    { id: "CON-007", patient: "Lakshmi Nair", doctor: "Dr. Priya Desai", date: "Feb 13, 2026", time: "10:00 AM", duration: "35 min", type: "followup", mode: "teleconsult", status: "completed", diagnosis: "Hypothyroidism Follow-up", icd: ["E03.9"], billing: 500 },
-    { id: "CON-008", patient: "Amit Patel", doctor: "Dr. Arjun Sharma", date: "Feb 13, 2026", time: "11:00 AM", duration: "18 min", type: "general", mode: "in-person", status: "cancelled", diagnosis: "—", icd: [], billing: 0 },
-    { id: "CON-009", patient: "Deepa Joshi", doctor: "Dr. Neha Patel", date: "Feb 12, 2026", time: "9:30 AM", duration: "40 min", type: "followup", mode: "in-person", status: "completed", diagnosis: "Gestational Diabetes", icd: ["O24.4"], billing: 1100 },
-    { id: "CON-010", patient: "Ravi Shankar", doctor: "Dr. Rajesh Gupta", date: "Feb 12, 2026", time: "1:00 PM", duration: "50 min", type: "followup", mode: "in-person", status: "completed", diagnosis: "Heart Failure Management", icd: ["I50.9"], billing: 2500 },
-];
+interface AdminConsultationItem {
+    id: string;
+    patient: string;
+    doctor: string;
+    date: string;
+    time: string;
+    duration: string;
+    type: string;
+    mode: string;
+    status: string;
+    diagnosis: string;
+    icd: string[];
+    billing: number;
+}
 
 const STATUS_CONFIG = {
     active: { color: "text-green-400 bg-green-500/10 border-green-500/20", icon: Activity, label: "Active" },
@@ -42,7 +42,7 @@ export function AdminConsultationsClient({ user }: AdminConsultationsClientProps
     const [statusFilter, setStatusFilter] = useState<string>("all");
     const [typeFilter, setTypeFilter] = useState<string>("all");
     const [expandedId, setExpandedId] = useState<string | null>(null);
-    const [consultations, setConsultations] = useState(MOCK_CONSULTATIONS);
+    const [consultations, setConsultations] = useState<AdminConsultationItem[]>([]);
 
     useEffect(() => {
         async function fetchData() {

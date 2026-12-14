@@ -14,20 +14,17 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
 import { getInitials } from "@/lib/utils";
 
-// ─── Mock data ─────────────────────────────────────────────────────────────────
-
-const MOCK_USERS = [
-    { id: "u1", name: "Dr. Arjun Sharma", email: "arjun.sharma@nexusmd.app", role: "doctor" as const, department: "Internal Medicine", status: "active" as const, last_active: "2 min ago", consultations: 342, joined: "Jan 2024" },
-    { id: "u2", name: "Dr. Neha Patel", email: "neha.patel@nexusmd.app", role: "doctor" as const, department: "General Medicine", status: "active" as const, last_active: "15 min ago", consultations: 287, joined: "Mar 2024" },
-    { id: "u3", name: "Dr. Rajesh Gupta", email: "rajesh.gupta@nexusmd.app", role: "doctor" as const, department: "Cardiology", status: "active" as const, last_active: "1 hr ago", consultations: 156, joined: "Jun 2024" },
-    { id: "u4", name: "Dr. Priya Desai", email: "priya.desai@nexusmd.app", role: "doctor" as const, department: "Endocrinology", status: "inactive" as const, last_active: "3 days ago", consultations: 89, joined: "Sep 2024" },
-    { id: "u5", name: "Nurse Kavita", email: "kavita@nexusmd.app", role: "nurse" as const, department: "General Ward", status: "active" as const, last_active: "5 min ago", consultations: 0, joined: "Feb 2024" },
-    { id: "u6", name: "Nurse Rajan", email: "rajan@nexusmd.app", role: "nurse" as const, department: "ICU", status: "active" as const, last_active: "30 min ago", consultations: 0, joined: "Apr 2024" },
-    { id: "u7", name: "Priya Sharma", email: "priya.sharma@email.com", role: "patient" as const, department: "—", status: "active" as const, last_active: "1 hr ago", consultations: 8, joined: "Oct 2025" },
-    { id: "u8", name: "Rajesh Kumar", email: "rajesh.kumar@email.com", role: "patient" as const, department: "—", status: "active" as const, last_active: "2 days ago", consultations: 3, joined: "Dec 2025" },
-    { id: "u9", name: "Dr. Meera Nair", email: "meera.nair@nexusmd.app", role: "research" as const, department: "Clinical Research", status: "active" as const, last_active: "4 hr ago", consultations: 0, joined: "Jul 2024" },
-    { id: "u10", name: "Admin User", email: "admin@nexusmd.app", role: "admin" as const, department: "Administration", status: "active" as const, last_active: "Just now", consultations: 0, joined: "Jan 2024" },
-];
+interface AdminUserItem {
+    id: string;
+    name: string;
+    email: string;
+    role: "doctor" | "nurse" | "patient" | "admin" | "research";
+    department: string;
+    status: "active" | "inactive";
+    last_active: string;
+    consultations: number;
+    joined: string;
+}
 
 const ROLE_CONFIG = {
     doctor: { icon: Stethoscope, color: "text-blue-400", bg: "bg-blue-500/10", label: "Doctor" },
@@ -69,7 +66,7 @@ export function AdminUsersClient({ user }: AdminUsersClientProps) {
     const [roleFilter, setRoleFilter] = useState<string>("all");
     const [showAddUser, setShowAddUser] = useState(false);
     const [newUser, setNewUser] = useState({ name: "", email: "", role: "doctor", department: "" });
-    const [users, setUsers] = useState(MOCK_USERS);
+    const [users, setUsers] = useState<AdminUserItem[]>([]);
 
     const fetchUsers = useCallback(async () => {
         const rows = await loadUsers();

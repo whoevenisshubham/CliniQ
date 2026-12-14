@@ -1610,10 +1610,13 @@ export function ActiveConsultationClient({
       );
       if (res.ok) {
         const json = (await res.json()) as {
-          data?: { revision?: number; field_provenance?: Record<string, FieldProvenanceEntry> };
+          emr?: { revision?: number; field_provenance?: Record<string, FieldProvenanceEntry> };
+          draft?: { revision?: number; field_provenance?: Record<string, FieldProvenanceEntry> };
         };
-        if (typeof json.data?.revision === "number") setDraftRevision(json.data.revision);
-        if (json.data?.field_provenance) setProvenance(json.data.field_provenance);
+        const nextRev = json.emr?.revision ?? json.draft?.revision;
+        const nextProv = json.emr?.field_provenance ?? json.draft?.field_provenance;
+        if (typeof nextRev === "number") setDraftRevision(nextRev);
+        if (nextProv) setProvenance(nextProv);
       }
     },
     [activeConsultationId, followUpDueAt, gapPrompts, vernacularSummary]
@@ -2015,9 +2018,9 @@ export function ActiveConsultationClient({
       />
 
       {/* ─── Main 3-column layout ────────────────────────────────── */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-col lg:flex-row flex-1 overflow-y-auto lg:overflow-hidden">
         {/* Left: Live Transcript */}
-        <div className="w-[30%] border-r border-[var(--border)] p-4 overflow-hidden flex flex-col">
+        <div className="w-full lg:w-[30%] border-b lg:border-b-0 lg:border-r border-[var(--border)] p-4 lg:overflow-hidden flex flex-col">
           <LiveTranscriptPanel
             isRecording={isRecording}
             isConnecting={isConnecting}
@@ -2040,7 +2043,7 @@ export function ActiveConsultationClient({
         </div>
 
         {/* Center: EMR Live Panel */}
-        <div className="flex-1 p-4 overflow-y-auto space-y-4">
+        <div className="flex-1 p-4 lg:overflow-y-auto space-y-4">
           <div>
             <div className="flex items-center gap-2 mb-3">
               <FileText className="w-4 h-4 text-[var(--foreground-subtle)]" />
@@ -2107,7 +2110,7 @@ export function ActiveConsultationClient({
         </div>
 
         {/* Right: Safety + Differentials + Billing + Cost + Audit */}
-        <div className="w-[28%] border-l border-[var(--border)] p-4 overflow-y-auto space-y-4">
+        <div className="w-full lg:w-[28%] border-t lg:border-t-0 lg:border-l border-[var(--border)] p-4 lg:overflow-y-auto space-y-4">
           <Card className="border-[var(--border)]">
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-2 text-xs">

@@ -14,7 +14,17 @@ import {
   ArrowRight,
   AlertCircle,
   Loader2,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
+
+const DEMO_ACCOUNTS = [
+  { role: "Doctor", email: "dr.arjun@cliniq.demo", label: "Dr. Arjun Sharma" },
+  { role: "Receptionist", email: "reception@cliniq.demo", label: "Front Desk" },
+  { role: "Patient", email: "priya.sharma@cliniq.demo", label: "Priya Sharma" },
+  { role: "Admin", email: "admin@cliniq.demo", label: "Clinic Admin" },
+  { role: "Researcher", email: "research@cliniq.demo", label: "Research Cohort" },
+];
 
 const ROLE_PATHS: Record<string, string> = {
   doctor: "/doctor",
@@ -31,6 +41,7 @@ export default function LoginPage() {
   const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showDemo, setShowDemo] = useState(false);
   const googleEnabled=process.env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED==='true';
   async function startGoogle(){
     if(loading)return;setLoading(true);setError(null);
@@ -205,6 +216,40 @@ export default function LoginPage() {
             </button>
           </form>
           {googleEnabled&&<button type="button" className="secondary-button w-full mt-4" disabled={loading} onClick={()=>void startGoogle()}>Continue with Google</button>}
+
+          <div className="mt-6 border-t border-[var(--border)] pt-4">
+            <button
+              type="button"
+              onClick={() => setShowDemo((v) => !v)}
+              className="w-full flex items-center justify-between text-xs font-medium text-[var(--foreground-muted)] hover:text-[var(--foreground)] transition-colors"
+            >
+              <span>Quick Synthetic Demo Sign-In</span>
+              {showDemo ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+            {showDemo && (
+              <div className="mt-3 space-y-1.5">
+                <p className="text-[11px] text-[var(--foreground-subtle)] mb-2">
+                  Synthetic seeded accounts (requires <code className="font-mono">npm run seed:demo</code>):
+                </p>
+                {DEMO_ACCOUNTS.map((acct) => (
+                  <button
+                    key={acct.email}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      setEmail(acct.email);
+                      setPassword("DemoCliniq!2026");
+                      void doLogin(acct.email, "DemoCliniq!2026");
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-left text-xs transition-colors"
+                  >
+                    <span className="font-medium text-[var(--foreground)]">{acct.label}</span>
+                    <span className="text-[10px] font-mono text-[var(--foreground-subtle)]">{acct.role}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </motion.div>
       </div>
     </div>

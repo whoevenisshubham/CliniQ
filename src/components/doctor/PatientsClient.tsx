@@ -1,202 +1,49 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import {
   Users, Search, Plus, ChevronRight, Filter, Phone,
   Stethoscope, AlertTriangle, Calendar, Heart, Droplets,
   Shield, FileText, Activity, Clock, MapPin, X,
-  ChevronDown, ChevronUp, Eye, Edit3, Download
+  ChevronDown, ChevronUp, Eye, Edit3, Download, Loader2, RefreshCw
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn, formatDate, getInitials } from "@/lib/utils";
 
-// ─── Comprehensive Mock Data ─────────────────────────────────────────────────
+interface PatientType {
+  id: string;
+  name: string;
+  age: number;
+  gender: "M" | "F" | "Other";
+  phone: string;
+  blood_group: string;
+  dob: string;
+  abha_id: string;
+  address: string;
+  allergies: string[];
+  chronic_conditions: string[];
+  emergency_contact: string;
+  last_visit: string;
+  total_visits: number;
+  status: "active" | "inactive";
+  insurance: string;
+  vitals: { bp: string; sugar: string; weight: string };
+  upcoming_appointment: string | null;
+  risk_level: "low" | "high" | "critical";
+}
 
-const MOCK_PATIENTS = [
-  {
-    id: "p-001",
-    name: "Priya Sharma",
-    age: 45,
-    gender: "F" as const,
-    phone: "+91 98765 43210",
-    blood_group: "B+",
-    dob: "1981-03-15",
-    abha_id: "ABHA-1234-5678-9012",
-    address: "42, Defence Colony, New Delhi",
-    allergies: ["Penicillin", "Sulfa drugs"],
-    chronic_conditions: ["Type 2 Diabetes", "Hypertension"],
-    emergency_contact: "+91 98765 43211 (Husband - Rajesh Sharma)",
-    last_visit: "2026-02-20",
-    total_visits: 14,
-    status: "active" as const,
-    insurance: "Star Health - Gold",
-    vitals: { bp: "148/92", sugar: "186 mg/dL", weight: "72 kg" },
-    upcoming_appointment: "2026-02-28 10:00 AM",
-    risk_level: "high" as const,
-  },
-  {
-    id: "p-002",
-    name: "Ramesh Patel",
-    age: 62,
-    gender: "M" as const,
-    phone: "+91 87654 32109",
-    blood_group: "O+",
-    dob: "1964-07-22",
-    abha_id: "ABHA-2345-6789-0123",
-    address: "15, Jubilee Hills, Hyderabad",
-    allergies: ["Aspirin"],
-    chronic_conditions: ["Coronary Artery Disease", "Hyperlipidemia"],
-    emergency_contact: "+91 87654 32110 (Wife - Sunita Patel)",
-    last_visit: "2026-02-24",
-    total_visits: 22,
-    status: "active" as const,
-    insurance: "CGHS",
-    vitals: { bp: "138/88", sugar: "112 mg/dL", weight: "78 kg" },
-    upcoming_appointment: "2026-03-01 11:00 AM",
-    risk_level: "critical" as const,
-  },
-  {
-    id: "p-003",
-    name: "Anita Verma",
-    age: 34,
-    gender: "F" as const,
-    phone: "+91 76543 21098",
-    blood_group: "A+",
-    dob: "1992-11-08",
-    abha_id: "ABHA-3456-7890-1234",
-    address: "78, Koramangala, Bangalore",
-    allergies: [],
-    chronic_conditions: ["Migraine"],
-    emergency_contact: "+91 76543 21099 (Mother - Kanta Verma)",
-    last_visit: "2026-02-18",
-    total_visits: 6,
-    status: "active" as const,
-    insurance: "Ayushman Bharat",
-    vitals: { bp: "118/76", sugar: "94 mg/dL", weight: "58 kg" },
-    upcoming_appointment: null,
-    risk_level: "low" as const,
-  },
-  {
-    id: "p-004",
-    name: "Suresh Kumar",
-    age: 55,
-    gender: "M" as const,
-    phone: "+91 65432 10987",
-    blood_group: "AB+",
-    dob: "1971-01-30",
-    abha_id: "ABHA-4567-8901-2345",
-    address: "23, Salt Lake, Kolkata",
-    allergies: ["Ibuprofen", "Codeine"],
-    chronic_conditions: ["Hypertension", "Chronic Kidney Disease Stage 3"],
-    emergency_contact: "+91 65432 10988 (Son - Amit Kumar)",
-    last_visit: "2026-02-22",
-    total_visits: 18,
-    status: "active" as const,
-    insurance: "National Insurance - Mediclaim",
-    vitals: { bp: "156/98", sugar: "128 mg/dL", weight: "85 kg" },
-    upcoming_appointment: "2026-02-27 02:00 PM",
-    risk_level: "high" as const,
-  },
-  {
-    id: "p-005",
-    name: "Meera Singh",
-    age: 28,
-    gender: "F" as const,
-    phone: "+91 54321 09876",
-    blood_group: "O-",
-    dob: "1998-06-12",
-    abha_id: "ABHA-5678-9012-3456",
-    address: "56, Bandra West, Mumbai",
-    allergies: ["Latex"],
-    chronic_conditions: [],
-    emergency_contact: "+91 54321 09877 (Father - Harpreet Singh)",
-    last_visit: "2026-02-15",
-    total_visits: 3,
-    status: "active" as const,
-    insurance: "ICICI Lombard",
-    vitals: { bp: "110/70", sugar: "88 mg/dL", weight: "54 kg" },
-    upcoming_appointment: null,
-    risk_level: "low" as const,
-  },
-  {
-    id: "p-006",
-    name: "Vikram Malhotra",
-    age: 71,
-    gender: "M" as const,
-    phone: "+91 43210 98765",
-    blood_group: "B-",
-    dob: "1955-04-19",
-    abha_id: "ABHA-6789-0123-4567",
-    address: "9, Civil Lines, Lucknow",
-    allergies: ["Metformin", "ACE Inhibitors"],
-    chronic_conditions: ["COPD", "Atrial Fibrillation", "Type 2 Diabetes"],
-    emergency_contact: "+91 43210 98766 (Daughter - Kavita Malhotra)",
-    last_visit: "2026-02-25",
-    total_visits: 31,
-    status: "active" as const,
-    insurance: "ECHS",
-    vitals: { bp: "142/86", sugar: "210 mg/dL", weight: "68 kg" },
-    upcoming_appointment: "2026-02-26 09:00 AM",
-    risk_level: "critical" as const,
-  },
-  {
-    id: "p-007",
-    name: "Lakshmi Iyer",
-    age: 50,
-    gender: "F" as const,
-    phone: "+91 32109 87654",
-    blood_group: "A-",
-    dob: "1976-09-03",
-    abha_id: "ABHA-7890-1234-5678",
-    address: "14, T Nagar, Chennai",
-    allergies: ["Shellfish"],
-    chronic_conditions: ["Hypothyroidism", "Osteoarthritis"],
-    emergency_contact: "+91 32109 87655 (Husband - Ravi Iyer)",
-    last_visit: "2026-01-28",
-    total_visits: 9,
-    status: "inactive" as const,
-    insurance: "New India Assurance",
-    vitals: { bp: "126/82", sugar: "102 mg/dL", weight: "66 kg" },
-    upcoming_appointment: null,
-    risk_level: "low" as const,
-  },
-  {
-    id: "p-008",
-    name: "Arjun Reddy",
-    age: 38,
-    gender: "M" as const,
-    phone: "+91 21098 76543",
-    blood_group: "O+",
-    dob: "1988-12-25",
-    abha_id: "ABHA-8901-2345-6789",
-    address: "31, Banjara Hills, Hyderabad",
-    allergies: [],
-    chronic_conditions: ["Asthma"],
-    emergency_contact: "+91 21098 76544 (Wife - Divya Reddy)",
-    last_visit: "2026-02-10",
-    total_visits: 7,
-    status: "active" as const,
-    insurance: "Max Bupa",
-    vitals: { bp: "122/78", sugar: "96 mg/dL", weight: "76 kg" },
-    upcoming_appointment: "2026-03-05 03:30 PM",
-    risk_level: "low" as const,
-  },
-];
-
-type PatientType = typeof MOCK_PATIENTS[0];
-
-// ─── Patient stats ────────────────────────────────────────────────────────────
-
-const STATS = [
-  { label: "Total Patients", value: MOCK_PATIENTS.length.toString(), icon: Users, color: "text-blue-400", bg: "bg-blue-500/10" },
-  { label: "High Risk", value: MOCK_PATIENTS.filter(p => p.risk_level === "critical" || p.risk_level === "high").length.toString(), icon: AlertTriangle, color: "text-red-400", bg: "bg-red-500/10" },
-  { label: "Today's Appts", value: "3", icon: Calendar, color: "text-green-400", bg: "bg-green-500/10" },
-  { label: "Active Cases", value: MOCK_PATIENTS.filter(p => p.status === "active").length.toString(), icon: Activity, color: "text-amber-400", bg: "bg-amber-500/10" },
-];
+function getPatientStats(patients: PatientType[]) {
+  return [
+    { label: "Total Patients", value: patients.length.toString(), icon: Users, color: "text-blue-400", bg: "bg-blue-500/10" },
+    { label: "High Risk", value: patients.filter((p) => p.risk_level === "critical" || p.risk_level === "high").length.toString(), icon: AlertTriangle, color: "text-red-400", bg: "bg-red-500/10" },
+    { label: "Upcoming Appts", value: patients.filter((p) => Boolean(p.upcoming_appointment)).length.toString(), icon: Calendar, color: "text-green-400", bg: "bg-green-500/10" },
+    { label: "Active Cases", value: patients.filter((p) => p.status === "active").length.toString(), icon: Activity, color: "text-amber-400", bg: "bg-amber-500/10" },
+  ];
+}
 
 // ─── Risk level config ────────────────────────────────────────────────────────
 
@@ -483,18 +330,86 @@ interface PatientsClientProps {
 }
 
 export function PatientsClient({ user }: PatientsClientProps) {
+  const [patients, setPatients] = useState<PatientType[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<FilterKey>("all");
   const [selectedPatient, setSelectedPatient] = useState<PatientType | null>(null);
   const [sortBy, setSortBy] = useState<"name" | "risk" | "lastVisit">("risk");
 
+  const loadPatients = useCallback(async () => {
+    setError(null);
+    try {
+      const res = await fetch("/api/patients", { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as {
+        patients?: Array<{
+          id: string;
+          name: string;
+          age?: number | null;
+          gender?: string | null;
+          phone?: string | null;
+          blood_group?: string | null;
+          dob?: string | null;
+          abha_id?: string | null;
+          address?: string | null;
+          allergies?: string[] | null;
+          chronic_conditions?: string[] | null;
+          emergency_contact?: string | null;
+          last_visit?: string | null;
+          total_visits?: number | null;
+          status?: string | null;
+          risk_level?: string | null;
+        }>;
+      };
+      const mapped: PatientType[] = (json.patients ?? []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        age: p.age ?? 0,
+        gender: p.gender === "M" || p.gender === "F" ? p.gender : "Other",
+        phone: p.phone ?? "—",
+        blood_group: p.blood_group ?? "—",
+        dob: p.dob ?? "—",
+        abha_id: p.abha_id ?? "Pending ABHA",
+        address: p.address ?? "—",
+        allergies: p.allergies ?? [],
+        chronic_conditions: p.chronic_conditions ?? [],
+        emergency_contact: p.emergency_contact ?? "—",
+        last_visit: p.last_visit ?? new Date().toISOString().slice(0, 10),
+        total_visits: p.total_visits ?? 0,
+        status: p.status === "inactive" ? "inactive" : "active",
+        insurance: "Standard OPD",
+        vitals: { bp: "—", sugar: "—", weight: "—" },
+        upcoming_appointment: null,
+        risk_level:
+          p.risk_level === "critical" || p.risk_level === "high"
+            ? p.risk_level
+            : (p.chronic_conditions?.length ?? 0) >= 2
+            ? "high"
+            : "low",
+      }));
+      setPatients(mapped);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load patient registry.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPatients();
+  }, [loadPatients]);
+
+  const STATS = useMemo(() => getPatientStats(patients), [patients]);
+
   const filteredPatients = useMemo(() => {
-    const list = MOCK_PATIENTS.filter((p) => {
+    const list = patients.filter((p) => {
       const matchesSearch =
         p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         p.phone.includes(searchQuery) ||
         p.abha_id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        p.chronic_conditions.some(c => c.toLowerCase().includes(searchQuery.toLowerCase()));
+        p.chronic_conditions.some((c) => c.toLowerCase().includes(searchQuery.toLowerCase()));
       if (!matchesSearch) return false;
 
       switch (activeFilter) {
@@ -507,17 +422,15 @@ export function PatientsClient({ user }: PatientsClientProps) {
       }
     });
 
-    // Sort
     list.sort((a, b) => {
       if (sortBy === "name") return a.name.localeCompare(b.name);
       if (sortBy === "lastVisit") return new Date(b.last_visit).getTime() - new Date(a.last_visit).getTime();
-      // risk: critical > high > low
       const riskOrder = { critical: 0, high: 1, low: 2 };
       return riskOrder[a.risk_level] - riskOrder[b.risk_level];
     });
 
     return list;
-  }, [searchQuery, activeFilter, sortBy]);
+  }, [patients, searchQuery, activeFilter, sortBy]);
 
   return (
     <div className="p-6 space-y-6 max-w-6xl mx-auto">
@@ -529,20 +442,29 @@ export function PatientsClient({ user }: PatientsClientProps) {
             Patient Registry
           </h1>
           <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            {MOCK_PATIENTS.length} patients · {MOCK_PATIENTS.filter(p => p.status === "active").length} active
+            {patients.length} patients · {patients.filter((p) => p.status === "active").length} active
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" className="gap-1.5 text-xs">
-            <Download className="w-3.5 h-3.5" />
-            Export
+          <Button variant="ghost" size="sm" onClick={() => void loadPatients()} className="gap-1.5 text-xs">
+            <RefreshCw className="w-3.5 h-3.5" />
+            Refresh
           </Button>
-          <Button size="sm" className="gap-1.5 text-xs">
-            <Plus className="w-3.5 h-3.5" />
-            Add Patient
-          </Button>
+          <Link href="/receptionist">
+            <Button size="sm" className="gap-1.5 text-xs">
+              <Plus className="w-3.5 h-3.5" />
+              Check-In Patient
+            </Button>
+          </Link>
         </div>
       </div>
+
+      {error && (
+        <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 flex items-center justify-between text-xs text-red-300">
+          <span>{error}</span>
+          <Button size="sm" variant="outline" onClick={() => void loadPatients()}>Retry</Button>
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

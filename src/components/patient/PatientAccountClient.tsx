@@ -12,72 +12,55 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 
-// ─── Mock data ─────────────────────────────────────────────────────────────────
-
-const MOCK_PROFILE = {
-    name: "Priya Sharma",
-    email: "priya.sharma@email.com",
-    phone: "+91 98765 43210",
-    dob: "1981-03-15",
-    gender: "Female",
-    blood_group: "B+",
-    abha_id: "14-5678-9012-3456",
-    address: "42, Sector 15, Gurugram, Haryana, 122001",
-    allergies: ["Sulfonamides", "Penicillin"],
-    chronic_conditions: ["Type 2 Diabetes", "Hypertension"],
-    emergency_contact: { name: "Rajesh Sharma", relation: "Spouse", phone: "+91 98765 43211" },
-    language_pref: "en" as "en" | "hi" | "hinglish",
-};
-
-const MOCK_FAMILY = [
-    { name: "Rajesh Sharma", relation: "Spouse", age: 48, conditions: ["Hypertension"] },
-    { name: "Aarav Sharma", relation: "Son", age: 18, conditions: [] },
-    { name: "Kamla Devi", relation: "Mother", age: 72, conditions: ["Type 2 Diabetes", "Osteoarthritis"] },
-];
-
-const MOCK_CONSENTS = [
-    { id: "c1", purpose: "Research Data Sharing", description: "Allow anonymized health data to be used for medical research", enabled: true },
-    { id: "c2", purpose: "Government Epidemiology", description: "Share aggregated data with public health authorities for disease tracking", enabled: true },
-    { id: "c3", purpose: "Insurance Claims", description: "Allow automated sharing of reports with your insurance provider", enabled: false },
-    { id: "c4", purpose: "WhatsApp Notifications", description: "Receive appointment reminders and reports via WhatsApp", enabled: true },
-];
-
 interface PatientAccountClientProps {
     user: { id: string; name: string; email: string; role: string };
 }
 
 export function PatientAccountClient({ user }: PatientAccountClientProps) {
     const [isEditing, setIsEditing] = useState(false);
-    const [profile, setProfile] = useState(MOCK_PROFILE);
-    const [consents, setConsents] = useState(MOCK_CONSENTS);
-    const [family, setFamily] = useState(MOCK_FAMILY);
+    const [profile, setProfile] = useState({
+        name: user.name,
+        email: user.email,
+        phone: "",
+        dob: "",
+        gender: "Other",
+        blood_group: "",
+        abha_id: "",
+        address: "",
+        allergies: [] as string[],
+        chronic_conditions: [] as string[],
+        emergency_contact: { name: "", relation: "", phone: "" },
+        language_pref: "en" as "en" | "hi" | "hinglish",
+    });
+    const [consents, setConsents] = useState<Array<{ id: string; purpose: string; description: string; enabled: boolean }>>([]);
+    const [family, setFamily] = useState<Array<{ name: string; relation: string; age: number; conditions: string[] }>>([]);
 
     useEffect(() => {
         async function fetchData() {
             try {
-                const res = await fetch(`/api/patients/${user.id}/profile`);
+                const res = await fetch(`/api/patients/${user.id}/profile`, { cache: "no-store" });
                 const data = await res.json();
                 if (data.profile) {
                     const p = data.profile;
                     setProfile({
-                        name: p.name ?? MOCK_PROFILE.name,
-                        email: user.email ?? MOCK_PROFILE.email,
-                        phone: p.phone ?? MOCK_PROFILE.phone,
-                        dob: p.dob ?? MOCK_PROFILE.dob,
-                        gender: p.gender === 'F' ? 'Female' : p.gender === 'M' ? 'Male' : (p.gender ?? MOCK_PROFILE.gender),
-                        blood_group: p.blood_group ?? MOCK_PROFILE.blood_group,
-                        abha_id: p.abha_id ?? MOCK_PROFILE.abha_id,
-                        address: p.address ?? MOCK_PROFILE.address,
-                        allergies: p.allergies ?? MOCK_PROFILE.allergies,
-                        chronic_conditions: p.chronic_conditions ?? MOCK_PROFILE.chronic_conditions,
-                        emergency_contact: p.emergency_contact ?? MOCK_PROFILE.emergency_contact,
+                        name: p.name ?? user.name,
+                        email: user.email ?? "",
+                        phone: p.phone ?? "",
+                        dob: p.dob ?? "",
+                        gender: p.gender === 'F' ? 'Female' : p.gender === 'M' ? 'Male' : (p.gender ?? 'Other'),
+                        blood_group: p.blood_group ?? "",
+                        abha_id: p.abha_id ?? "",
+                        address: p.address ?? "",
+                        allergies: p.allergies ?? [],
+                        chronic_conditions: p.chronic_conditions ?? [],
+                        emergency_contact: p.emergency_contact ?? { name: "", relation: "", phone: "" },
                         language_pref: (p.language_pref ?? 'en') as 'en' | 'hi' | 'hinglish',
                     });
-                    if (p.family_history && Array.isArray(p.family_history) && p.family_history.length > 0) {
+                    if (p.family_history && Array.isArray(p.family_history)) {
                         setFamily(p.family_history);
                     }
                 }
-                if (data.consents?.length > 0) {
+                if (Array.isArray(data.consents)) {
                     setConsents(data.consents.map((c: Record<string, unknown>) => ({
                         id: c.id as string,
                         purpose: c.purpose as string,
@@ -85,7 +68,7 @@ export function PatientAccountClient({ user }: PatientAccountClientProps) {
                         enabled: Boolean(c.enabled),
                     })));
                 }
-            } catch { /* keep mock data */ }
+            } catch { /* non-fatal */ }
         }
         fetchData();
     }, [user.id, user.email]);

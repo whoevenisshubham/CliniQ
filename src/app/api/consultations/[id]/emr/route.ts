@@ -277,13 +277,15 @@ async function upsertClinicalDraft(consultationId: string, body: unknown, lockCl
   }
 
   if (changedFields.length) {
-    diffLog.push({
-      revision: nextRevision,
-      actorId: principal.id,
-      source: "clinician_edit",
-      changedFields,
-      at: now,
-    });
+    for (const field of changedFields) {
+      diffLog.push({
+        field,
+        action: "updated",
+        summary: "Clinician edited",
+        at: now,
+        segmentIds: [],
+      });
+    }
   }
 
   const upsertRow = {

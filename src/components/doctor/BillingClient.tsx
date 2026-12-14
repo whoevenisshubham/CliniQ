@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   CreditCard, Search, IndianRupee, Clock, Receipt, Stethoscope,
   FlaskConical, Wrench, Pill, TrendingUp, Calendar, User,
   Download, Printer, ChevronRight, ChevronDown, ChevronUp,
   CheckCircle2, AlertTriangle, FileText, X, Eye, Filter,
-  Package
+  Package, Loader2, RefreshCw
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -58,208 +58,6 @@ interface BillingRecord {
   payment_method?: string;
   receipt_no: string;
 }
-
-const MOCK_BILLING: BillingRecord[] = [
-  {
-    id: "bill-001",
-    consultation_id: "c-001",
-    patient_name: "Priya Sharma",
-    patient_id: "p-001",
-    patient_age: 45,
-    patient_gender: "F",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-24",
-    consultation_type: "followup",
-    duration_minutes: 22,
-    line_items: [
-      { description: "Consultation Fee (Follow-up)", category: "consultation", quantity: 1, unit_price: 300, total: 300 },
-      { description: "Extended Consultation (22 min)", category: "consultation", quantity: 22, unit_price: 12, total: 264 },
-      { description: "Blood Glucose / HbA1c", category: "investigation", quantity: 1, unit_price: 150, total: 150 },
-      { description: "Fundoscopy", category: "procedure", quantity: 1, unit_price: 250, total: 250 },
-      { description: "Complete Blood Count (CBC)", category: "investigation", quantity: 1, unit_price: 250, total: 250 },
-      { description: "Renal Function Test", category: "investigation", quantity: 1, unit_price: 350, total: 350 },
-      { description: "Urine Routine + Microscopy", category: "investigation", quantity: 1, unit_price: 150, total: 150 },
-    ],
-    subtotal: 1714,
-    discount: 0,
-    tax: 86,
-    total: 1800,
-    insurance: "Star Health - Gold",
-    insurance_eligible: true,
-    insurance_covered: 1440,
-    patient_payable: 360,
-    payment_status: "paid",
-    payment_method: "UPI",
-    receipt_no: "NX-2026-0247",
-  },
-  {
-    id: "bill-002",
-    consultation_id: "c-002",
-    patient_name: "Ramesh Patel",
-    patient_id: "p-002",
-    patient_age: 62,
-    patient_gender: "M",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-24",
-    consultation_type: "general",
-    duration_minutes: 35,
-    line_items: [
-      { description: "Consultation Fee (General)", category: "consultation", quantity: 1, unit_price: 300, total: 300 },
-      { description: "Extended Consultation (35 min)", category: "consultation", quantity: 35, unit_price: 12, total: 420 },
-      { description: "12-Lead ECG", category: "investigation", quantity: 1, unit_price: 250, total: 250 },
-      { description: "Clinical Auscultation", category: "procedure", quantity: 1, unit_price: 150, total: 150 },
-      { description: "Cardiac Enzymes (Troponin)", category: "investigation", quantity: 1, unit_price: 900, total: 900 },
-      { description: "Lipid Profile", category: "investigation", quantity: 1, unit_price: 400, total: 400 },
-      { description: "Renal Function Test", category: "investigation", quantity: 1, unit_price: 350, total: 350 },
-      { description: "Chest X-Ray", category: "investigation", quantity: 1, unit_price: 500, total: 500 },
-      { description: "Pulse Oximetry Monitoring", category: "equipment", quantity: 1, unit_price: 100, total: 100 },
-    ],
-    subtotal: 3370,
-    discount: 0,
-    tax: 169,
-    total: 3539,
-    insurance: "CGHS",
-    insurance_eligible: true,
-    insurance_covered: 3539,
-    patient_payable: 0,
-    payment_status: "insurance-pending",
-    receipt_no: "NX-2026-0248",
-  },
-  {
-    id: "bill-003",
-    consultation_id: "c-003",
-    patient_name: "Anita Verma",
-    patient_id: "p-003",
-    patient_age: 34,
-    patient_gender: "F",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-18",
-    consultation_type: "general",
-    duration_minutes: 15,
-    line_items: [
-      { description: "Consultation Fee (General)", category: "consultation", quantity: 1, unit_price: 300, total: 300 },
-      { description: "Consultation Time (15 min)", category: "consultation", quantity: 15, unit_price: 12, total: 180 },
-      { description: "Complete Blood Count (CBC)", category: "investigation", quantity: 1, unit_price: 250, total: 250 },
-      { description: "Dengue Serology (NS1/IgM)", category: "investigation", quantity: 1, unit_price: 600, total: 600 },
-      { description: "Malaria Thick Smear / ICT", category: "investigation", quantity: 1, unit_price: 300, total: 300 },
-      { description: "Urine Routine + Microscopy", category: "investigation", quantity: 1, unit_price: 150, total: 150 },
-    ],
-    subtotal: 1780,
-    discount: 0,
-    tax: 89,
-    total: 1869,
-    insurance: "Ayushman Bharat",
-    insurance_eligible: true,
-    insurance_covered: 1869,
-    patient_payable: 0,
-    payment_status: "paid",
-    payment_method: "Ayushman Bharat Card",
-    receipt_no: "NX-2026-0234",
-  },
-  {
-    id: "bill-004",
-    consultation_id: "c-004",
-    patient_name: "Suresh Kumar",
-    patient_id: "p-004",
-    patient_age: 55,
-    patient_gender: "M",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-22",
-    consultation_type: "followup",
-    duration_minutes: 18,
-    line_items: [
-      { description: "Consultation Fee (Follow-up)", category: "consultation", quantity: 1, unit_price: 300, total: 300 },
-      { description: "Consultation Time (18 min)", category: "consultation", quantity: 18, unit_price: 12, total: 216 },
-      { description: "Renal Function Test", category: "investigation", quantity: 1, unit_price: 350, total: 350 },
-      { description: "Electrolytes Panel", category: "investigation", quantity: 1, unit_price: 300, total: 300 },
-      { description: "24hr Urine Protein", category: "investigation", quantity: 1, unit_price: 500, total: 500 },
-      { description: "Renal Doppler USG", category: "investigation", quantity: 1, unit_price: 800, total: 800 },
-      { description: "Fundoscopy", category: "procedure", quantity: 1, unit_price: 250, total: 250 },
-    ],
-    subtotal: 2716,
-    discount: 200,
-    tax: 126,
-    total: 2642,
-    insurance: "National Insurance - Mediclaim",
-    insurance_eligible: true,
-    insurance_covered: 2000,
-    patient_payable: 642,
-    payment_status: "pending",
-    receipt_no: "NX-2026-0241",
-  },
-  {
-    id: "bill-005",
-    consultation_id: "c-005",
-    patient_name: "Meera Singh",
-    patient_id: "p-005",
-    patient_age: 28,
-    patient_gender: "F",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-15",
-    consultation_type: "general",
-    duration_minutes: 12,
-    line_items: [
-      { description: "Consultation Fee (General)", category: "consultation", quantity: 1, unit_price: 300, total: 300 },
-      { description: "Consultation Time (12 min)", category: "consultation", quantity: 12, unit_price: 12, total: 144 },
-      { description: "IgE Levels", category: "investigation", quantity: 1, unit_price: 400, total: 400 },
-    ],
-    subtotal: 844,
-    discount: 0,
-    tax: 42,
-    total: 886,
-    insurance: "ICICI Lombard",
-    insurance_eligible: true,
-    insurance_covered: 700,
-    patient_payable: 186,
-    payment_status: "paid",
-    payment_method: "Card",
-    receipt_no: "NX-2026-0228",
-  },
-  {
-    id: "bill-006",
-    consultation_id: "c-006",
-    patient_name: "Vikram Malhotra",
-    patient_id: "p-006",
-    patient_age: 71,
-    patient_gender: "M",
-    doctor_name: "Dr. Arun Mehta",
-    date: "2026-02-25",
-    consultation_type: "emergency",
-    duration_minutes: 45,
-    line_items: [
-      { description: "Consultation Fee (Emergency)", category: "consultation", quantity: 1, unit_price: 500, total: 500 },
-      { description: "Extended Consultation (45 min)", category: "consultation", quantity: 45, unit_price: 12, total: 540 },
-      { description: "Nebulisation — SABA (×3)", category: "procedure", quantity: 3, unit_price: 350, total: 1050 },
-      { description: "Nebulisation — Ipratropium (×2)", category: "procedure", quantity: 2, unit_price: 350, total: 700 },
-      { description: "Arterial Blood Gas (ABG)", category: "investigation", quantity: 1, unit_price: 700, total: 700 },
-      { description: "Complete Blood Count (CBC)", category: "investigation", quantity: 1, unit_price: 250, total: 250 },
-      { description: "CRP (C-Reactive Protein)", category: "investigation", quantity: 1, unit_price: 400, total: 400 },
-      { description: "12-Lead ECG", category: "investigation", quantity: 1, unit_price: 250, total: 250 },
-      { description: "Chest X-Ray", category: "investigation", quantity: 1, unit_price: 500, total: 500 },
-      { description: "Blood Glucose / HbA1c", category: "investigation", quantity: 1, unit_price: 150, total: 150 },
-      { description: "Digoxin Level", category: "investigation", quantity: 1, unit_price: 500, total: 500 },
-      { description: "Sputum Culture & Sensitivity", category: "investigation", quantity: 1, unit_price: 800, total: 800 },
-      { description: "Oxygen Therapy (6hrs)", category: "equipment", quantity: 6, unit_price: 200, total: 1200 },
-      { description: "Cardiac Monitoring (6hrs)", category: "equipment", quantity: 6, unit_price: 500, total: 3000 },
-      { description: "Pulse Oximetry Monitoring", category: "equipment", quantity: 1, unit_price: 100, total: 100 },
-      { description: "Glucometry (×4)", category: "equipment", quantity: 4, unit_price: 80, total: 320 },
-      { description: "IV Access + Fluid", category: "procedure", quantity: 1, unit_price: 250, total: 250 },
-      { description: "Insulin Glargine Administration", category: "medication", quantity: 1, unit_price: 150, total: 150 },
-      { description: "Prednisolone 40mg", category: "medication", quantity: 5, unit_price: 8, total: 40 },
-      { description: "Azithromycin 500mg", category: "medication", quantity: 5, unit_price: 35, total: 175 },
-    ],
-    subtotal: 11075,
-    discount: 500,
-    tax: 529,
-    total: 11104,
-    insurance: "ECHS",
-    insurance_eligible: true,
-    insurance_covered: 11104,
-    patient_payable: 0,
-    payment_status: "insurance-pending",
-    receipt_no: "NX-2026-0250",
-  },
-];
 
 // ─── Category config ──────────────────────────────────────────────────────────
 
@@ -602,22 +400,46 @@ interface BillingClientProps {
 }
 
 export function BillingClient({ user }: BillingClientProps) {
+  const [bills, setBills] = useState<BillingRecord[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | BillingRecord["payment_status"]>("all");
   const [selectedBill, setSelectedBill] = useState<BillingRecord | null>(null);
 
-  const filteredBills = useMemo(() => {
-    return MOCK_BILLING.filter((b) => {
-      if (statusFilter !== "all" && b.payment_status !== statusFilter) return false;
-      const matchesSearch =
-        b.patient_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.receipt_no.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.insurance.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchesSearch;
-    }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [searchQuery, statusFilter]);
+  const loadBills = useCallback(async () => {
+    setError(null);
+    try {
+      const res = await fetch("/api/billing", { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as { records?: BillingRecord[] };
+      setBills(json.records ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load billing records.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
-  const stats = getStats(MOCK_BILLING);
+  useEffect(() => {
+    void loadBills();
+  }, [loadBills]);
+
+  const filteredBills = useMemo(() => {
+    return bills
+      .filter((b) => {
+        if (statusFilter !== "all" && b.payment_status !== statusFilter) return false;
+        const q = searchQuery.toLowerCase();
+        return (
+          b.patient_name.toLowerCase().includes(q) ||
+          b.receipt_no.toLowerCase().includes(q) ||
+          b.insurance.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }, [bills, searchQuery, statusFilter]);
+
+  const stats = getStats(bills);
 
   return (
     <div className="p-6 space-y-6 max-w-6xl mx-auto">
@@ -626,23 +448,26 @@ export function BillingClient({ user }: BillingClientProps) {
         <div>
           <h1 className="text-xl font-bold text-[var(--foreground)] flex items-center gap-2">
             <CreditCard className="w-5 h-5 text-amber-400" />
-            Billing & Invoices
+            Billing &amp; Invoices
           </h1>
           <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            {MOCK_BILLING.length} invoices · Auto-generated from consultations
+            {bills.length} invoices · Auto-generated from consultations
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" className="gap-1.5 text-xs">
-            <Download className="w-3.5 h-3.5" />
-            Export CSV
-          </Button>
-          <Button variant="outline" size="sm" className="gap-1.5 text-xs">
-            <FileText className="w-3.5 h-3.5" />
-            Generate Report
+          <Button variant="ghost" size="sm" onClick={() => void loadBills()} className="gap-1.5 text-xs">
+            <RefreshCw className="w-3.5 h-3.5" />
+            Refresh
           </Button>
         </div>
       </div>
+
+      {error && (
+        <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 flex items-center justify-between text-xs text-red-300">
+          <span>{error}</span>
+          <Button size="sm" variant="outline" onClick={() => void loadBills()}>Retry</Button>
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -702,7 +527,11 @@ export function BillingClient({ user }: BillingClientProps) {
 
           {/* Billing List */}
           <div className="space-y-2">
-            {filteredBills.length === 0 ? (
+            {isLoading ? (
+              <div className="flex items-center justify-center py-16 text-xs text-[var(--foreground-subtle)] gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" /> Loading invoices...
+              </div>
+            ) : filteredBills.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-[var(--foreground-subtle)]">
                 <CreditCard className="w-10 h-10 mb-3 opacity-30" />
                 <p className="text-sm">No invoices match your search</p>
@@ -723,31 +552,45 @@ export function BillingClient({ user }: BillingClientProps) {
         {/* Right sidebar */}
         <div className="space-y-4">
           {/* Revenue breakdown */}
-          <RevenueBreakdown bills={MOCK_BILLING} />
+          <RevenueBreakdown bills={bills} />
 
           {/* Recent activity */}
           <Card className="border-[var(--border)]">
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-2 text-xs">
                 <Clock className="w-3.5 h-3.5 text-blue-400" />
-                Recent Activity
+                Recent Invoices
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
-              {[
-                { action: "Invoice generated", patient: "V. Malhotra", amount: "₹11,104", time: "10:35 AM", color: "text-amber-400" },
-                { action: "Payment received", patient: "P. Sharma", amount: "₹360", time: "09:45 AM", color: "text-green-400" },
-                { action: "Insurance claim filed", patient: "R. Patel", amount: "₹3,539", time: "09:20 AM", color: "text-blue-400" },
-                { action: "Invoice generated", patient: "S. Kumar", amount: "₹2,642", time: "Yesterday", color: "text-amber-400" },
-                { action: "Payment received", patient: "M. Singh", amount: "₹186", time: "Feb 15", color: "text-green-400" },
-              ].map((item, i) => (
-                <div key={i} className="flex items-center gap-2 text-xs">
-                  <div className={cn("w-1.5 h-1.5 rounded-full shrink-0", item.color.replace("text-", "bg-"))} />
-                  <span className="text-[var(--foreground-muted)] flex-1 truncate">{item.action} — {item.patient}</span>
-                  <span className={cn("font-medium shrink-0", item.color)}>{item.amount}</span>
-                  <span className="text-[var(--foreground-subtle)] shrink-0 text-[10px]">{item.time}</span>
-                </div>
-              ))}
+              {bills.length === 0 ? (
+                <p className="text-xs text-[var(--foreground-subtle)]">No invoice activity yet.</p>
+              ) : (
+                bills.slice(0, 5).map((item) => (
+                  <div key={item.id} className="flex items-center gap-2 text-xs">
+                    <div
+                      className={cn(
+                        "w-1.5 h-1.5 rounded-full shrink-0",
+                        item.payment_status === "paid" ? "bg-green-400" : "bg-amber-400"
+                      )}
+                    />
+                    <span className="text-[var(--foreground-muted)] flex-1 truncate">
+                      {item.payment_status === "paid" ? "Paid" : "Billed"} — {item.patient_name}
+                    </span>
+                    <span
+                      className={cn(
+                        "font-medium shrink-0",
+                        item.payment_status === "paid" ? "text-green-400" : "text-amber-400"
+                      )}
+                    >
+                      {formatINR(item.total)}
+                    </span>
+                    <span className="text-[var(--foreground-subtle)] shrink-0 text-[10px]">
+                      {item.date}
+                    </span>
+                  </div>
+                ))
+              )}
             </CardContent>
           </Card>
 
@@ -760,17 +603,24 @@ export function BillingClient({ user }: BillingClientProps) {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
-              {Object.entries(
-                MOCK_BILLING.reduce<Record<string, number>>((acc, b) => {
-                  acc[b.insurance] = (acc[b.insurance] || 0) + b.insurance_covered;
-                  return acc;
-                }, {})
-              ).sort((a, b) => b[1] - a[1]).map(([insurer, amount]) => (
-                <div key={insurer} className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--foreground-muted)] truncate flex-1">{insurer}</span>
-                  <span className="text-purple-400 font-medium shrink-0">{formatINR(amount)}</span>
-                </div>
-              ))}
+              {bills.length === 0 ? (
+                <p className="text-xs text-[var(--foreground-subtle)]">No insurance claims yet.</p>
+              ) : (
+                Object.entries(
+                  bills.reduce<Record<string, number>>((acc, b) => {
+                    const key = b.insurance || "Self-Pay";
+                    acc[key] = (acc[key] || 0) + b.insurance_covered;
+                    return acc;
+                  }, {})
+                )
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([insurer, amount]) => (
+                    <div key={insurer} className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--foreground-muted)] truncate flex-1">{insurer}</span>
+                      <span className="text-purple-400 font-medium shrink-0">{formatINR(amount)}</span>
+                    </div>
+                  ))
+              )}
             </CardContent>
           </Card>
         </div>

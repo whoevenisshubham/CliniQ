@@ -127,7 +127,7 @@ export function RevisionDiffDrawer({
                       </span>
                     </div>
                     <p className="text-xs font-medium text-[var(--foreground)] capitalize">
-                      {diff.field.replaceAll("_", " ")}
+                      {(diff.field ?? "note").replaceAll("_", " ")}
                     </p>
                     <p className="text-[11px] text-[var(--foreground-muted)] leading-snug">
                       {diff.summary}

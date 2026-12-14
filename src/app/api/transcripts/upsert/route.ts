@@ -47,6 +47,7 @@ export async function POST(request: Request) {
         consultation_id: input.consultationId,
         snapshot: emptySnapshot(),
         revision: 0,
+        updated_by: principal.id,
       },
       { onConflict: "consultation_id", ignoreDuplicates: true }
     );

@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { useClinicRealtime } from "@/hooks/useClinicRealtime";
 import { getInitials } from "@/lib/utils";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -44,8 +45,14 @@ interface PatientResult {
     chronic_conditions: string[];
 }
 
+interface DoctorOption {
+    id: string;
+    name: string;
+    department?: string | null;
+}
+
 interface ReceptionistDashboardClientProps {
-    user: { id: string; name: string; email: string; role: string };
+    user: { id: string; name: string; email: string; role: string; workspaceId?: string | null };
 }
 
 const PRIORITY_CONFIG = {
@@ -61,18 +68,18 @@ const STATUS_CONFIG: Record<string, { color: string; label: string }> = {
     "no-show": { color: "text-red-400 bg-red-500/10", label: "No Show" },
 };
 
-const DOCTORS = [
-    { id: "demo-doctor-001", name: "Dr. Arjun Sharma", department: "Internal Medicine" },
-    { id: "demo-doctor-002", name: "Dr. Neha Patel", department: "General Medicine" },
-];
-
-async function loadQueue(): Promise<QueueEntry[] | null> {
+async function loadQueueWithDoctors(): Promise<{ queue: QueueEntry[]; doctors: DoctorOption[] } | null> {
     try {
-        const response = await fetch("/api/queue");
+        const response = await fetch("/api/queue?include=doctors", { cache: "no-store" });
         if (!response.ok) return null;
-        const data = await response.json();
-        return Array.isArray(data.queue) ? data.queue : null;
-    } catch { return null; }
+        const data = (await response.json()) as { queue?: QueueEntry[]; doctors?: DoctorOption[] };
+        return {
+            queue: Array.isArray(data.queue) ? data.queue : [],
+            doctors: Array.isArray(data.doctors) ? data.doctors : [],
+        };
+    } catch {
+        return null;
+    }
 }
 
 export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClientProps) {
@@ -83,6 +90,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
     }, []);
     const [activeTab, setActiveTab] = useState<"queue" | "register" | "vitals">("queue");
     const [queue, setQueue] = useState<QueueEntry[]>([]);
+    const [doctors, setDoctors] = useState<DoctorOption[]>([]);
     const [searchQuery, setSearchQuery] = useState("");
     const [searchResults, setSearchResults] = useState<PatientResult[]>([]);
     const [isSearching, setIsSearching] = useState(false);
@@ -95,8 +103,8 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
 
     // Queue form
     const [queueForm, setQueueForm] = useState({
-        patient_id: "", patient_name: "", doctor_id: DOCTORS[0].id,
-        doctor_name: DOCTORS[0].name, priority: "normal", reason: "", visit_type: "walk-in",
+        patient_id: "", patient_name: "", doctor_id: "",
+        doctor_name: "", priority: "normal", reason: "", visit_type: "walk-in",
     });
     const [showQueueForm, setShowQueueForm] = useState(false);
 
@@ -106,19 +114,29 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
     });
     const [vitalsQueueId, setVitalsQueueId] = useState<string | null>(null);
 
-    // Fetch queue
+    // Fetch queue + workspace doctors
     const fetchQueue = useCallback(async () => {
-        const rows = await loadQueue();
-        if (rows) setQueue(rows);
+        const payload = await loadQueueWithDoctors();
+        if (!payload) return;
+        setQueue(payload.queue);
+        if (payload.doctors.length > 0) {
+            setDoctors(payload.doctors);
+            setQueueForm((prev) =>
+                prev.doctor_id
+                    ? prev
+                    : { ...prev, doctor_id: payload.doctors[0].id, doctor_name: payload.doctors[0].name }
+            );
+        }
     }, []);
 
     useEffect(() => {
-        let active = true;
-        const refresh = () => loadQueue().then(rows => { if (active && rows) setQueue(rows); });
-        refresh();
-        const interval = setInterval(refresh, 10000);
-        return () => { active = false; clearInterval(interval); };
-    }, []);
+        void fetchQueue();
+    }, [fetchQueue]);
+
+    useClinicRealtime({
+        workspaceId: user.workspaceId ?? undefined,
+        onRefresh: fetchQueue,
+    });
 
     // Search patients
     const handleSearch = useCallback(async (q: string) => {
@@ -150,7 +168,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
             if (data.patient) {
                 setQueueForm(prev => ({
                     ...prev,
-                    patient_id: data.patient.user_id,
+                    patient_id: data.patient.id ?? data.patient.user_id ?? "",
                     patient_name: regForm.name,
                 }));
                 setShowQueueForm(true);
@@ -170,8 +188,16 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                 body: JSON.stringify({ ...queueForm, registered_by: user.id }),
             });
             setShowQueueForm(false);
-            setQueueForm({ patient_id: "", patient_name: "", doctor_id: DOCTORS[0].id, doctor_name: DOCTORS[0].name, priority: "normal", reason: "", visit_type: "walk-in" });
-            fetchQueue();
+            setQueueForm({
+                patient_id: "",
+                patient_name: "",
+                doctor_id: doctors[0]?.id ?? "",
+                doctor_name: doctors[0]?.name ?? "",
+                priority: "normal",
+                reason: "",
+                visit_type: "walk-in",
+            });
+            void fetchQueue();
         } catch { /* error */ }
     };
 
@@ -339,8 +365,12 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                                     </div>
                                     <div>
                                         <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">Doctor</label>
-                                        <select value={queueForm.doctor_id} onChange={(e) => { const d = DOCTORS.find(d => d.id === e.target.value); setQueueForm({ ...queueForm, doctor_id: e.target.value, doctor_name: d?.name ?? "" }); }} className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50">
-                                            {DOCTORS.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                                        <select value={queueForm.doctor_id} onChange={(e) => { const d = doctors.find(doc => doc.id === e.target.value); setQueueForm({ ...queueForm, doctor_id: e.target.value, doctor_name: d?.name ?? "" }); }} className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50">
+                                            {doctors.length === 0 ? (
+                                                <option value="">No active doctors found</option>
+                                            ) : (
+                                                doctors.map(d => <option key={d.id} value={d.id}>{d.name}{d.department ? ` (${d.department})` : ""}</option>)
+                                            )}
                                         </select>
                                     </div>
                                     <div>

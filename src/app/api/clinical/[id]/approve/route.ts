@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { hashAuditEntry } from "@/lib/audit-chain";
 import { evaluateConsultationSafety } from "@/lib/clinical/safety-rules";
 import { validateClinicalSnapshot } from "@/lib/clinical/schema";
 import { emptySnapshot, type ClinicalSnapshot } from "@/lib/contracts/clinical";
@@ -65,7 +66,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           .limit(1),
         admin
           .from("audit_log")
-          .select("hash")
+          .select("hash,sequence_no")
           .eq("consultation_id", id)
           .order("timestamp", { ascending: false })
           .limit(1)
@@ -229,12 +230,22 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       icd_codes_count: Array.isArray(icdCodes) ? icdCodes.length : 0,
       acknowledgements_count: Object.keys(acknowledgements).length,
     };
-    const nextAuditHash = createHash("sha256")
-      .update(`${prevHash}|CONSULTATION_ENDED|${id}|${nowIso}|${JSON.stringify(auditPayload)}`)
-      .digest("hex");
+    const nextAuditHash = await hashAuditEntry(
+      prevHash,
+      "CONSULTATION_ENDED",
+      auditPayload,
+      nowIso
+    );
+    const nextSeqNo =
+      typeof (lastAudit as { sequence_no?: number | null } | null)?.sequence_no === "number"
+        ? ((lastAudit as { sequence_no: number }).sequence_no + 1)
+        : 1;
 
     await admin.from("audit_log").insert({
       consultation_id: id,
+      workspace_id: consultation.workspace_id,
+      sequence_no: nextSeqNo,
+      event_version: 1,
       event_type: "CONSULTATION_ENDED",
       actor_id: principal.id,
       actor_role: principal.role,
