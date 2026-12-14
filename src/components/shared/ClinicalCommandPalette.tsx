@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { computeBilling } from "@/lib/billing-engine";
 import { DRUG_DATABASE, type DrugEntry } from "@/lib/jan-aushadhi";
 import { useConsultationStore } from "@/store/consultationStore";
 import type { IcdCode, UserRole } from "@/lib/types";
@@ -157,7 +158,17 @@ export function ClinicalCommandPalette({ role }: ClinicalCommandPaletteProps) {
           total: jaTotal,
         },
       ];
-      store.updateBillingDraft({ line_items: nextItems });
+      const computed = computeBilling({
+        durationMs: store.scribe.duration_ms,
+        transcript: store.scribe.full_transcript,
+        existingItems: nextItems,
+      });
+      store.updateBillingDraft({
+        line_items: nextItems,
+        subtotal: computed.subtotal,
+        tax: computed.tax,
+        total: computed.total,
+      });
       window.dispatchEvent(
         new CustomEvent("cliniq:command-action", { detail: { type: "add_ja_med", drug } })
       );
@@ -217,7 +228,7 @@ export function ClinicalCommandPalette({ role }: ClinicalCommandPaletteProps) {
             </div>
 
             {feedback && (
-              <div className="px-4 py-2 bg-emerald-500/15 border-b border-emerald-500/30 text-xs text-emerald-300 font-medium">
+              <div className="px-4 py-2 bg-emerald-500/15 border-b border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300 font-medium">
                 {feedback}
               </div>
             )}

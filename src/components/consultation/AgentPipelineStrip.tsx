@@ -41,11 +41,11 @@ function StagePill({
 }) {
   const tone =
     state.status === "running"
-      ? "bg-blue-500/15 border-blue-500/40 text-blue-300"
+      ? "bg-blue-500/15 border-blue-500/40 text-blue-700 dark:text-blue-300"
       : state.status === "done"
-      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
       : state.status === "error"
-      ? "bg-red-500/10 border-red-500/30 text-red-300"
+      ? "bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-300"
       : "bg-[var(--background-secondary)] border-[var(--border)] text-[var(--foreground-subtle)]";
 
   return (

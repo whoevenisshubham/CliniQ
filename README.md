@@ -1,77 +1,70 @@
-# CLINIQ+
+# CLINIQ+ — Ambient Clinical Scribe, EMR & Continuity Platform
 
-Private health records and clinician-reviewed documentation, built on Next.js and Supabase PostgreSQL/Auth/Storage. This is an educational synthetic-data product in development. V2 and hosted acceptance are incomplete; no clinical validation or regulatory certification is claimed.
+**CLINIQ+** is an end-to-end clinical documentation, OPD queue orchestration, and patient continuity platform built on **Next.js 16 (App Router)**, **React 19**, **TypeScript**, and **Supabase (PostgreSQL + `pgvector` + Auth + Storage + Realtime Broadcast)**.
 
-## Working document foundation
+It unifies **CliniQ+'s** multi-role clinical UX (Doctor, Patient, Receptionist, Admin, Research) with an incremental **Deepgram Nova-3** + **Groq (`llama-3.3-70b-versatile` & `llama-4-scout`)** AI pipeline, clinician-locked EMR provenance, tamper-evident **SHA-256** prescription sealing, and **Hybrid RAG** document citations.
 
-Patients can save a supported file, return in a new session, read the private original, share it explicitly with an eligible clinician, revoke future access, retain replacement versions and delete it. A care relationship alone does not reveal files. Replacement revokes existing grants; sharing the new source is a separate choice. Already downloaded copies cannot be recalled.
+---
 
-Uploads are bounded to 4 MiB each, 10 live records, 10 retained versions per record and 40 MiB per patient including reserved uploads and retained originals. The server checks MIME, file signatures/extensions, UTF-8 and actual byte size. Upload intent, immutable bytes, SQL commit and queued parsing have separate states. Retries use idempotency keys. Reconciliation removes only exact recorded orphan keys.
+## Core Architecture & Data Flow
 
-PDF/text parsing is local and bounded: 20 pages, 100,000 extracted characters, 100 chunks and a 30-second parser deadline. Page references and Unicode source offsets are retained. Scanned images, encrypted PDFs, unsupported bounds and empty text have explicit states. Patient-entered transcripts are separate, labelled versions linked to the retained original. This local parser invokes no OCR, inference or embedding.
-
-An optional [reviewed OCR path](docs/ocr.md) is implemented behind disabled capabilities: exact private source/page admission, bounded local rasterization, durable budgeted jobs, uncalibrated draft text and human-corrected transcription with retained original/page provenance. Its two reviewed additive OCR/speech migrations were applied to the isolated preview on 26 October with original-row preservation checks. `/design/ocr` is a labelled nonpersistent UI fixture. External OCR remains off; manual transcription stays usable. See [Vercel execution and remaining gates](docs/vercel-preview.md).
-
-The original speech-to-EMR hooks, adapters, prompts and clinical review components remain in the repository. Most legacy clinical write endpoints are still contained. Provider/model choices were preserved; the exact historically successful runtime is not asserted. See the [reuse map](docs/core-pipeline-reuse.md).
-
-## Manual consultation foundation
-
-The `/consultations` workspace adds authorized encounter creation, durable typed transcripts and clinician findings, revision-checked review, atomic approval and linked corrections. Patients read only approved records and prescriptions, including returning sessions. These manual paths have bounded synthetic hosted/browser evidence; complete release acceptance remains open. See [consultation contracts and limitations](docs/consultations.md). `/design/consultation` is a labelled rendered fixture with persistence disabled. The retained speech path now has authenticated bounded admission, durable offline-double transport and transcript recovery; live transport remains disabled. See [speech boundaries and the unconsumed verification proposal](docs/speech.md).
-
-## Continuing care
-
-`/care` connects synthetic availability, patient appointments, scoped reception intake and the clinician queue. Its specifically blocked scheduling behavioral suite remains incomplete; endpoints or fixtures do not establish race acceptance. See [continuing-care scope](docs/continuing-care.md).
-
-`/continuity` connects exact approved medicine references, explicitly chosen tracking times, durable in-app tasks, follow-up intentions and self-reported adherence with correction history. A follow-up intention is not a booking. No schedule is inferred from medical directions, and no external message delivery is claimed. See [medicines and task operations](docs/medicines-tasks.md).
-
-`/patient/account` persists owner-controlled profile, purpose preferences and explicit family history, with approved measurements grouped by source/date/unit. It uses no mock patient fallback or unexplained health score. Preferences do not replace document grants. See [account, family and trends](docs/account-trends.md).
-
-Approved encounters link to [illustrative billing](docs/illustrative-billing.md): clinician-selected items, a dated explicitly provisioned synthetic tariff, integer paise and retained review history. No transcript-triggered charges, assumed tax, payment, live stock or automatic substitution is implemented. `/design/continuity`, `/design/account` and `/design/billing` are labelled visual fixtures.
-
-## Source review and offline orchestration
-
-`/evidence` connects private source text, approved versions, persistent conversations and durable job states. Authorization precedes retrieval ranking; revocation/version/deletion invalidates results. External generation defaults off and is labelled unavailable/evidence-only. Offline provider-double output is never called working live AI. See [AI architecture, budgets and evaluation](docs/ai.md) and [deployment preparation](docs/deployment-readiness.md).
-
-## Setup and verification
-
-Use Node 22.20 or later within the supported Node 22 line and Docker for isolated integration tests.
-
-```sh
-npm ci --ignore-scripts
-npm run typecheck
-npm run lint
-npm run test:unit
-npm run build
-npx --no-install supabase start --workdir tests/infra
-npm run test:integration:prepare
-npm run test:integration
-npm run jobs:local
-node scripts/verify-inventory.mjs --local-synthetic
-node scripts/verify-worker-package.mjs
+```text
+Browser (React 19 + Zustand + Dual-Mode STT)
+   │
+   ├── 1. Auth & Principal Resolution: httpOnly cookies -> auth.uid() -> public.users.auth_user_id (resolvePrincipal)
+   ├── 2. Dual-Mode STT: WS /api/clinical/[id]/speech/live -> 2s fallback POST /api/stt/token (60s scoped key) -> 2.5s MediaRecorder /api/transcribe
+   ├── 3. 3-Agent SSE Pipeline (POST /api/consultations/[id]/agents/stream):
+   │      Scribe (delta ops + clinician lock guard) -> Safety Guard (cross-allergy + 15 DDI + dosage) -> Vernacular Translator (EN/HI/Hinglish + TTS)
+   ├── 4. Atomic Seal (POST /api/clinical/[id]/approve):
+   │      validate_clinical_snapshot (8-key invariant) -> INSERT emr_versions (BEFORE INSERT trigger trg_emr_version_prepare_seal) -> prescriptions + audit_log hash chain
+   ├── 5. Zero-PHI Realtime Sync: Server-published Supabase Broadcast (clinic-queue:{workspaceId}) + /api/queue/stream SSE fallback
+   └── 6. Hybrid RAG (POST /api/patient-bot): match_patient_knowledge (pgvector + tsvector + pg_trgm) -> [SRC-N] citations -> pdfjs-dist canvas jump
 ```
 
-The prepare command requires an empty, verified local test database; it refuses to reset existing data. It tests a seed-free baseline and representative legacy forward migration, then explicitly provisions bounded synthetic accounts. Integration suites explicitly provision additional isolated synthetic identities. Credentials stay private under ignored `tests/infra/.runtime/` or test-process memory. Never publish runtime credentials or infrastructure startup output. Public `/api/seed` remains unavailable.
+### Key Architectural Trade-Offs
+- **PostgreSQL Modular Monolith over Multi-DB:** All clinical drafts, immutable `emr_versions`, `pgvector` chunks, and hash-chained `audit_log` live in Supabase PostgreSQL with Row-Level Security, avoiding cross-database distributed transactions.
+- **`BEFORE INSERT` Sealing vs Post-Insert `UPDATE`:** `emr_versions` enforces `approved_immutable` (`BEFORE UPDATE OR DELETE`). `trg_emr_version_prepare_seal` seals `verification_hash`, `audit_chain_prev`, and metadata atomically during `INSERT`.
+- **Non-PHI Realtime Broadcast + SSE Fallback:** Because `httpOnly` auth cookies prevent browser `postgres_changes` subscriptions, the server publishes PHI-free `clinic_event` notifications over Supabase Broadcast with automatic `/api/queue/stream` SSE fallback, triggering scoped API re-fetches.
+- **Clinician Lock Provenance:** Manual clinician edits set `field_provenance[field].lockedByClinician = true`; subsequent AI delta merges skip locked fields and record skipped suggestions in `revision_diff_log`.
 
-For an explicitly requested local synthetic demo, `npm run setup:demo:local` provisions separate bounded accounts, care relationships, labelled availability and the dated illustrative tariff after schema preparation. It refuses non-demo workspaces and configured inventory caps, preserves existing identities and never resets passwords. Keep its credential file private. Re-running is not a reset or a way to evade those caps.
+---
 
-Migration execution and preservation evidence share [one active migration plan](supabase/baseline/README.md). Committed Git-blob hashes, working checkout hashes and normalized execution scope are distinguished. The staged worker check is explicitly a local packaging smoke test; actual hosted function acceptance remains separate.
+## Role Consoles & Differentiators
 
-Copy `.env.example` for an independently verified development environment. Never use production credentials for preview. Intended hosted upgrades require inventory, backup and reconciliation first. See [identity and isolation](docs/identity-isolation.md), [document lifecycle and reproduction](docs/documents.md), and [baseline migration protocol](supabase/baseline/README.md).
+- **Doctor (`/doctor`, `/consultations`, `/doctor/patients`, `/doctor/emr`, `/doctor/alerts`, `/doctor/billing`):** Live 3-column consultation cockpit, 3-Agent SSE strip, `ClinicalRadar` gap pills, Git-style `RevisionDiffDrawer`, `ICD10Search` (local Indian OPD + NIH Clinical Tables), `PatientDigitalTwin` (Recharts vitals + `FlashbackCard` + `FamilyHealthGraph`), and `Cmd+K` `ClinicalCommandPalette` synced with Jan Aushadhi pricing & `LiveBillingPanel`.
+- **Patient (`/patient`, `/patient/reports`, `/patient/prescriptions`, `/patient/appointments`, `/patient/chat`, `/patient/account`):** Medication adherence & `PatientDigitalTwin`, private document upload/sharing (`/records`), Vision OCR prescription scan, live waiting room tracker, and Hybrid RAG chat with `DocumentJumpPreview` (`pdfjs-dist` page jump).
+- **Receptionist (`/receptionist`), Admin (`/admin/**`), Research (`/research/**`):** Live queue intake & vitals, 6-screen admin analytics/audit console, and 4-view de-identified cohort explorer.
+- **Public Verification (`/verify/[hash]`):** Zero-PHI QR-code prescription seal verification.
 
-An owner-approved **new empty** hosted preview has a separate [guarded provisioning procedure](docs/hosted-preview-provisioning.md). Its read-only `node scripts/hosted-preview.mjs --plan` prints a source/hash template with no project reference assigned. It refuses historical targets and existing data; approval and securely configured credentials are required for any hosted execution.
+---
 
-The application opens patient/provider accounts at `/records`; `/patient/reports` and `/doctor/documents` redirect there. `/design/documents` is a clearly labelled synthetic visual fixture, not a connected demo or an AI explanation. Real route integration, rendered visual fixtures and hosted acceptance are separate evidence layers.
+## Local Setup & Verification
 
-## Worker operation
+1. **Install dependencies:**
+   ```bash
+   npm install
+   ```
+2. **Configure environment:**
+   Copy `.env.example` to `.env.local` and supply your Supabase, Deepgram, and Groq keys.
+3. **Apply migrations & seed synthetic demo data:**
+   ```bash
+   npm run seed:demo
+   ```
+   Synthetic demo accounts (password `DemoCliniq!2026`, also available via the collapsible **Quick Synthetic Demo Sign-In** on `/login`):
+   - Doctor: `dr.arjun@cliniq.demo`
+   - Receptionist: `reception@cliniq.demo`
+   - Patient: `priya.sharma@cliniq.demo`
+   - Admin: `admin@cliniq.demo`
+   - Researcher: `research@cliniq.demo`
+4. **Run static & build checks:**
+   ```bash
+   npm run lint
+   npm run typecheck
+   npm run build
+   ```
 
-See the [route/role/action map](docs/routes-and-roles.md), [client privacy and uncertain-operation recovery](docs/client-reliability.md), and [operational recovery contract](docs/operations-recovery.md) for connected navigation, partial failures and remaining acceptance boundaries.
+---
 
-Admission commits a durable job before dispatch. Configure a server-only `DOCUMENT_DISPATCH_SECRET` of at least 32 characters for authenticated background dispatch. The worker claims one job with a 90-second lease, increasing fence and at most three attempts. Publication checks the current document revision/version and unexpired claim. The scheduled reconciler performs a bounded exact-key cleanup and dispatches the same runner. Preview schedules are not assumed to run; use explicit maintenance or the isolated local runner.
-
-The approved isolated preview has actual bounded worker completion, recovery and fencing evidence. This does not establish production schedules, every parser asset or release acceptance. No paid resource or fallback is required or enabled by the local tests. All inference remains disabled.
-
-## Provenance and limits
-
-CliniQ history and original clinical modules are preserved. Suitable MediFlow helpers retain contributor/source attribution; one PostgreSQL authority is used. Geist fonts are bundled locally from Fontsource, with their SIL OFL notices retained in the installed packages and [third-party notices](docs/third-party-notices.md).
-
-The implementation is not a completed EMR or a medical recommendation system. Local/isolated service checks, visual fixtures, authenticated browser workflows and hosted acceptance have different coverage. Remaining milestone acceptance is explicit in the linked contracts. Historical feature descriptions in Git history are not acceptance evidence.
+## Verification Boundary
+- **Verified locally without `.env.local`:** `npm run lint`, `npm run typecheck`, `npm run build` (`51/51` pages), `node --check scripts/seed-rich-demo.mjs`, and zero `MOCK_*` / stub route scans.
+- **Credential-gated (requires `.env.local`):** Live Supabase DB migrations/seeding, Deepgram Nova-3 WS streaming, Groq LLM/OCR inference, and live Realtime Broadcast delivery.

@@ -24,7 +24,7 @@ export function ClinicalRadar({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <Lightbulb className="w-3.5 h-3.5 text-amber-400" />
-          <span className="text-[11px] font-semibold text-amber-300">
+          <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
             Clinical Gap Radar ({prompts.length})
           </span>
         </div>

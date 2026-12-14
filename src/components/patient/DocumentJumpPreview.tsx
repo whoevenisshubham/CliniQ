@@ -37,6 +37,7 @@ export function DocumentJumpPreview({ citation, onClose }: DocumentJumpPreviewPr
   const [isLoading, setIsLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [textContent, setTextContent] = useState<string | null>(null);
   const pdfDocRef = useRef<unknown>(null);
 
   useEffect(() => {
@@ -44,6 +45,7 @@ export function DocumentJumpPreview({ citation, onClose }: DocumentJumpPreviewPr
     setPageNum(Math.max(1, citation.page || 1));
     setPreviewError(null);
     setImageUrl(null);
+    setTextContent(null);
     pdfDocRef.current = null;
 
     if (citation.sourceType !== "document") return;
@@ -74,13 +76,18 @@ export function DocumentJumpPreview({ citation, onClose }: DocumentJumpPreviewPr
           return;
         }
 
+        if (contentType.startsWith("text/")) {
+          const txt = await blob.text();
+          if (cancelled) return;
+          setTextContent(txt.slice(0, 100_000));
+          setNumPages(1);
+          return;
+        }
+
         const buf = await blob.arrayBuffer();
         const pdfjs = await import("pdfjs-dist");
-        pdfjs.GlobalWorkerOptions.workerSrc = "";
-        const loadingTask = pdfjs.getDocument({
-          data: buf,
-          disableWorker: true,
-        } as unknown as Parameters<typeof pdfjs.getDocument>[0]);
+        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+        const loadingTask = pdfjs.getDocument({ data: buf });
         const doc = await loadingTask.promise;
         if (cancelled) return;
         pdfDocRef.current = doc;
@@ -164,7 +171,7 @@ export function DocumentJumpPreview({ citation, onClose }: DocumentJumpPreviewPr
 
       {/* Highlighted excerpt callout */}
       <div className="px-4 py-2.5 border-b border-[var(--border)] bg-amber-500/8">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-300 mb-1">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300 mb-1">
           Matched Evidence Excerpt
         </p>
         <p className="text-xs text-[var(--foreground)] leading-relaxed">{citation.excerpt}</p>
@@ -229,6 +236,10 @@ export function DocumentJumpPreview({ citation, onClose }: DocumentJumpPreviewPr
             ) : imageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={imageUrl} alt={citation.title} className="max-w-full rounded-lg border border-[var(--border)]" />
+            ) : textContent !== null ? (
+              <pre className="w-full p-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--foreground)] whitespace-pre-wrap font-mono leading-relaxed">
+                {textContent}
+              </pre>
             ) : (
               <canvas ref={canvasRef} className="rounded-lg border border-[var(--border)] shadow-lg max-w-full" />
             )}

@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Generated isolated fixtures and staged third-party worker bundles.
     "tests/infra/.runtime/**",
+    "public/pdf.worker.min.mjs",
   ]),
 ]);
 

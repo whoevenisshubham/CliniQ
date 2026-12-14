@@ -130,8 +130,23 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
     }, []);
 
     useEffect(() => {
-        void fetchQueue();
-    }, [fetchQueue]);
+        let active = true;
+        void loadQueueWithDoctors().then((payload) => {
+            if (!active || !payload) return;
+            setQueue(payload.queue);
+            if (payload.doctors.length > 0) {
+                setDoctors(payload.doctors);
+                setQueueForm((prev) =>
+                    prev.doctor_id
+                        ? prev
+                        : { ...prev, doctor_id: payload.doctors[0].id, doctor_name: payload.doctors[0].name }
+                );
+            }
+        });
+        return () => {
+            active = false;
+        };
+    }, []);
 
     useClinicRealtime({
         workspaceId: user.workspaceId ?? undefined,

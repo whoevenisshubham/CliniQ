@@ -34,7 +34,6 @@ export function useClinicRealtime({
 
   useEffect(() => {
     if (!enabled) {
-      setMode("idle");
       return;
     }
 
@@ -136,5 +135,5 @@ export function useClinicRealtime({
     };
   }, [workspaceId, enabled, debounceMs]);
 
-  return { mode, lastEventAt };
+  return { mode: enabled ? mode : "idle", lastEventAt };
 }

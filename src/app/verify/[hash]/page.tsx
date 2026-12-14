@@ -84,7 +84,7 @@ export default async function VerifyPrescriptionPage({
 
         {record ? (
           <div className="space-y-4">
-            <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+            <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               Authentic Approved Prescription — SHA-256 Chain Intact
             </div>
@@ -128,7 +128,7 @@ export default async function VerifyPrescriptionPage({
               <p className="text-[10px] uppercase text-[var(--foreground-subtle)] flex items-center gap-1 font-sans">
                 <Hash className="w-3 h-3" /> Seal &amp; Chain Digest
               </p>
-              <p className="break-all text-emerald-300">Seal: {record.verification_hash.slice(0, 32)}…</p>
+              <p className="break-all text-emerald-700 dark:text-emerald-300">Seal: {record.verification_hash.slice(0, 32)}…</p>
               {record.audit_chain_prev && (
                 <p className="break-all text-[var(--foreground-subtle)]">
                   Prev: {record.audit_chain_prev.slice(0, 32)}…
@@ -138,7 +138,7 @@ export default async function VerifyPrescriptionPage({
           </div>
         ) : (
           <div className="space-y-3 text-xs text-[var(--foreground-muted)]">
-            <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 font-medium">
+            <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 font-medium">
               Not Found — No sealed prescription record matched this verification hash.
             </div>
             <p>
