@@ -269,7 +269,7 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-bold text-[var(--foreground)]">
-              {greeting}, Dr. {user.name.split(" ")[0]}
+              {greeting}, Dr. {user.name.replace(/^Dr\.\s*/i, "").split(" ")[0]}
             </h1>
             {realtimeMode !== "idle" && (
               <Badge variant="outline" className="text-[10px] gap-1 text-emerald-400 border-emerald-500/30">

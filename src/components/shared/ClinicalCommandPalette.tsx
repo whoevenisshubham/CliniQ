@@ -190,7 +190,7 @@ export function ClinicalCommandPalette({ role }: ClinicalCommandPaletteProps) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="fixed bottom-4 left-4 z-30 hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--border)] bg-[var(--card)]/90 backdrop-blur text-xs text-[var(--foreground-muted)] hover:text-[var(--foreground)] shadow-lg transition-colors"
+        className="fixed bottom-4 right-4 z-30 hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--border)] bg-[var(--card)]/90 backdrop-blur text-xs text-[var(--foreground-muted)] hover:text-[var(--foreground)] shadow-lg transition-colors"
         title="Open Clinical Command Palette (Ctrl+K / Cmd+K)"
       >
         <Command className="w-3.5 h-3.5 text-blue-400" />

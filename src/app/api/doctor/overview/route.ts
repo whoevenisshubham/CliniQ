@@ -42,7 +42,7 @@ export async function GET() {
           `
           id,patient_id,doctor_id,workspace_id,started_at,ended_at,status,consultation_type,chief_complaint,
           patients(id,name,dob,gender,allergies,chronic_conditions),
-          emr_versions(id,version_no,snapshot,icd_codes,reviewed_at)
+          emr_versions!emr_versions_consultation_id_fkey(id,version_no,snapshot,icd_codes,reviewed_at)
         `
         )
         .eq("doctor_id", principal.id)

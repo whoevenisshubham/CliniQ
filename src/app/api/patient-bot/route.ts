@@ -69,7 +69,7 @@ export async function POST(request: Request) {
           .limit(4),
         admin
           .from("consultations")
-          .select("id,started_at,emr_versions(id,snapshot,reviewed_at)")
+          .select("id,started_at,emr_versions!emr_versions_consultation_id_fkey(id,snapshot,reviewed_at)")
           .eq("patient_id", patient.id)
           .eq("status", "completed")
           .order("started_at", { ascending: false })
@@ -145,19 +145,38 @@ export async function POST(request: Request) {
     }
 
     const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, maxRetries: 0, timeout: 25000 });
-    const completion = await groq.chat.completions.create({
-      model: process.env.AI_TEXT_MODEL || "llama-3.3-70b-versatile",
-      temperature: 0.2,
-      max_completion_tokens: 1024,
-      messages: [
-        { role: "system", content: `${SYSTEM_PROMPT}\n\n${profileNote}\n\nRETRIEVED SOURCES:\n${sourceBlock}` },
-        ...input.messages.slice(-10),
-      ],
-    });
+    const candidates = [...new Set([process.env.AI_TEXT_MODEL, "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile"].filter(Boolean) as string[])];
+    let reply: string | null = null;
+    for (const model of candidates) {
+      try {
+        const completion = await groq.chat.completions.create({
+          model,
+          temperature: 0.2,
+          max_completion_tokens: 1024,
+          messages: [
+            { role: "system", content: `${SYSTEM_PROMPT}\n\n${profileNote}\n\nRETRIEVED SOURCES:\n${sourceBlock}` },
+            ...input.messages.slice(-10),
+          ],
+        });
+        const text = completion.choices[0]?.message?.content?.trim();
+        if (text) {
+          reply = text;
+          break;
+        }
+      } catch (err) {
+        console.warn(`[patient-bot] Groq model ${model} failed:`, err instanceof Error ? err.message : err);
+      }
+    }
 
-    const reply =
-      completion.choices[0]?.message?.content ??
-      `I could not generate a summary from your records right now.\n\n${DISCLAIMER}`;
+    if (!reply) {
+      const fallback = citations.length
+        ? `Based on your saved records:\n${citations
+            .slice(0, 3)
+            .map((c) => `- [${c.ref}] ${c.title} (p.${c.page}): ${c.excerpt.slice(0, 240)}`)
+            .join("\n")}\n\n${DISCLAIMER}`
+        : `I could not generate a summary from your records right now.\n\n${DISCLAIMER}`;
+      return privateJson({ reply: fallback, citations, mode: "lexical_fallback" });
+    }
 
     return privateJson({ reply, citations, mode: "hybrid_rag_groq" });
   } catch (error) {

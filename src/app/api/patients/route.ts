@@ -63,7 +63,7 @@ export async function GET(request: Request) {
 
     let dbQuery = admin
       .from("patients")
-      .select("*, users(email, role, is_active)")
+      .select("*, users!patients_user_id_fkey(email, role, is_active)")
       .in("id", allowedIds)
       .order("created_at", { ascending: false });
 
@@ -82,7 +82,7 @@ export async function GET(request: Request) {
     const [{ data: consultations }, { data: appointments }] = await Promise.all([
       admin
         .from("consultations")
-        .select("id,patient_id,started_at,status,emr_versions(snapshot,reviewed_at)")
+        .select("id,patient_id,started_at,status,emr_versions!emr_versions_consultation_id_fkey(snapshot,reviewed_at)")
         .in("patient_id", ids)
         .order("started_at", { ascending: false }),
       admin

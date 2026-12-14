@@ -23,7 +23,7 @@ export async function GET(request: Request) {
         id,patient_id,doctor_id,workspace_id,started_at,ended_at,status,consultation_type,chief_complaint,mode,duration_sec,revision,
         patient:patients!consultations_patient_id_fkey (name,abha_id,phone),
         doctor:users!consultations_doctor_id_fkey (name,department),
-        emr_versions (id,version_no,snapshot,icd_codes,reviewed_at),
+        emr_versions!emr_versions_consultation_id_fkey (id,version_no,snapshot,icd_codes,reviewed_at),
         emr_entries (*),
         billing:billing_drafts (total,total_paise,status,payment_status)
       `

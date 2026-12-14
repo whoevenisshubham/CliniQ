@@ -192,17 +192,27 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
                 latestSegmentIds: input.latestSegmentIds,
               });
               const client = new Groq({ apiKey: groqKey, maxRetries: 0, timeout: 25000 });
-              const activeModel = process.env.AI_TEXT_MODEL || "llama-3.3-70b-versatile";
-              const completion = await client.chat.completions.create({
-                model: activeModel,
-                messages: [
-                  { role: "system", content: prompt.system },
-                  { role: "user", content: prompt.user },
-                ],
-                response_format: { type: "json_object" },
-                temperature: 0.1,
-                max_completion_tokens: 1400,
-              });
+              const candidateModels = [...new Set([process.env.AI_TEXT_MODEL, "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile"].filter(Boolean) as string[])];
+              let completion = null;
+              for (const activeModel of candidateModels) {
+                try {
+                  completion = await client.chat.completions.create({
+                    model: activeModel,
+                    messages: [
+                      { role: "system", content: prompt.system },
+                      { role: "user", content: prompt.user },
+                    ],
+                    response_format: { type: "json_object" },
+                    ...(activeModel === "openai/gpt-oss-20b" ? { reasoning_effort: "low" as const, include_reasoning: false } : {}),
+                    temperature: 0.1,
+                    max_completion_tokens: 2048,
+                  });
+                  if (completion.choices[0]?.message?.content) break;
+                } catch {
+                  // Try next available Groq model
+                }
+              }
+              if (!completion) throw new Error("No Groq model succeeded");
               const rawText = completion.choices[0]?.message?.content ?? "{}";
               const parsed = JSON.parse(rawText) as {
                 ops?: EmrDeltaOp[];
@@ -326,26 +336,37 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           ) {
             try {
               const client = new Groq({ apiKey: groqKey, maxRetries: 0, timeout: 15000 });
-              const transRes = await client.chat.completions.create({
-                model: process.env.AI_TEXT_MODEL || "llama-3.3-70b-versatile",
-                messages: [
-                  {
-                    role: "system",
-                    content: `Translate this OPD consultation into warm, clear patient-friendly language (${input.targetLanguage}). Return JSON ONLY: {"headline":string,"bullets":string[],"medication_instructions":string[],"follow_up":string,"red_flags":string[]}. Never invent medicines or doses.`,
-                  },
-                  {
-                    role: "user",
-                    content: JSON.stringify({
-                      patientName: patient?.name ?? "Patient",
-                      snapshot: merged.snapshot,
-                      followUpDate: nextFollowUp,
-                    }),
-                  },
-                ],
-                response_format: { type: "json_object" },
-                temperature: 0.2,
-                max_completion_tokens: 700,
-              });
+              const transModels = [...new Set([process.env.AI_TEXT_MODEL, "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile"].filter(Boolean) as string[])];
+              let transRes = null;
+              for (const tm of transModels) {
+                try {
+                  transRes = await client.chat.completions.create({
+                    model: tm,
+                    messages: [
+                      {
+                        role: "system",
+                        content: `Translate this OPD consultation into warm, clear patient-friendly language (${input.targetLanguage}). Return JSON ONLY: {"headline":string,"bullets":string[],"medication_instructions":string[],"follow_up":string,"red_flags":string[]}. Never invent medicines or doses.`,
+                      },
+                      {
+                        role: "user",
+                        content: JSON.stringify({
+                          patientName: patient?.name ?? "Patient",
+                          snapshot: merged.snapshot,
+                          followUpDate: nextFollowUp,
+                        }),
+                      },
+                    ],
+                    response_format: { type: "json_object" },
+                    ...(tm === "openai/gpt-oss-20b" ? { reasoning_effort: "low" as const, include_reasoning: false } : {}),
+                    temperature: 0.2,
+                    max_completion_tokens: 1024,
+                  });
+                  if (transRes.choices[0]?.message?.content) break;
+                } catch {
+                  // Try next available Groq model
+                }
+              }
+              if (!transRes) throw new Error("No Groq translator model succeeded");
               const parsedSummary = JSON.parse(transRes.choices[0]?.message?.content ?? "{}") as Record<
                 string,
                 unknown

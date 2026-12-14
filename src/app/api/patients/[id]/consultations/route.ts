@@ -47,7 +47,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         `
         id,patient_id,doctor_id,workspace_id,started_at,ended_at,status,consultation_type,chief_complaint,mode,duration_sec,
         doctor:users!consultations_doctor_id_fkey (name,department),
-        emr_versions (id,version_no,snapshot,icd_codes,verification_hash,vernacular_summary,follow_up_due_at,reviewed_at)
+        emr_versions!emr_versions_consultation_id_fkey (id,version_no,snapshot,icd_codes,verification_hash,vernacular_summary,follow_up_due_at,reviewed_at)
       `
       )
       .eq("patient_id", patient.id)

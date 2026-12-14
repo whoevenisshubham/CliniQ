@@ -49,7 +49,7 @@ export async function GET(request: Request) {
         patients(id,name,dob,gender,blood_group,allergies,chronic_conditions),
         doctor:users!consultations_doctor_id_fkey(id,name,department),
         clinical_drafts(consultation_id,revision,snapshot,icd_codes,vernacular_summary,follow_up_due_at,updated_at),
-        emr_versions(id,version_no,snapshot,icd_codes,verification_hash,reviewed_at),
+        emr_versions!emr_versions_consultation_id_fkey(id,version_no,snapshot,icd_codes,verification_hash,reviewed_at),
         billing_drafts(id,total,total_paise,status,payment_status)
       `
       )
