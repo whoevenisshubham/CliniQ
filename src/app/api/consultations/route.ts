@@ -135,17 +135,18 @@ export async function POST(request: Request) {
       ...emptySnapshot(),
       chief_complaint: input.chief_complaint || null,
     };
-    await admin.from("clinical_drafts").insert({
+    const { error: draftErr } = await admin.from("clinical_drafts").insert({
       consultation_id: consultation.id,
       revision: 0,
       snapshot: initialSnapshot,
       provenance: {},
       updated_by: principal.id,
     });
+    if (draftErr) throw draftErr;
 
     const timestamp = new Date().toISOString();
     const hash = await hashAuditEntry(GENESIS_HASH, "CONSULTATION_STARTED", { consultationId: consultation.id }, timestamp);
-    await admin.from("audit_log").insert({
+    const { error: auditErr } = await admin.from("audit_log").insert({
       id: randomUUID(),
       consultation_id: consultation.id,
       event_type: "encounter_created",
@@ -159,6 +160,7 @@ export async function POST(request: Request) {
       sequence_no: 1,
       event_version: 1,
     });
+    if (auditErr) throw auditErr;
 
     return privateJson({ consultation }, 201);
   } catch (error) {

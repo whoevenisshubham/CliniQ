@@ -106,18 +106,46 @@ export async function POST(request: Request) {
     }
 
     if (input.role !== "patient") {
-      await admin.from("workspace_memberships").upsert({
+      const { error: memUpsertErr } = await admin.from("workspace_memberships").upsert({
         workspace_id: targetWorkspace,
         user_id: user.id,
         role: input.role,
         status: "active",
       });
+      if (memUpsertErr) throw memUpsertErr;
     } else {
-      await admin.from("patients").insert({
-        user_id: user.id,
-        name: input.name,
-        phone: input.phone ?? null,
-      });
+      const { data: createdPatient, error: patInsErr } = await admin
+        .from("patients")
+        .insert({
+          user_id: user.id,
+          name: input.name,
+          phone: input.phone ?? null,
+        })
+        .select("id")
+        .single();
+      if (patInsErr || !createdPatient) throw patInsErr ?? new Error("Failed to create patient record.");
+
+      const { data: activeDoctors, error: docLookupErr } = await admin
+        .from("workspace_memberships")
+        .select("user_id")
+        .eq("workspace_id", targetWorkspace)
+        .eq("role", "doctor")
+        .eq("status", "active")
+        .limit(25);
+      if (docLookupErr) throw docLookupErr;
+
+      if (activeDoctors?.length) {
+        const { error: relErr } = await admin.from("care_relationships").insert(
+          activeDoctors.map((doc) => ({
+            patient_id: createdPatient.id,
+            workspace_id: targetWorkspace,
+            provider_id: doc.user_id,
+            scope: "clinical",
+            granted_by: principal.id,
+          }))
+        );
+        if (relErr) throw relErr;
+      }
     }
 
     return privateJson({ user }, 201);

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Mic, Square, RotateCcw, Clock, Hash, Globe } from "lucide-react";
+import { Mic, Square, RotateCcw, Clock, Hash, Globe, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -82,6 +82,9 @@ interface LiveTranscriptPanelProps {
   /** V2 supplies scoped capture controls; the historical reset never mutates saved sources. */
   controls?: React.ReactNode;
   primaryControls?: React.ReactNode;
+  highlightedSegmentIds?: string[];
+  onSelectSegment?: (segmentId: string) => void;
+  onAddManualSegment?: (text: string, speaker: "doctor" | "patient") => void;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -101,8 +104,29 @@ export function LiveTranscriptPanel({
   className,
   controls,
   primaryControls,
+  highlightedSegmentIds = [],
+  onSelectSegment,
+  onAddManualSegment,
 }: LiveTranscriptPanelProps) {
   const bottomRef = useRef<HTMLDivElement>(null), scrollRef = useRef<HTMLDivElement>(null), previousCount=useRef(segments.length);
+  const [manualText, setManualText] = React.useState("");
+  const [manualSpeaker, setManualSpeaker] = React.useState<"doctor" | "patient">("doctor");
+
+  // Auto-scroll inner viewport to highlighted segment when triggered from EMR
+  useEffect(() => {
+    if (!highlightedSegmentIds || highlightedSegmentIds.length === 0) return;
+    const viewport = scrollRef.current?.querySelector("[data-radix-scroll-area-viewport]");
+    if (!viewport) return;
+    const target = viewport.querySelector(
+      `[data-segment-id="${highlightedSegmentIds[0]}"]`
+    ) as HTMLElement | null;
+    if (target) {
+      viewport.scrollTo({
+        top: Math.max(0, target.offsetTop - 24),
+        behavior: "smooth",
+      });
+    }
+  }, [highlightedSegmentIds]);
 
   // Auto-scroll to bottom on new segments
   useEffect(() => {
@@ -197,23 +221,47 @@ export function LiveTranscriptPanel({
 
           {/* Transcript segments */}
           <AnimatePresence initial={false}>
-            {segments.map((segment) => (
-              <motion.div
-                key={segment.id}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.2, ease: "easeOut" }}
-                className="group relative"
-              >
-                <p className="text-sm text-[var(--foreground)] leading-relaxed py-0.5">
-                  {segment.text}
-                </p>
-                <span className="absolute right-0 top-1 text-[9px] text-[var(--foreground-subtle)]/0 group-hover:text-[var(--foreground-subtle)]/60 transition-all font-mono">
-                  {formatDuration(segment.timestamp)}
-                </span>
-              </motion.div>
-            ))}
+            {segments.map((segment) => {
+              const isHighlighted = highlightedSegmentIds.includes(segment.id);
+              return (
+                <motion.div
+                  key={segment.id}
+                  data-segment-id={segment.id}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.2, ease: "easeOut" }}
+                  onClick={() => onSelectSegment?.(segment.id)}
+                  className={cn(
+                    "group relative rounded-lg px-2 py-1 transition-colors",
+                    onSelectSegment && "cursor-pointer hover:bg-[var(--surface-elevated)]",
+                    isHighlighted &&
+                      "bg-blue-500/15 ring-1 ring-blue-500/50"
+                  )}
+                >
+                  <div className="flex items-start gap-2 pr-10">
+                    {segment.speaker && segment.speaker !== "unknown" && (
+                      <span
+                        className={cn(
+                          "mt-1 text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.2 rounded shrink-0",
+                          segment.speaker === "doctor"
+                            ? "bg-blue-500/15 text-blue-300"
+                            : "bg-emerald-500/15 text-emerald-300"
+                        )}
+                      >
+                        {segment.speaker === "doctor" ? "Dr" : "Pt"}
+                      </span>
+                    )}
+                    <p className="text-sm text-[var(--foreground)] leading-relaxed py-0.5">
+                      {segment.text}
+                    </p>
+                  </div>
+                  <span className="absolute right-2 top-1.5 text-[9px] text-[var(--foreground-subtle)]/0 group-hover:text-[var(--foreground-subtle)]/60 transition-all font-mono">
+                    {formatDuration(segment.timestamp)}
+                  </span>
+                </motion.div>
+              );
+            })}
           </AnimatePresence>
 
           {/* Interim/live text */}
@@ -238,6 +286,38 @@ export function LiveTranscriptPanel({
         <div className="mx-4 mb-2 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20">
           <p className="text-xs text-red-400">{error}</p>
         </div>
+      )}
+
+      {/* ─── Quick Utterance Entry (Mic-optional testing & clinician notes) ─ */}
+      {onAddManualSegment && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!manualText.trim()) return;
+            onAddManualSegment(manualText.trim(), manualSpeaker);
+            setManualText("");
+          }}
+          className="flex items-center gap-1.5 px-3 py-2 border-t border-[var(--border-subtle)] bg-[var(--background)]"
+        >
+          <select
+            value={manualSpeaker}
+            onChange={(e) => setManualSpeaker(e.target.value as "doctor" | "patient")}
+            aria-label="Utterance speaker"
+            className="text-[10px] rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-1 text-[var(--foreground-muted)]"
+          >
+            <option value="doctor">Doctor</option>
+            <option value="patient">Patient</option>
+          </select>
+          <input
+            value={manualText}
+            onChange={(e) => setManualText(e.target.value)}
+            placeholder="Type dialogue / clinical utterance..."
+            className="flex-1 text-xs bg-transparent outline-none text-[var(--foreground)] placeholder:text-[var(--foreground-subtle)] px-1.5"
+          />
+          <Button type="submit" size="icon-sm" variant="ghost" title="Add utterance">
+            <Send className="w-3.5 h-3.5 text-blue-400" />
+          </Button>
+        </form>
       )}
 
       {/* ─── Controls ───────────────────────────────────────────── */}

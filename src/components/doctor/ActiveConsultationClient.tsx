@@ -1,32 +1,42 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import Link from "next/link";
 import {
   Clock, AlertTriangle, CheckCircle2, ChevronDown, ChevronUp,
   HeartPulse, Pill, Stethoscope, FlaskConical, Brain,
-  FileText, Save, Send, Loader2, Info, MapPin, X, Mic, ShieldCheck, Sparkles, Plus
+  FileText, Save, Send, Loader2, Info, MapPin, X, Mic, ShieldCheck, Sparkles, Plus,
+  Lock, Unlock, Link2, GitBranch, Calendar, History
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { LiveTranscriptPanel } from "./LiveTranscriptPanel";
-import { SafetyAlertModal } from "./SafetyAlertModal";
 import { DrugCostPanel } from "./DrugCostPanel";
-// SafetyAlertModal removed — sidebar alerts are sufficient
 import { LiveBillingPanel } from "./LiveBillingPanel";
 import { AuditTrailPanel } from "./AuditTrailPanel";
 import { ConsentRecorder } from "./ConsentRecorder";
-import { PatientSummaryPanel } from "./PatientSummaryPanel";
+import { PatientSummaryPanel, type PatientSummaryData, type VernacularLang } from "./PatientSummaryPanel";
+import { ICD10Search } from "./ICD10Search";
+import { AgentPipelineStrip, type AgentStepState } from "@/components/consultation/AgentPipelineStrip";
+import { ClinicalRadar } from "@/components/consultation/ClinicalRadar";
+import { RevisionDiffDrawer } from "@/components/consultation/RevisionDiffDrawer";
 import { RuralModeIndicator } from "@/components/shared/RuralModeIndicator";
-import { useMedicalScribe } from "@/hooks/useMedicalScribe";
+import { useScribeStream } from "@/hooks/useScribeStream";
 import { useConsultationStore } from "@/store/consultationStore";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { buildAuditEntry, buildConsultationSummaryPayload, GENESIS_HASH } from "@/lib/audit-chain";
+import {
+  snapshotToEmrEntry,
+  type FieldProvenanceEntry,
+  type RevisionDiffEntry,
+} from "@/lib/clinical/merge";
+import type { ClinicalSnapshot } from "@/lib/contracts/clinical";
 import { cn } from "@/lib/utils";
 import { generateMedicalReport } from "@/lib/report-generator";
-import type { SafetyAlert, Differential } from "@/lib/types";
+import type { SafetyAlert, Differential, TranscriptSegment, EMREntry, IcdCode } from "@/lib/types";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -35,6 +45,15 @@ function formatDurationStr(ms: number): string {
   const m = Math.floor(s / 60);
   const sec = s % 60;
   return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+}
+
+interface EncounterSummaryItem {
+  id: string;
+  status: string;
+  patient_id: string;
+  started_at: string;
+  chief_complaint?: string | null;
+  patients?: { id: string; name: string; allergies?: string[] } | null;
 }
 
 // ─── Gap Toast Stack ──────────────────────────────────────────────────────────
@@ -135,15 +154,87 @@ function EpiSeasonBadge({
   );
 }
 
+// ─── Provenance & Lock Helper Badges ──────────────────────────────────────────
+
+function ProvenanceBadges({
+  field,
+  provenance,
+  onUnlock,
+  onHighlightSegments,
+}: {
+  field: string;
+  provenance?: FieldProvenanceEntry;
+  onUnlock?: (field: string) => void;
+  onHighlightSegments?: (segmentIds: string[]) => void;
+}) {
+  if (!provenance) return null;
+  return (
+    <div className="flex items-center gap-1 mr-1.5" onClick={(e) => e.stopPropagation()}>
+      {provenance.lockedByClinician ? (
+        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[9px] font-medium text-amber-300">
+          <Lock className="w-2.5 h-2.5" />
+          Locked
+          {onUnlock && (
+            <button
+              type="button"
+              onClick={() => onUnlock(field)}
+              title={`Unlock ${field} so AI can update it`}
+              className="ml-0.5 hover:text-white transition-colors"
+            >
+              <Unlock className="w-2.5 h-2.5" />
+            </button>
+          )}
+        </span>
+      ) : provenance.badge === "added" ? (
+        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[9px] font-medium text-emerald-300">
+          + Added
+        </span>
+      ) : provenance.badge === "updated" ? (
+        <span className="px-1.5 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-[9px] font-medium text-blue-300">
+          ~ Updated
+        </span>
+      ) : null}
+
+      {provenance.segmentIds && provenance.segmentIds.length > 0 && onHighlightSegments && (
+        <button
+          type="button"
+          onClick={() => onHighlightSegments(provenance.segmentIds)}
+          title="Highlight source transcript utterances"
+          className="p-0.5 rounded hover:bg-blue-500/20 text-blue-400 transition-colors"
+        >
+          <Link2 className="w-3 h-3" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 // ─── EMR Live Panel ───────────────────────────────────────────────────────────
 
-function EMRLivePanel() {
-  const { emr_entry, is_extracting, updateEMR } = useConsultationStore();
+function EMRLivePanel({
+  provenance,
+  highlightedEmrFields,
+  onClinicianFieldEdit,
+  onUnlockField,
+  onHighlightSegments,
+  followUpDueAt,
+  followUpEvidence,
+  onFollowUpChange,
+}: {
+  provenance: Record<string, FieldProvenanceEntry>;
+  highlightedEmrFields: string[];
+  onClinicianFieldEdit: (field: string, patch: Partial<EMREntry>) => void;
+  onUnlockField: (field: string) => void;
+  onHighlightSegments: (segmentIds: string[]) => void;
+  followUpDueAt: string | null;
+  followUpEvidence: string | null;
+  onFollowUpChange: (iso: string | null) => void;
+}) {
+  const { emr_entry, is_extracting } = useConsultationStore();
   const [expanded, setExpanded] = useState({
     vitals: true, symptoms: true, diagnosis: true, medications: true, labs: false,
   });
 
-  // Inline editing state
   const [editingVital, setEditingVital] = useState<string | null>(null);
   const [editingSymptom, setEditingSymptom] = useState<number | null>(null);
   const [editingDiagnosis, setEditingDiagnosis] = useState<number | null>(null);
@@ -155,13 +246,22 @@ function EMRLivePanel() {
   const [addMedFields, setAddMedFields] = useState({ name: "", dosage: "", frequency: "", duration: "" });
   const editRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { editRef.current?.focus(); }, [editingVital, editingSymptom, editingDiagnosis, editingMed, editingLab, addingTo]);
+  useEffect(() => {
+    editRef.current?.focus();
+  }, [editingVital, editingSymptom, editingDiagnosis, editingMed, editingLab, addingTo]);
 
   const toggle = (key: keyof typeof expanded) =>
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
 
   // ─── Vitals edit helpers ────────────────────────────────────────
-  const vitalKeyMap: Record<string, string> = { "BP": "bp", "HR": "heart_rate", "SpO₂": "spo2", "Temp": "temperature", "Weight": "weight", "Height": "height" };
+  const vitalKeyMap: Record<string, string> = {
+    BP: "bp",
+    HR: "heart_rate",
+    "SpO₂": "spo2",
+    Temp: "temperature",
+    Weight: "weight",
+    Height: "height",
+  };
 
   const handleVitalSave = (label: string, val: string) => {
     const v = { ...(emr_entry.vitals ?? {}) };
@@ -173,7 +273,7 @@ function EMRLivePanel() {
       const key = vitalKeyMap[label];
       if (key) (v as Record<string, unknown>)[key] = parseFloat(val) || undefined;
     }
-    updateEMR({ vitals: v as typeof emr_entry.vitals });
+    onClinicianFieldEdit("vitals", { vitals: v as typeof emr_entry.vitals });
     setEditingVital(null);
   };
 
@@ -181,91 +281,154 @@ function EMRLivePanel() {
   const handleSymptomEdit = (idx: number, val: string) => {
     const syms = [...(emr_entry.symptoms ?? [])];
     syms[idx] = val;
-    updateEMR({ symptoms: syms });
+    onClinicianFieldEdit("symptoms", { symptoms: syms });
     setEditingSymptom(null);
   };
   const handleSymptomDelete = (idx: number) => {
     const syms = [...(emr_entry.symptoms ?? [])];
     syms.splice(idx, 1);
-    updateEMR({ symptoms: syms });
+    onClinicianFieldEdit("symptoms", { symptoms: syms });
   };
   const handleSymptomAdd = () => {
     if (!addValue.trim()) return;
-    updateEMR({ symptoms: [...(emr_entry.symptoms ?? []), addValue.trim()] });
-    setAddValue(""); setAddingTo(null);
+    onClinicianFieldEdit("symptoms", { symptoms: [...(emr_entry.symptoms ?? []), addValue.trim()] });
+    setAddValue("");
+    setAddingTo(null);
   };
 
-  // ─── Diagnosis helpers ─────────────────────────────────────────
+  // ─── Diagnosis & ICD helpers ───────────────────────────────────
   const handleDiagnosisEdit = (idx: number, val: string) => {
     const codes = [...(emr_entry.icd_codes ?? [])];
     codes[idx] = { ...codes[idx], description: val };
-    updateEMR({ icd_codes: codes });
+    onClinicianFieldEdit("diagnosis", {
+      icd_codes: codes,
+      diagnosis: codes.map((c) => c.description).filter(Boolean),
+    });
     setEditingDiagnosis(null);
   };
   const handleDiagnosisDelete = (idx: number) => {
     const codes = [...(emr_entry.icd_codes ?? [])];
     codes.splice(idx, 1);
-    updateEMR({ icd_codes: codes });
+    onClinicianFieldEdit("diagnosis", {
+      icd_codes: codes,
+      diagnosis: codes.map((c) => c.description).filter(Boolean),
+    });
   };
   const handleDiagnosisAdd = () => {
     if (!addValue.trim()) return;
-    updateEMR({ icd_codes: [...(emr_entry.icd_codes ?? []), { code: "—", description: addValue.trim(), confidence: 1.0 }] });
-    setAddValue(""); setAddingTo(null);
+    const nextCodes = [
+      ...(emr_entry.icd_codes ?? []),
+      { code: "—", description: addValue.trim(), confidence: 1.0 },
+    ];
+    onClinicianFieldEdit("diagnosis", {
+      icd_codes: nextCodes,
+      diagnosis: [...(emr_entry.diagnosis ?? []), addValue.trim()],
+    });
+    setAddValue("");
+    setAddingTo(null);
+  };
+  const handleAddIcdCode = (icd: IcdCode) => {
+    const existingCodes = emr_entry.icd_codes ?? [];
+    if (existingCodes.some((c) => c.code === icd.code)) return;
+    const nextCodes = [...existingCodes, icd];
+    const existingDiags = emr_entry.diagnosis ?? [];
+    const nextDiags = existingDiags.includes(icd.description)
+      ? existingDiags
+      : [...existingDiags, icd.description];
+    onClinicianFieldEdit("diagnosis", { icd_codes: nextCodes, diagnosis: nextDiags });
+  };
+  const handleRemoveIcdCode = (code: string) => {
+    const nextCodes = (emr_entry.icd_codes ?? []).filter((c) => c.code !== code);
+    onClinicianFieldEdit("diagnosis", { icd_codes: nextCodes });
   };
 
   // ─── Medication helpers ────────────────────────────────────────
   const handleMedEdit = (idx: number, val: string) => {
     const meds = [...(emr_entry.medications ?? [])];
     meds[idx] = { ...meds[idx], name: val };
-    updateEMR({ medications: meds });
+    onClinicianFieldEdit("medications", { medications: meds });
     setEditingMed(null);
   };
   const handleMedDelete = (idx: number) => {
     const meds = [...(emr_entry.medications ?? [])];
     meds.splice(idx, 1);
-    updateEMR({ medications: meds });
+    onClinicianFieldEdit("medications", { medications: meds });
   };
   const handleMedAdd = () => {
     if (!addMedFields.name.trim()) return;
-    updateEMR({
-      medications: [...(emr_entry.medications ?? []), {
-        name: addMedFields.name.trim(),
-        dosage: addMedFields.dosage || "As prescribed",
-        frequency: addMedFields.frequency || "OD",
-        duration: addMedFields.duration || "5 days",
-        route: "Oral",
-      }],
+    onClinicianFieldEdit("medications", {
+      medications: [
+        ...(emr_entry.medications ?? []),
+        {
+          name: addMedFields.name.trim(),
+          dosage: addMedFields.dosage || "As prescribed",
+          frequency: addMedFields.frequency || "OD",
+          duration: addMedFields.duration || "5 days",
+          route: "Oral",
+        },
+      ],
     });
-    setAddMedFields({ name: "", dosage: "", frequency: "", duration: "" }); setAddingTo(null);
+    setAddMedFields({ name: "", dosage: "", frequency: "", duration: "" });
+    setAddingTo(null);
   };
 
   // ─── Lab test helpers ──────────────────────────────────────────
   const handleLabEdit = (idx: number, val: string) => {
     const labs = [...(emr_entry.lab_tests_ordered ?? [])];
     labs[idx] = val;
-    updateEMR({ lab_tests_ordered: labs });
+    onClinicianFieldEdit("lab_tests_ordered", { lab_tests_ordered: labs });
     setEditingLab(null);
   };
   const handleLabDelete = (idx: number) => {
     const labs = [...(emr_entry.lab_tests_ordered ?? [])];
     labs.splice(idx, 1);
-    updateEMR({ lab_tests_ordered: labs });
+    onClinicianFieldEdit("lab_tests_ordered", { lab_tests_ordered: labs });
   };
   const handleLabAdd = () => {
     if (!addValue.trim()) return;
-    updateEMR({ lab_tests_ordered: [...(emr_entry.lab_tests_ordered ?? []), addValue.trim()] });
-    setAddValue(""); setAddingTo(null);
+    onClinicianFieldEdit("lab_tests_ordered", {
+      lab_tests_ordered: [...(emr_entry.lab_tests_ordered ?? []), addValue.trim()],
+    });
+    setAddValue("");
+    setAddingTo(null);
   };
+
+  const followUpDateValue = followUpDueAt ? followUpDueAt.slice(0, 10) : "";
 
   return (
     <div className="space-y-2">
-      {/* Extraction indicator */}
       {is_extracting && (
         <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-500/10 border border-blue-500/20">
           <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin" />
-          <span className="text-xs text-blue-400">Extracting clinical data...</span>
+          <span className="text-xs text-blue-400">3-Agent Clinical Scribe running...</span>
         </div>
       )}
+
+      {/* Chief Complaint bar */}
+      <Card
+        className={cn(
+          "border-[var(--border)] px-4 py-2.5",
+          highlightedEmrFields.includes("chief_complaint") && "ring-1 ring-blue-500/60 bg-blue-500/5"
+        )}
+      >
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--foreground-subtle)]">
+            Chief Complaint
+          </span>
+          <ProvenanceBadges
+            field="chief_complaint"
+            provenance={provenance["chief_complaint"]}
+            onUnlock={onUnlockField}
+            onHighlightSegments={onHighlightSegments}
+          />
+        </div>
+        <input
+          value={emr_entry.chief_complaint ?? ""}
+          onChange={(e) => onClinicianFieldEdit("chief_complaint", { chief_complaint: e.target.value })}
+          placeholder="Click to record primary complaint..."
+          className="w-full text-xs bg-transparent outline-none text-[var(--foreground)] placeholder:text-[var(--foreground-subtle)]"
+        />
+      </Card>
 
       {/* Vitals */}
       <EMRSection
@@ -273,10 +436,25 @@ function EMRLivePanel() {
         icon={<HeartPulse className="w-3.5 h-3.5 text-red-400" />}
         expanded={expanded.vitals}
         onToggle={() => toggle("vitals")}
+        highlighted={highlightedEmrFields.includes("vitals")}
+        rightMeta={
+          <ProvenanceBadges
+            field="vitals"
+            provenance={provenance["vitals"]}
+            onUnlock={onUnlockField}
+            onHighlightSegments={onHighlightSegments}
+          />
+        }
       >
         <div className="grid grid-cols-3 gap-2">
           {[
-            { label: "BP", value: emr_entry.vitals?.bp_systolic ? `${emr_entry.vitals.bp_systolic}/${emr_entry.vitals.bp_diastolic}` : "—", unit: "mmHg" },
+            {
+              label: "BP",
+              value: emr_entry.vitals?.bp_systolic
+                ? `${emr_entry.vitals.bp_systolic}/${emr_entry.vitals.bp_diastolic ?? ""}`
+                : "—",
+              unit: "mmHg",
+            },
             { label: "HR", value: emr_entry.vitals?.heart_rate?.toString() ?? "—", unit: "bpm" },
             { label: "SpO₂", value: emr_entry.vitals?.spo2?.toString() ?? "—", unit: "%" },
             { label: "Temp", value: emr_entry.vitals?.temperature?.toString() ?? "—", unit: "°F" },
@@ -286,21 +464,38 @@ function EMRLivePanel() {
             <div
               key={vital.label}
               className="text-center p-2 rounded-lg bg-[var(--background)] border border-[var(--border-subtle)] cursor-pointer hover:border-blue-500/40 transition-colors group"
-              onClick={() => { if (editingVital !== vital.label) { setEditingVital(vital.label); setEditValue(vital.value === "—" ? "" : vital.value); } }}
+              onClick={() => {
+                if (editingVital !== vital.label) {
+                  setEditingVital(vital.label);
+                  setEditValue(vital.value === "—" ? "" : vital.value);
+                }
+              }}
             >
-              <p className="text-[9px] text-[var(--foreground-subtle)] uppercase tracking-wider">{vital.label}</p>
+              <p className="text-[9px] text-[var(--foreground-subtle)] uppercase tracking-wider">
+                {vital.label}
+              </p>
               {editingVital === vital.label ? (
                 <input
                   ref={editRef}
                   className="w-full text-sm font-bold text-center bg-transparent border-b border-blue-500 outline-none text-[var(--foreground)] mt-0.5"
                   value={editValue}
                   onChange={(e) => setEditValue(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") handleVitalSave(vital.label, editValue); if (e.key === "Escape") setEditingVital(null); }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleVitalSave(vital.label, editValue);
+                    if (e.key === "Escape") setEditingVital(null);
+                  }}
                   onBlur={() => handleVitalSave(vital.label, editValue)}
                   placeholder={vital.label === "BP" ? "120/80" : "0"}
                 />
               ) : (
-                <p className={cn("text-sm font-bold mt-0.5", vital.value !== "—" ? "text-[var(--foreground)]" : "text-[var(--foreground-subtle)]")}>
+                <p
+                  className={cn(
+                    "text-sm font-bold mt-0.5",
+                    vital.value !== "—"
+                      ? "text-[var(--foreground)]"
+                      : "text-[var(--foreground-subtle)]"
+                  )}
+                >
                   {vital.value}
                 </p>
               )}
@@ -316,16 +511,28 @@ function EMRLivePanel() {
         icon={<Stethoscope className="w-3.5 h-3.5 text-blue-400" />}
         expanded={expanded.symptoms}
         onToggle={() => toggle("symptoms")}
-        onAdd={() => { setAddingTo("symptoms"); setAddValue(""); }}
+        onAdd={() => {
+          setAddingTo("symptoms");
+          setAddValue("");
+        }}
+        highlighted={highlightedEmrFields.includes("symptoms")}
+        rightMeta={
+          <ProvenanceBadges
+            field="symptoms"
+            provenance={provenance["symptoms"]}
+            onUnlock={onUnlockField}
+            onHighlightSegments={onHighlightSegments}
+          />
+        }
       >
         <div className="flex flex-wrap gap-1.5 min-h-8">
           {emr_entry.symptoms && emr_entry.symptoms.length > 0 ? (
             emr_entry.symptoms.map((s, i) => (
               <motion.span
-                key={i}
+                key={`${s}-${i}`}
                 initial={{ opacity: 0, scale: 0.8 }}
                 animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: i * 0.05 }}
+                transition={{ delay: i * 0.04 }}
                 className="relative group"
               >
                 {editingSymptom === i ? (
@@ -334,16 +541,29 @@ function EMRLivePanel() {
                     className="text-xs px-2 py-0.5 rounded-full bg-[var(--surface)] border border-blue-500 outline-none text-[var(--foreground)] w-32"
                     value={editValue}
                     onChange={(e) => setEditValue(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") handleSymptomEdit(i, editValue); if (e.key === "Escape") setEditingSymptom(null); }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleSymptomEdit(i, editValue);
+                      if (e.key === "Escape") setEditingSymptom(null);
+                    }}
                     onBlur={() => handleSymptomEdit(i, editValue)}
                   />
                 ) : (
                   <>
-                    <Badge variant="secondary" className="text-xs cursor-pointer hover:bg-blue-500/20 transition-colors pr-5" onClick={() => { setEditingSymptom(i); setEditValue(s); }}>
+                    <Badge
+                      variant="secondary"
+                      className="text-xs cursor-pointer hover:bg-blue-500/20 transition-colors pr-5"
+                      onClick={() => {
+                        setEditingSymptom(i);
+                        setEditValue(s);
+                      }}
+                    >
                       {s}
                     </Badge>
                     <button
-                      onClick={(e) => { e.stopPropagation(); handleSymptomDelete(i); }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSymptomDelete(i);
+                      }}
                       className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-red-500 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
                     >
                       <X className="w-2 h-2" />
@@ -361,44 +581,88 @@ function EMRLivePanel() {
               className="text-xs px-2 py-0.5 rounded-full bg-[var(--surface)] border border-green-500 outline-none text-[var(--foreground)] w-36"
               value={addValue}
               onChange={(e) => setAddValue(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") handleSymptomAdd(); if (e.key === "Escape") setAddingTo(null); }}
-              onBlur={() => { if (addValue.trim()) handleSymptomAdd(); else setAddingTo(null); }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleSymptomAdd();
+                if (e.key === "Escape") setAddingTo(null);
+              }}
+              onBlur={() => {
+                if (addValue.trim()) handleSymptomAdd();
+                else setAddingTo(null);
+              }}
               placeholder="Add symptom..."
             />
           )}
         </div>
       </EMRSection>
 
-      {/* Diagnosis & ICD codes */}
+      {/* Diagnosis & ICD-10 Search */}
       <EMRSection
-        title={`Diagnosis ${emr_entry.icd_codes?.length ? `(${emr_entry.icd_codes.length} ICD codes)` : ""}`}
+        title={`Diagnosis ${emr_entry.icd_codes?.length ? `(${emr_entry.icd_codes.length} ICD)` : ""}`}
         icon={<Brain className="w-3.5 h-3.5 text-purple-400" />}
         expanded={expanded.diagnosis}
         onToggle={() => toggle("diagnosis")}
-        onAdd={() => { setAddingTo("diagnosis"); setAddValue(""); }}
+        onAdd={() => {
+          setAddingTo("diagnosis");
+          setAddValue("");
+        }}
+        highlighted={highlightedEmrFields.includes("diagnosis")}
+        rightMeta={
+          <ProvenanceBadges
+            field="diagnosis"
+            provenance={provenance["diagnosis"]}
+            onUnlock={onUnlockField}
+            onHighlightSegments={onHighlightSegments}
+          />
+        }
       >
-        <div className="space-y-1.5 min-h-6">
+        <div className="space-y-2.5 min-h-6">
+          <ICD10Search
+            selectedCodes={emr_entry.icd_codes ?? []}
+            onAdd={handleAddIcdCode}
+            onRemove={handleRemoveIcdCode}
+          />
+
+          {emr_entry.diagnosis && emr_entry.diagnosis.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {emr_entry.diagnosis.map((diag, i) => (
+                <Badge key={`${diag}-${i}`} variant="outline" className="text-[11px]">
+                  {diag}
+                </Badge>
+              ))}
+            </div>
+          )}
+
           {emr_entry.icd_codes && emr_entry.icd_codes.length > 0 ? (
             emr_entry.icd_codes.map((code, i) => (
               <motion.div
-                key={i}
+                key={`${code.code}-${i}`}
                 initial={{ opacity: 0, x: -8 }}
                 animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: i * 0.05 }}
                 className="flex items-center gap-2 group"
               >
-                <Badge variant="default" className="font-mono text-[10px] shrink-0">{code.code}</Badge>
+                <Badge variant="default" className="font-mono text-[10px] shrink-0">
+                  {code.code}
+                </Badge>
                 {editingDiagnosis === i ? (
                   <input
                     ref={editRef}
                     className="flex-1 text-xs bg-transparent border-b border-blue-500 outline-none text-[var(--foreground)]"
                     value={editValue}
                     onChange={(e) => setEditValue(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") handleDiagnosisEdit(i, editValue); if (e.key === "Escape") setEditingDiagnosis(null); }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleDiagnosisEdit(i, editValue);
+                      if (e.key === "Escape") setEditingDiagnosis(null);
+                    }}
                     onBlur={() => handleDiagnosisEdit(i, editValue)}
                   />
                 ) : (
-                  <span className="text-xs text-[var(--foreground-muted)] truncate cursor-pointer hover:text-[var(--foreground)] transition-colors" onClick={() => { setEditingDiagnosis(i); setEditValue(code.description); }}>
+                  <span
+                    className="text-xs text-[var(--foreground-muted)] truncate cursor-pointer hover:text-[var(--foreground)] transition-colors"
+                    onClick={() => {
+                      setEditingDiagnosis(i);
+                      setEditValue(code.description);
+                    }}
+                  >
                     {code.description}
                   </span>
                 )}
@@ -414,18 +678,28 @@ function EMRLivePanel() {
               </motion.div>
             ))
           ) : (
-            <p className="text-xs text-[var(--foreground-subtle)] italic">Awaiting diagnosis extraction...</p>
+            <p className="text-xs text-[var(--foreground-subtle)] italic">
+              Search ICD-10 above or await AI extraction...
+            </p>
           )}
           {addingTo === "diagnosis" && (
             <div className="flex items-center gap-2">
-              <Badge variant="default" className="font-mono text-[10px] shrink-0">—</Badge>
+              <Badge variant="default" className="font-mono text-[10px] shrink-0">
+                —
+              </Badge>
               <input
                 ref={editRef}
                 className="flex-1 text-xs bg-transparent border-b border-green-500 outline-none text-[var(--foreground)]"
                 value={addValue}
                 onChange={(e) => setAddValue(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") handleDiagnosisAdd(); if (e.key === "Escape") setAddingTo(null); }}
-                onBlur={() => { if (addValue.trim()) handleDiagnosisAdd(); else setAddingTo(null); }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleDiagnosisAdd();
+                  if (e.key === "Escape") setAddingTo(null);
+                }}
+                onBlur={() => {
+                  if (addValue.trim()) handleDiagnosisAdd();
+                  else setAddingTo(null);
+                }}
                 placeholder="Add diagnosis..."
               />
             </div>
@@ -439,16 +713,27 @@ function EMRLivePanel() {
         icon={<Pill className="w-3.5 h-3.5 text-green-400" />}
         expanded={expanded.medications}
         onToggle={() => toggle("medications")}
-        onAdd={() => { setAddingTo("medications"); setAddMedFields({ name: "", dosage: "", frequency: "", duration: "" }); }}
+        onAdd={() => {
+          setAddingTo("medications");
+          setAddMedFields({ name: "", dosage: "", frequency: "", duration: "" });
+        }}
+        highlighted={highlightedEmrFields.includes("medications")}
+        rightMeta={
+          <ProvenanceBadges
+            field="medications"
+            provenance={provenance["medications"]}
+            onUnlock={onUnlockField}
+            onHighlightSegments={onHighlightSegments}
+          />
+        }
       >
         <div className="space-y-2 min-h-6">
           {emr_entry.medications && emr_entry.medications.length > 0 ? (
             emr_entry.medications.map((med, i) => (
               <motion.div
-                key={i}
+                key={`${med.name}-${i}`}
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.05 }}
                 className="flex items-start gap-2 p-2 rounded-lg bg-[var(--background)] border border-[var(--border-subtle)] group relative"
               >
                 <div className="w-6 h-6 flex items-center justify-center rounded-md bg-green-500/10 shrink-0">
@@ -461,14 +746,26 @@ function EMRLivePanel() {
                       className="w-full text-xs font-medium bg-transparent border-b border-blue-500 outline-none text-[var(--foreground)]"
                       value={editValue}
                       onChange={(e) => setEditValue(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Enter") handleMedEdit(i, editValue); if (e.key === "Escape") setEditingMed(null); }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleMedEdit(i, editValue);
+                        if (e.key === "Escape") setEditingMed(null);
+                      }}
                       onBlur={() => handleMedEdit(i, editValue)}
                     />
                   ) : (
-                    <p className="text-xs font-medium text-[var(--foreground)] cursor-pointer hover:text-blue-400 transition-colors" onClick={() => { setEditingMed(i); setEditValue(med.name); }}>{med.name}</p>
+                    <p
+                      className="text-xs font-medium text-[var(--foreground)] cursor-pointer hover:text-blue-400 transition-colors"
+                      onClick={() => {
+                        setEditingMed(i);
+                        setEditValue(med.name);
+                      }}
+                    >
+                      {med.name}
+                    </p>
                   )}
                   <p className="text-[10px] text-[var(--foreground-muted)]">
-                    {med.dosage} · {med.frequency} · {med.duration}
+                    {med.dosage || "Dose pending"} · {med.frequency || "Freq pending"} ·{" "}
+                    {med.duration || "Duration pending"}
                   </p>
                 </div>
                 <button
@@ -480,19 +777,52 @@ function EMRLivePanel() {
               </motion.div>
             ))
           ) : (
-            <p className="text-xs text-[var(--foreground-subtle)] italic">Listening for medications...</p>
+            <p className="text-xs text-[var(--foreground-subtle)] italic">
+              Listening for medications...
+            </p>
           )}
           {addingTo === "medications" && (
             <div className="p-2 rounded-lg bg-[var(--background)] border border-green-500/40 space-y-1.5">
-              <input className="w-full text-xs bg-transparent border-b border-green-500/50 outline-none text-[var(--foreground)] pb-1" value={addMedFields.name} onChange={(e) => setAddMedFields(p => ({ ...p, name: e.target.value }))} placeholder="Medication name..." autoFocus />
+              <input
+                className="w-full text-xs bg-transparent border-b border-green-500/50 outline-none text-[var(--foreground)] pb-1"
+                value={addMedFields.name}
+                onChange={(e) => setAddMedFields((p) => ({ ...p, name: e.target.value }))}
+                placeholder="Medication name..."
+                autoFocus
+              />
               <div className="grid grid-cols-3 gap-1.5">
-                <input className="text-[10px] bg-transparent border-b border-[var(--border)] outline-none text-[var(--foreground-muted)] pb-0.5" value={addMedFields.dosage} onChange={(e) => setAddMedFields(p => ({ ...p, dosage: e.target.value }))} placeholder="Dose" />
-                <input className="text-[10px] bg-transparent border-b border-[var(--border)] outline-none text-[var(--foreground-muted)] pb-0.5" value={addMedFields.frequency} onChange={(e) => setAddMedFields(p => ({ ...p, frequency: e.target.value }))} placeholder="Frequency" />
-                <input className="text-[10px] bg-transparent border-b border-[var(--border)] outline-none text-[var(--foreground-muted)] pb-0.5" value={addMedFields.duration} onChange={(e) => setAddMedFields(p => ({ ...p, duration: e.target.value }))} placeholder="Duration" />
+                <input
+                  className="text-[10px] bg-transparent border-b border-[var(--border)] outline-none text-[var(--foreground-muted)] pb-0.5"
+                  value={addMedFields.dosage}
+                  onChange={(e) => setAddMedFields((p) => ({ ...p, dosage: e.target.value }))}
+                  placeholder="Dose"
+                />
+                <input
+                  className="text-[10px] bg-transparent border-b border-[var(--border)] outline-none text-[var(--foreground-muted)] pb-0.5"
+                  value={addMedFields.frequency}
+                  onChange={(e) => setAddMedFields((p) => ({ ...p, frequency: e.target.value }))}
+                  placeholder="Frequency"
+                />
+                <input
+                  className="text-[10px] bg-transparent border-b border-[var(--border)] outline-none text-[var(--foreground-muted)] pb-0.5"
+                  value={addMedFields.duration}
+                  onChange={(e) => setAddMedFields((p) => ({ ...p, duration: e.target.value }))}
+                  placeholder="Duration"
+                />
               </div>
               <div className="flex justify-end gap-1.5 pt-1">
-                <button onClick={() => setAddingTo(null)} className="text-[10px] px-2 py-0.5 text-[var(--foreground-subtle)] hover:text-[var(--foreground)]">Cancel</button>
-                <button onClick={handleMedAdd} className="text-[10px] px-2 py-0.5 rounded bg-green-500/20 text-green-400 hover:bg-green-500/30">Add</button>
+                <button
+                  onClick={() => setAddingTo(null)}
+                  className="text-[10px] px-2 py-0.5 text-[var(--foreground-subtle)] hover:text-[var(--foreground)]"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleMedAdd}
+                  className="text-[10px] px-2 py-0.5 rounded bg-green-500/20 text-green-400 hover:bg-green-500/30"
+                >
+                  Add
+                </button>
               </div>
             </div>
           )}
@@ -505,26 +835,53 @@ function EMRLivePanel() {
         icon={<FlaskConical className="w-3.5 h-3.5 text-cyan-400" />}
         expanded={expanded.labs}
         onToggle={() => toggle("labs")}
-        onAdd={() => { setAddingTo("labs"); setAddValue(""); }}
+        onAdd={() => {
+          setAddingTo("labs");
+          setAddValue("");
+        }}
+        highlighted={highlightedEmrFields.includes("lab_tests_ordered")}
+        rightMeta={
+          <ProvenanceBadges
+            field="lab_tests_ordered"
+            provenance={provenance["lab_tests_ordered"]}
+            onUnlock={onUnlockField}
+            onHighlightSegments={onHighlightSegments}
+          />
+        }
       >
         <div className="flex flex-wrap gap-1.5">
           {emr_entry.lab_tests_ordered && emr_entry.lab_tests_ordered.length > 0 ? (
             emr_entry.lab_tests_ordered.map((test, i) => (
-              <span key={i} className="relative group">
+              <span key={`${test}-${i}`} className="relative group">
                 {editingLab === i ? (
                   <input
                     ref={editRef}
                     className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] border border-blue-500 outline-none text-[var(--foreground)] w-28"
                     value={editValue}
                     onChange={(e) => setEditValue(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") handleLabEdit(i, editValue); if (e.key === "Escape") setEditingLab(null); }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleLabEdit(i, editValue);
+                      if (e.key === "Escape") setEditingLab(null);
+                    }}
                     onBlur={() => handleLabEdit(i, editValue)}
                   />
                 ) : (
                   <>
-                    <Badge variant="outline" className="text-[10px] cursor-pointer hover:border-blue-500/50 transition-colors pr-5" onClick={() => { setEditingLab(i); setEditValue(test); }}>{test}</Badge>
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] cursor-pointer hover:border-blue-500/50 transition-colors pr-5"
+                      onClick={() => {
+                        setEditingLab(i);
+                        setEditValue(test);
+                      }}
+                    >
+                      {test}
+                    </Badge>
                     <button
-                      onClick={(e) => { e.stopPropagation(); handleLabDelete(i); }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleLabDelete(i);
+                      }}
                       className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-red-500 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
                     >
                       <X className="w-2 h-2" />
@@ -542,13 +899,50 @@ function EMRLivePanel() {
               className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--surface)] border border-green-500 outline-none text-[var(--foreground)] w-28"
               value={addValue}
               onChange={(e) => setAddValue(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") handleLabAdd(); if (e.key === "Escape") setAddingTo(null); }}
-              onBlur={() => { if (addValue.trim()) handleLabAdd(); else setAddingTo(null); }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleLabAdd();
+                if (e.key === "Escape") setAddingTo(null);
+              }}
+              onBlur={() => {
+                if (addValue.trim()) handleLabAdd();
+                else setAddingTo(null);
+              }}
               placeholder="Add test..."
             />
           )}
         </div>
       </EMRSection>
+
+      {/* Follow-up scheduler chip */}
+      <Card className="border-[var(--border)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+          <div>
+            <p className="text-xs font-medium text-[var(--foreground)]">Follow-up Due</p>
+            {followUpEvidence && (
+              <p className="text-[10px] text-[var(--foreground-subtle)] truncate max-w-[260px]">
+                Inferred: &ldquo;{followUpEvidence}&rdquo;
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="date"
+            value={followUpDateValue}
+            onChange={(e) => {
+              const val = e.target.value;
+              onFollowUpChange(val ? new Date(`${val}T09:00:00`).toISOString() : null);
+            }}
+            className="text-xs rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-[var(--foreground)]"
+          />
+          <ProvenanceBadges
+            field="follow_up_due_at"
+            provenance={provenance["follow_up_due_at"]}
+            onUnlock={onUnlockField}
+          />
+        </div>
+      </Card>
     </div>
   );
 }
@@ -556,24 +950,41 @@ function EMRLivePanel() {
 // ─── EMR Section wrapper ──────────────────────────────────────────────────────
 
 function EMRSection({
-  title, icon, expanded, onToggle, onAdd, children,
+  title,
+  icon,
+  expanded,
+  onToggle,
+  onAdd,
+  highlighted = false,
+  rightMeta,
+  children,
 }: {
   title: string;
   icon: React.ReactNode;
   expanded: boolean;
   onToggle: () => void;
   onAdd?: () => void;
+  highlighted?: boolean;
+  rightMeta?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
-    <Card className="border-[var(--border)] overflow-hidden">
+    <Card
+      className={cn(
+        "border-[var(--border)] overflow-hidden transition-all",
+        highlighted && "ring-1 ring-blue-500/60 border-blue-500/50"
+      )}
+    >
       <div className="flex items-center">
         <button
           onClick={onToggle}
           className="flex-1 flex items-center gap-2 px-4 py-2.5 hover:bg-[var(--surface-elevated)] transition-colors"
         >
           {icon}
-          <span className="text-xs font-semibold text-[var(--foreground)] flex-1 text-left">{title}</span>
+          <span className="text-xs font-semibold text-[var(--foreground)] flex-1 text-left">
+            {title}
+          </span>
+          {rightMeta}
           {expanded ? (
             <ChevronUp className="w-3.5 h-3.5 text-[var(--foreground-subtle)]" />
           ) : (
@@ -598,9 +1009,7 @@ function EMRSection({
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.2 }}
           >
-            <CardContent className="px-4 pb-3 pt-0">
-              {children}
-            </CardContent>
+            <CardContent className="px-4 pb-3 pt-0">{children}</CardContent>
           </motion.div>
         )}
       </AnimatePresence>
@@ -617,8 +1026,12 @@ function SafetyAlertSidebar({
   alerts: SafetyAlert[];
   onAcknowledge: (id: string, reason?: string) => void;
 }) {
-  const criticalAlerts = alerts.filter((a) => !a.acknowledged && (a.severity === "critical" || a.severity === "high"));
-  const otherAlerts = alerts.filter((a) => !a.acknowledged && a.severity !== "critical" && a.severity !== "high");
+  const criticalAlerts = alerts.filter(
+    (a) => !a.acknowledged && (a.severity === "critical" || a.severity === "high")
+  );
+  const otherAlerts = alerts.filter(
+    (a) => !a.acknowledged && a.severity !== "critical" && a.severity !== "high"
+  );
   const acknowledged = alerts.filter((a) => a.acknowledged);
 
   if (alerts.length === 0) {
@@ -643,26 +1056,39 @@ function SafetyAlertSidebar({
               "p-3 rounded-lg border",
               alert.severity === "critical"
                 ? "bg-red-500/10 border-red-500/30"
-                : "bg-orange-500/10 border-orange-500/30",
-              // newly detected "live" alerts flash slightly longer
-              alert.id.startsWith("live-alert") && "animate-pulse border-red-500 ring-1 ring-red-500/50 shadow-[0_0_15px_rgba(239,68,68,0.2)]"
+                : "bg-orange-500/10 border-orange-500/30"
             )}
           >
             <div className="flex items-start gap-2">
-              <AlertTriangle className={cn(
-                "w-4 h-4 shrink-0 mt-0.5",
-                alert.severity === "critical" ? "text-red-400 animate-pulse" : "text-orange-400"
-              )} />
+              <AlertTriangle
+                className={cn(
+                  "w-4 h-4 shrink-0 mt-0.5",
+                  alert.severity === "critical"
+                    ? "text-red-400 animate-pulse"
+                    : "text-orange-400"
+                )}
+              />
               <div className="flex-1">
-                <p className={cn("text-xs font-semibold", alert.severity === "critical" ? "text-red-300" : "text-orange-300")}>
+                <p
+                  className={cn(
+                    "text-xs font-semibold",
+                    alert.severity === "critical" ? "text-red-300" : "text-orange-300"
+                  )}
+                >
                   {alert.title}
                 </p>
-                <p className="text-[10px] text-[var(--foreground-muted)] mt-0.5">{alert.description}</p>
+                <p className="text-[10px] text-[var(--foreground-muted)] mt-0.5">
+                  {alert.description}
+                </p>
                 {alert.drug_a && alert.drug_b && (
                   <div className="flex items-center gap-1 mt-1">
-                    <Badge variant="destructive" className="text-[9px]">{alert.drug_a}</Badge>
+                    <Badge variant="destructive" className="text-[9px]">
+                      {alert.drug_a}
+                    </Badge>
                     <span className="text-[9px] text-[var(--foreground-subtle)]">+</span>
-                    <Badge variant="destructive" className="text-[9px]">{alert.drug_b}</Badge>
+                    <Badge variant="destructive" className="text-[9px]">
+                      {alert.drug_b}
+                    </Badge>
                   </div>
                 )}
               </div>
@@ -670,7 +1096,7 @@ function SafetyAlertSidebar({
             <Button
               size="sm"
               variant="outline"
-              onClick={() => onAcknowledge(alert.id)}
+              onClick={() => onAcknowledge(alert.id, "Clinician reviewed and verified context")}
               className="w-full mt-2 text-[10px] h-6 border-[var(--border)]"
             >
               Acknowledge
@@ -687,9 +1113,11 @@ function SafetyAlertSidebar({
           >
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <p className="text-xs text-[var(--foreground-muted)] flex-1 truncate">{alert.title}</p>
+              <p className="text-xs text-[var(--foreground-muted)] flex-1 truncate">
+                {alert.title}
+              </p>
               <button
-                onClick={() => onAcknowledge(alert.id)}
+                onClick={() => onAcknowledge(alert.id, "Reviewed")}
                 className="text-[9px] text-amber-400 hover:text-amber-300 shrink-0"
               >
                 OK
@@ -733,8 +1161,8 @@ function DifferentialPanel({
         <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-500/8 border border-blue-500/15 mb-3">
           <MapPin className="w-3 h-3 text-blue-400 shrink-0" />
           <p className="text-[10px] text-blue-300">
-            <span className="font-semibold capitalize">{epiInfo.season.replace("_", "-")}</span>
-            {" "}weighted · {epiInfo.location}
+            <span className="font-semibold capitalize">{epiInfo.season.replace("_", "-")}</span>{" "}
+            weighted · {epiInfo.location}
           </p>
         </div>
       )}
@@ -747,11 +1175,19 @@ function DifferentialPanel({
           className="space-y-1"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[var(--foreground)] truncate">{d.condition}</span>
-            <span className={cn("text-xs font-bold",
-              d.probability >= 70 ? "text-green-400" :
-                d.probability >= 40 ? "text-yellow-400" : "text-[var(--foreground-subtle)]"
-            )}>
+            <span className="text-xs font-medium text-[var(--foreground)] truncate">
+              {d.condition}
+            </span>
+            <span
+              className={cn(
+                "text-xs font-bold",
+                d.probability >= 70
+                  ? "text-green-400"
+                  : d.probability >= 40
+                  ? "text-yellow-400"
+                  : "text-[var(--foreground-subtle)]"
+              )}
+            >
               {d.probability}%
             </span>
           </div>
@@ -759,8 +1195,11 @@ function DifferentialPanel({
             value={d.probability}
             className="h-1.5"
             indicatorClassName={
-              d.probability >= 70 ? "bg-green-500" :
-                d.probability >= 40 ? "bg-yellow-500" : "bg-slate-500"
+              d.probability >= 70
+                ? "bg-green-500"
+                : d.probability >= 40
+                ? "bg-yellow-500"
+                : "bg-slate-500"
             }
           />
           <p className="text-[10px] text-[var(--foreground-subtle)]">{d.reasoning}</p>
@@ -775,47 +1214,333 @@ function DifferentialPanel({
 interface ActiveConsultationClientProps {
   consultationId?: string;
   patientName?: string;
+  doctorName?: string;
 }
 
 export function ActiveConsultationClient({
-  consultationId = "new",
-  patientName = "Priya Sharma",
+  consultationId: initialConsultationId,
+  patientName: initialPatientName,
+  doctorName = "Treating Physician",
 }: ActiveConsultationClientProps) {
-  const {
-    isRecording, isConnecting, transcript, interimText,
-    detectedLanguage, wordCount, durationMs, segments, error,
-    startRecording, stopRecording, resetTranscript,
-  } = useMedicalScribe(consultationId);
+  const [encounters, setEncounters] = useState<EncounterSummaryItem[]>([]);
+  const [activeConsultationId, setActiveConsultationId] = useState<string>(
+    initialConsultationId && initialConsultationId !== "new" ? initialConsultationId : ""
+  );
+  const [patientName, setPatientName] = useState<string>(initialPatientName || "Patient");
+  const [patientAllergies, setPatientAllergies] = useState<string[]>([]);
+  const [hydratedSegments, setHydratedSegments] = useState<TranscriptSegment[]>([]);
+  const [isHydrating, setIsHydrating] = useState<boolean>(true);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const { safety_alerts, differentials, emr_entry, audit_entries, acknowledgeAlert, setIsExtracting, addAuditEntry } = useConsultationStore();
-  const extractionTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const liveSafetyTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const lastSafetyLengthRef = useRef(0);
+  // M2 State: 3-agent pipeline, provenance, diffs, radar, highlight, vernacular, follow-up
+  const [scribeStage, setScribeStage] = useState<AgentStepState>({ status: "idle" });
+  const [safetyStage, setSafetyStage] = useState<AgentStepState>({ status: "idle" });
+  const [translatorStage, setTranslatorStage] = useState<AgentStepState>({ status: "idle" });
+  const [provenance, setProvenance] = useState<Record<string, FieldProvenanceEntry>>({});
+  const [diffLog, setDiffLog] = useState<RevisionDiffEntry[]>([]);
+  const [gapPrompts, setGapPrompts] = useState<string[]>([]);
+  const [highlightedSegmentIds, setHighlightedSegmentIds] = useState<string[]>([]);
+  const [highlightedEmrFields, setHighlightedEmrFields] = useState<string[]>([]);
+  const [vernacularSummary, setVernacularSummary] = useState<PatientSummaryData | null>(null);
+  const [targetLang, setTargetLang] = useState<VernacularLang>("hi");
+  const [followUpDueAt, setFollowUpDueAt] = useState<string | null>(null);
+  const [followUpEvidence, setFollowUpEvidence] = useState<string | null>(null);
+  const [draftRevision, setDraftRevision] = useState<number>(0);
+  const [diffDrawerOpen, setDiffDrawerOpen] = useState<boolean>(false);
+
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved">("idle");
+  const [isApproving, setIsApproving] = useState(false);
   const [isFinalized, setIsFinalized] = useState(false);
-
-  // Module 5: Offline / Rural mode sync
-  const { isOnline, isSyncing, stats: offlineStats, syncNow, lastSyncAt } = useOfflineSync({
-    consultationId,
-    patientName,
-    transcript,
-    durationMs,
-    autoSave: false,
-    autoSync: false,
-  });
-
-
-
-  // Module 2: Gap analysis toasts
+  const [approvedHash, setApprovedHash] = useState<string | null>(null);
   const [gapToasts, setGapToasts] = useState<Array<{ id: string; message: string }>>([]);
-
-  // Module 2: Epidemiology info
   const [epiInfo, setEpiInfo] = useState<{ season: string; location: string; alert_note: string } | null>(null);
 
-  // Deduplication refs — prevent re-showing already-presented toasts/alerts
   const shownGapIds = useRef<Set<string>>(new Set());
-  const shownAlertIds = useRef<Set<string>>(new Set());
+  const {
+    safety_alerts,
+    differentials,
+    emr_entry,
+    audit_entries,
+    acknowledgeAlert,
+    setIsExtracting,
+    addAuditEntry,
+  } = useConsultationStore();
+
+  // Discover active consultations if none explicitly specified
+  useEffect(() => {
+    let active = true;
+    async function loadEncounters() {
+      try {
+        const res = await fetch("/api/consultations?status=active");
+        if (!res.ok) return;
+        const json = (await res.json()) as { consultations?: EncounterSummaryItem[] };
+        const list = json.consultations ?? [];
+        if (!active) return;
+        setEncounters(list);
+        if (!activeConsultationId && list.length > 0) {
+          setActiveConsultationId(list[0].id);
+          if (list[0].patients?.name) setPatientName(list[0].patients.name);
+        }
+      } finally {
+        if (active && !activeConsultationId) setIsHydrating(false);
+      }
+    }
+    void loadEncounters();
+    return () => {
+      active = false;
+    };
+  }, [activeConsultationId]);
+
+  // Hydrate full clinical context for activeConsultationId
+  useEffect(() => {
+    if (!activeConsultationId) return;
+    let cancelled = false;
+    setIsHydrating(true);
+    setActionError(null);
+
+    async function hydrate() {
+      try {
+        const res = await fetch(`/api/clinical/${encodeURIComponent(activeConsultationId)}`);
+        if (!res.ok) {
+          setIsHydrating(false);
+          return;
+        }
+        const json = (await res.json()) as {
+          data?: {
+            visit?: { status?: string; revision?: number };
+            draft?: {
+              snapshot?: ClinicalSnapshot;
+              icd_codes?: IcdCode[];
+              field_provenance?: Record<string, FieldProvenanceEntry>;
+              gap_prompts?: string[];
+              revision_diff_log?: RevisionDiffEntry[];
+              vernacular_summary?: PatientSummaryData | null;
+              follow_up_due_at?: string | null;
+              revision?: number;
+            };
+            segments?: Array<{
+              id: string;
+              text: string;
+              speaker?: string;
+              language?: string;
+              start_ms?: number | null;
+            }>;
+            patient?: { name?: string; allergies?: string[] } | null;
+          };
+        };
+
+        const d = json.data;
+        if (!d || cancelled) return;
+
+        if (d.patient?.name) setPatientName(d.patient.name);
+        setPatientAllergies(d.patient?.allergies ?? []);
+        setIsFinalized(d.visit?.status === "completed");
+
+        const segs: TranscriptSegment[] = (d.segments ?? []).map((s, idx) => ({
+          id: s.id,
+          text: s.text,
+          is_final: true,
+          timestamp: typeof s.start_ms === "number" ? s.start_ms : idx * 3000,
+          language: s.language ?? "en",
+          speaker:
+            s.speaker === "clinician" || s.speaker === "doctor"
+              ? "doctor"
+              : s.speaker === "patient"
+              ? "patient"
+              : "unknown",
+        }));
+        setHydratedSegments(segs);
+
+        if (d.draft?.snapshot) {
+          const mapped = snapshotToEmrEntry(d.draft.snapshot, activeConsultationId, {
+            icd_codes: d.draft.icd_codes ?? [],
+            gap_prompts: d.draft.gap_prompts ?? [],
+          });
+          useConsultationStore.getState().updateEMR(mapped);
+        }
+
+        setProvenance(d.draft?.field_provenance ?? {});
+        setDiffLog(d.draft?.revision_diff_log ?? []);
+        setGapPrompts(d.draft?.gap_prompts ?? []);
+        setVernacularSummary(d.draft?.vernacular_summary ?? null);
+        setFollowUpDueAt(d.draft?.follow_up_due_at ?? null);
+        setDraftRevision(d.draft?.revision ?? 0);
+      } finally {
+        if (!cancelled) setIsHydrating(false);
+      }
+    }
+    void hydrate();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeConsultationId]);
+
+  // Trigger 3-Agent SSE Pipeline
+  const runThreeAgentStream = useCallback(
+    async (segments: TranscriptSegment[], fullTranscript: string) => {
+      if (!activeConsultationId || !fullTranscript.trim()) return;
+      setIsExtracting(true);
+      setActionError(null);
+      setScribeStage({ status: "running", detail: "Listening..." });
+      setSafetyStage({ status: "idle" });
+      setTranslatorStage({ status: "idle" });
+
+      try {
+        const res = await fetch(
+          `/api/consultations/${encodeURIComponent(activeConsultationId)}/agents/stream`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              transcriptWindow: fullTranscript,
+              latestSegmentIds: segments.slice(-6).map((s) => s.id),
+              targetLanguage: targetLang,
+              trigger: "auto",
+            }),
+          }
+        );
+
+        if (!res.ok || !res.body) {
+          setScribeStage({ status: "error", detail: `HTTP ${res.status}` });
+          return;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() ?? "";
+
+          for (const frame of frames) {
+            const lines = frame.split("\n");
+            let eventName = "message";
+            let dataLine = "";
+            for (const line of lines) {
+              if (line.startsWith("event:")) eventName = line.slice(6).trim();
+              else if (line.startsWith("data:")) dataLine += line.slice(5).trim();
+            }
+            if (!dataLine) continue;
+
+            try {
+              const payload = JSON.parse(dataLine) as Record<string, unknown>;
+              if (eventName === "agent_status") {
+                const agent = String(payload.agent ?? "");
+                const nextState: AgentStepState = {
+                  status: (payload.status as AgentStepState["status"]) ?? "idle",
+                  detail: typeof payload.detail === "string" ? payload.detail : undefined,
+                };
+                if (agent === "scribe") setScribeStage(nextState);
+                if (agent === "safety") setSafetyStage(nextState);
+                if (agent === "translator") setTranslatorStage(nextState);
+              } else if (eventName === "scribe_delta") {
+                const snap = payload.snapshot as ClinicalSnapshot | undefined;
+                if (snap) {
+                  const currentIcds = useConsultationStore.getState().emr_entry.icd_codes ?? [];
+                  const mapped = snapshotToEmrEntry(snap, activeConsultationId, {
+                    icd_codes: currentIcds,
+                  });
+                  useConsultationStore.getState().updateEMR(mapped);
+                }
+                if (payload.provenance) {
+                  setProvenance(payload.provenance as Record<string, FieldProvenanceEntry>);
+                }
+                if (Array.isArray(payload.revisionDiffLog)) {
+                  setDiffLog(payload.revisionDiffLog as RevisionDiffEntry[]);
+                }
+                if (Array.isArray(payload.gapPrompts)) {
+                  const prompts = payload.gapPrompts as string[];
+                  setGapPrompts(prompts);
+                  const fresh = prompts.filter((msg) => {
+                    const key = msg.slice(0, 60);
+                    if (shownGapIds.current.has(key)) return false;
+                    shownGapIds.current.add(key);
+                    return true;
+                  });
+                  if (fresh.length > 0) {
+                    setGapToasts((prev) => [
+                      ...prev,
+                      ...fresh.map((message, i) => ({
+                        id: `gap-${Date.now()}-${i}`,
+                        message,
+                      })),
+                    ]);
+                  }
+                }
+                if (typeof payload.followUpDueAt === "string") {
+                  setFollowUpDueAt(payload.followUpDueAt);
+                }
+                if (typeof payload.followUpEvidence === "string") {
+                  setFollowUpEvidence(payload.followUpEvidence);
+                }
+                if (typeof payload.revision === "number") {
+                  setDraftRevision(payload.revision);
+                }
+              } else if (eventName === "safety_result") {
+                const nextAlerts = (payload.alerts as SafetyAlert[]) ?? [];
+                const store = useConsultationStore.getState();
+                const acked = new Map(
+                  store.safety_alerts.filter((a) => a.acknowledged).map((a) => [a.id, a])
+                );
+                store.clearAlerts();
+                nextAlerts.forEach((a) => {
+                  const prevAck = acked.get(a.id);
+                  store.addSafetyAlert(
+                    prevAck
+                      ? { ...a, acknowledged: true, override_reason: prevAck.override_reason }
+                      : a
+                  );
+                });
+              } else if (eventName === "translator_result") {
+                if (payload.vernacularSummary) {
+                  setVernacularSummary(payload.vernacularSummary as PatientSummaryData);
+                }
+              }
+            } catch {
+              // Ignore malformed SSE frame
+            }
+          }
+        }
+      } catch (err) {
+        setScribeStage({
+          status: "error",
+          detail: err instanceof Error ? err.message : "SSE failure",
+        });
+      } finally {
+        setIsExtracting(false);
+      }
+    },
+    [activeConsultationId, setIsExtracting, targetLang]
+  );
+
+  // Dual-mode STT Hook
+  const {
+    is_recording: isRecording,
+    isConnecting,
+    mode: sttMode,
+    full_transcript: transcript,
+    interim_text: interimText,
+    detected_language: detectedLanguage,
+    word_count: wordCount,
+    duration_ms: durationMs,
+    segments,
+    error,
+    startRecording,
+    stopRecording,
+    reset: resetTranscript,
+    addManualSegment,
+    triggerExtractionNow,
+  } = useScribeStream({
+    consultationId: activeConsultationId,
+    initialSegments: hydratedSegments,
+    onExtractReady: runThreeAgentStream,
+  });
 
   // Auto-dismiss gap toasts after 8s
   useEffect(() => {
@@ -828,317 +1553,295 @@ export function ActiveConsultationClient({
     return () => timers.forEach(clearTimeout);
   }, [gapToasts]);
 
-  // Run safety check after extraction
-  const runSafetyCheck = useCallback(async (medications: Array<{ name: string }>) => {
-    if (!medications || medications.length === 0) return;
-    try {
-      const res = await fetch("/api/safety", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ medications, consultationId }),
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      const newAlerts: SafetyAlert[] = (data.alerts ?? []).filter(
-        (a: SafetyAlert) => !shownAlertIds.current.has(a.id)
+  // Offline / Rural mode sync
+  const { isOnline, isSyncing, stats: offlineStats, syncNow, lastSyncAt } = useOfflineSync({
+    consultationId: activeConsultationId || "new",
+    patientName,
+    transcript,
+    durationMs,
+    autoSave: false,
+    autoSync: false,
+  });
+
+  // Bidirectional highlighting: Transcript segment -> highlight EMR fields
+  const handleSelectTranscriptSegment = useCallback(
+    (segmentId: string) => {
+      setHighlightedSegmentIds([segmentId]);
+      const matchingFields = Object.entries(provenance)
+        .filter(([, meta]) => meta?.segmentIds?.includes(segmentId))
+        .map(([field]) => field);
+      setHighlightedEmrFields(matchingFields);
+    },
+    [provenance]
+  );
+
+  // Clinician edits lock field locally + schedule/persist
+  const persistEmrDraft = useCallback(
+    async (
+      nextPatch: Partial<EMREntry>,
+      lockedField?: string,
+      unlockedFields?: string[],
+      nextFollowUp?: string | null
+    ) => {
+      if (!activeConsultationId) return;
+      const merged = { ...useConsultationStore.getState().emr_entry, ...nextPatch };
+      const res = await fetch(
+        `/api/consultations/${encodeURIComponent(activeConsultationId)}/emr`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chief_complaint: merged.chief_complaint ?? "",
+            physical_examination: merged.physical_examination ?? "",
+            symptoms: merged.symptoms ?? [],
+            diagnosis: merged.diagnosis ?? [],
+            icd_codes: merged.icd_codes ?? [],
+            medications: merged.medications ?? [],
+            lab_tests_ordered: merged.lab_tests_ordered ?? [],
+            vitals: merged.vitals ?? {},
+            clinical_summary: merged.clinical_summary ?? "",
+            gap_prompts: gapPrompts,
+            vernacular_summary: vernacularSummary,
+            follow_up_due_at: nextFollowUp !== undefined ? nextFollowUp : followUpDueAt,
+            locked_fields: lockedField ? [lockedField] : undefined,
+            unlocked_fields: unlockedFields,
+          }),
+        }
       );
-      if (newAlerts.length === 0) return;
-
-      newAlerts.forEach((a) => shownAlertIds.current.add(a.id));
-
-      // Add to store (sidebar will display them)
-      newAlerts.forEach((a) => useConsultationStore.getState().addSafetyAlert(a));
-    } catch {
-      // Safety check failure is non-blocking
-    }
-  }, [consultationId]);
-
-  // Use a ref for transcript so we don't constantly reset the setInterval in useEffect
-  const transcriptRef = useRef(transcript);
-  useEffect(() => {
-    transcriptRef.current = transcript;
-  }, [transcript]);
-
-  // Phase 6 Live Safety Guard: Stream transcript chunks to LLM
-  const runLiveSafetyCheck = useCallback(async () => {
-    const currentTranscript = transcriptRef.current;
-    if (!currentTranscript) return;
-
-    // Safety check acts on the delta to avoid re-evaluating the whole transcript
-    const currentLength = currentTranscript.length;
-    if (currentLength - lastSafetyLengthRef.current < 20) return; // not enough new talk
-
-    const chunk = currentTranscript.slice(lastSafetyLengthRef.current);
-    lastSafetyLengthRef.current = currentLength;
-
-    try {
-      const res = await fetch("/api/safety/live", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          transcriptChunk: chunk,
-          // In a real app, this comes from the patient's record
-          patientAllergies: ["Penicillin", "ACE Inhibitors", "Peanuts", "Aspirin"],
-          chronicConditions: ["Asthma", "Hypertension"]
-        }),
-      });
-
       if (res.ok) {
-        const data = await res.json();
-        const newAlerts: SafetyAlert[] = (data.alerts ?? []).map((a: { drug: string; reason: string; severity: string }) => ({
-          id: `live-alert-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-          consultation_id: consultationId,
-          alert_type: "contraindication",
-          severity: a.severity as "critical" | "high" | "medium" | "low",
-          title: `Potential Conflict: ${a.drug}`,
-          description: a.reason,
-          drug_a: a.drug,
-          acknowledged: false,
-          created_at: new Date().toISOString(),
-        })).filter((a: SafetyAlert) => !shownAlertIds.current.has(a.id));
-
-        if (newAlerts.length > 0) {
-          newAlerts.forEach((a) => shownAlertIds.current.add(a.id));
-          newAlerts.forEach((a) => useConsultationStore.getState().addSafetyAlert(a));
-        }
+        const json = (await res.json()) as {
+          data?: { revision?: number; field_provenance?: Record<string, FieldProvenanceEntry> };
+        };
+        if (typeof json.data?.revision === "number") setDraftRevision(json.data.revision);
+        if (json.data?.field_provenance) setProvenance(json.data.field_provenance);
       }
-    } catch {
-      // Non-blocking
-    }
-  }, [patientName, consultationId]);
+    },
+    [activeConsultationId, followUpDueAt, gapPrompts, vernacularSummary]
+  );
 
-  // Auto-extract every 15s when recording
-  const runExtraction = useCallback(async () => {
-    const currentTranscript = transcriptRef.current;
-    if (!currentTranscript || currentTranscript.length < 50) return;
+  const handleClinicianFieldEdit = useCallback(
+    (field: string, patch: Partial<EMREntry>) => {
+      useConsultationStore.getState().updateEMR(patch);
+      setProvenance((prev) => ({
+        ...prev,
+        [field]: {
+          segmentIds: prev[field]?.segmentIds ?? [],
+          updatedAt: new Date().toISOString(),
+          source: "clinician",
+          lockedByClinician: true,
+          badge: "locked",
+        },
+      }));
+      void persistEmrDraft(patch, field);
+    },
+    [persistEmrDraft]
+  );
 
-    setIsExtracting(true);
-    try {
-      const res = await fetch("/api/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript: currentTranscript, consultationId }),
+  const handleUnlockField = useCallback(
+    (field: string) => {
+      setProvenance((prev) => {
+        const cur = prev[field];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          [field]: { ...cur, lockedByClinician: false, badge: "updated" },
+        };
       });
-      if (res.ok) {
-        const data = await res.json();
-        useConsultationStore.getState().updateEMR(data.emr);
-        useConsultationStore.getState().setDifferentials(data.differentials ?? []);
-
-        // Store epidemiology info for display
-        if (data.epidemiology) {
-          setEpiInfo(data.epidemiology);
-        }
-
-        // Fire gap toasts for new prompts
-        const gapPrompts: string[] = data.emr?.gap_prompts ?? [];
-        const newGaps = gapPrompts.filter((msg) => {
-          const key = msg.slice(0, 60);
-          if (shownGapIds.current.has(key)) return false;
-          shownGapIds.current.add(key);
-          return true;
-        });
-        if (newGaps.length > 0) {
-          setGapToasts((prev) => [
-            ...prev,
-            ...newGaps.map((msg, i) => ({
-              id: `gap-${Date.now()}-${i}`,
-              message: msg,
-            })),
-          ]);
-        }
-
-        // Run safety check against newly extracted medications
-        if (data.emr?.medications?.length > 0) {
-          await runSafetyCheck(data.emr.medications);
-        }
-      }
-    } catch {
-      // Extraction failed silently — will retry next interval
-    } finally {
-      setIsExtracting(false);
-    }
-  }, [consultationId, setIsExtracting, runSafetyCheck]);
-
-  // We only run this effect when isRecording changes!
-  useEffect(() => {
-    if (isRecording) {
-      extractionTimerRef.current = setInterval(runExtraction, 20000);
-      liveSafetyTimerRef.current = setInterval(runLiveSafetyCheck, 8000); // Check for drug conflicts every 8s
-    } else {
-      if (extractionTimerRef.current) clearInterval(extractionTimerRef.current);
-      if (liveSafetyTimerRef.current) clearInterval(liveSafetyTimerRef.current);
-
-      // Trigger one final extraction when recording is stopped (if there's a transcript)
-      if (transcriptRef.current && transcriptRef.current.length > 50) {
-        runExtraction();
-      }
-    }
-    return () => {
-      if (extractionTimerRef.current) clearInterval(extractionTimerRef.current);
-      if (liveSafetyTimerRef.current) clearInterval(liveSafetyTimerRef.current);
-    };
-  }, [isRecording, runExtraction, runLiveSafetyCheck]);
+      void persistEmrDraft({}, undefined, [field]);
+    },
+    [persistEmrDraft]
+  );
 
   const handleSave = async () => {
+    if (!activeConsultationId) return;
     setIsSaving(true);
+    setActionError(null);
     try {
-      await fetch(`/api/consultations/${consultationId}/emr`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chief_complaint: emr_entry.chief_complaint ?? "",
-          symptoms: emr_entry.symptoms ?? [],
-          diagnosis: emr_entry.diagnosis ?? [],
-          icd_codes: emr_entry.icd_codes ?? [],
-          medications: emr_entry.medications ?? [],
-          lab_tests_ordered: emr_entry.lab_tests_ordered ?? [],
-          physical_examination: emr_entry.physical_examination ?? "",
-          vitals: emr_entry.vitals ?? {},
-          clinical_summary: emr_entry.clinical_summary ?? "",
-          patient_summary: emr_entry.patient_summary ?? "",
-          missing_fields: emr_entry.missing_fields ?? [],
-          gap_prompts: emr_entry.gap_prompts ?? [],
-        }),
-      });
+      await persistEmrDraft(emr_entry);
       setSaveStatus("saved");
       setTimeout(() => setSaveStatus("idle"), 3000);
-    } catch { /* graceful degradation */ }
-    setIsSaving(false);
+    } catch {
+      setActionError("Failed to save clinical draft.");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleFinalize = async () => {
-    // 1. Save EMR data
+    if (!activeConsultationId) return;
+    setIsApproving(true);
+    setActionError(null);
+
     try {
-      await fetch(`/api/consultations/${consultationId}/emr`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chief_complaint: emr_entry.chief_complaint ?? "",
-          symptoms: emr_entry.symptoms ?? [],
-          diagnosis: emr_entry.diagnosis ?? [],
-          icd_codes: emr_entry.icd_codes ?? [],
-          medications: emr_entry.medications ?? [],
-          lab_tests_ordered: emr_entry.lab_tests_ordered ?? [],
-          physical_examination: emr_entry.physical_examination ?? "",
-          vitals: emr_entry.vitals ?? {},
-          clinical_summary: emr_entry.clinical_summary ?? "",
-          patient_summary: emr_entry.patient_summary ?? "",
-          missing_fields: emr_entry.missing_fields ?? [],
-          gap_prompts: emr_entry.gap_prompts ?? [],
-        }),
-      });
-    } catch { /* non-blocking */ }
+      // Save latest clinician draft first
+      await persistEmrDraft(emr_entry);
 
-    // 2. Save prescriptions
-    if (emr_entry.medications && emr_entry.medications.length > 0) {
-      try {
-        await fetch(`/api/consultations/${consultationId}/prescriptions`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prescriptions: emr_entry.medications,
-            doctor_id: "doctor-demo",
-          }),
-        });
-      } catch { /* non-blocking */ }
-    }
-
-    // 3. Save billing draft
-    const { billing_draft } = useConsultationStore.getState();
-    if (billing_draft && (billing_draft.total ?? 0) > 0) {
-      try {
-        await fetch(`/api/consultations/${consultationId}/billing`, {
+      // Save billing draft if non-empty
+      const { billing_draft } = useConsultationStore.getState();
+      if (billing_draft && (billing_draft.total ?? 0) > 0) {
+        await fetch(`/api/consultations/${encodeURIComponent(activeConsultationId)}/billing`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(billing_draft),
-        });
-      } catch { /* non-blocking */ }
-    }
+        }).catch(() => {});
+      }
 
-    // 4. Update consultation status to completed
-    try {
-      await fetch("/api/consultations", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: consultationId,
-          status: "completed",
-          ended_at: new Date().toISOString(),
-          chief_complaint: emr_entry.chief_complaint ?? "",
-        }),
-      });
-    } catch { /* non-blocking */ }
+      const overrideWarnings = safety_alerts
+        .filter((a) => a.acknowledged)
+        .map((a) => ({
+          alertId: a.id,
+          reason: a.override_reason || "Clinician reviewed safety alert and authorized",
+        }));
 
-    // 5. Build audit chain entry for consultation end
-    const prevHash = audit_entries.length > 0
-      ? audit_entries[audit_entries.length - 1].hash
-      : GENESIS_HASH;
+      const res = await fetch(
+        `/api/clinical/${encodeURIComponent(activeConsultationId)}/approve`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            expectedRevision: draftRevision,
+            icdCodes: emr_entry.icd_codes ?? [],
+            followUpDueAt,
+            vernacularSummary,
+            overrideWarnings,
+          }),
+        }
+      );
 
-    const payload = buildConsultationSummaryPayload({
-      consultationId,
-      patientName,
-      diagnosis: emr_entry.icd_codes?.map((c) => c.description) ?? [],
-      medications: emr_entry.medications ?? [],
-      icdCodes: emr_entry.icd_codes ?? [],
-      durationMs,
-    });
+      const json = (await res.json()) as {
+        error?: { message?: string };
+        data?: { auditHash?: string };
+      };
+      if (!res.ok) {
+        setActionError(json.error?.message || `Approval failed (HTTP ${res.status})`);
+        setIsApproving(false);
+        return;
+      }
 
-    try {
+      if (json.data?.auditHash) setApprovedHash(json.data.auditHash);
+
+      const prevHash =
+        audit_entries.length > 0 ? audit_entries[audit_entries.length - 1].hash : GENESIS_HASH;
       const entry = await buildAuditEntry({
-        consultationId,
+        consultationId: activeConsultationId,
         eventType: "CONSULTATION_ENDED",
-        actorId: "doctor-demo",
+        actorId: "clinician",
         actorRole: "doctor",
-        payload,
+        payload: buildConsultationSummaryPayload({
+          consultationId: activeConsultationId,
+          patientName,
+          diagnosis: emr_entry.icd_codes?.map((c) => c.description) ?? emr_entry.diagnosis ?? [],
+          medications: emr_entry.medications ?? [],
+          icdCodes: emr_entry.icd_codes ?? [],
+          durationMs,
+        }),
         previousHash: prevHash,
-      });
+      }).catch(() => null);
 
-      addAuditEntry(entry);
+      if (entry) addAuditEntry(entry);
 
-      fetch("/api/audit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(entry),
-      }).catch(() => {/* graceful degradation */ });
-    } catch {/* audit failure is non-blocking */ }
-
-    // 6. Update queue status
-    fetch("/api/queue", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ consultation_id: consultationId, status: "completed" }),
-    }).catch(() => { });
-
-    stopRecording();
-    setIsFinalized(true);
+      stopRecording();
+      setIsFinalized(true);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to approve consultation.");
+    } finally {
+      setIsApproving(false);
+    }
   };
 
+  const unacknowledgedCritical = useMemo(
+    () =>
+      safety_alerts.filter(
+        (a) => !a.acknowledged && (a.severity === "critical" || a.severity === "high")
+      ).length,
+    [safety_alerts]
+  );
 
-
-  const unacknowledgedCritical = safety_alerts.filter(
-    (a) => !a.acknowledged && (a.severity === "critical" || a.severity === "high")
-  ).length;
+  // Empty active-consultation selector view if no encounter exists yet
+  if (!isHydrating && !activeConsultationId) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[70vh] px-6 text-center space-y-4">
+        <div className="w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
+          <Stethoscope className="w-7 h-7 text-blue-400" />
+        </div>
+        <div className="max-w-md space-y-1.5">
+          <h2 className="text-base font-semibold text-[var(--foreground)]">
+            No Active Consultation Selected
+          </h2>
+          <p className="text-xs text-[var(--foreground-muted)]">
+            Call a patient from your doctor queue or start an encounter from Patients to launch the
+            3-Agent Live Consultation Engine.
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <Link href="/doctor">
+            <Button size="sm" className="gap-1.5">
+              Go to Doctor Queue
+            </Button>
+          </Link>
+          <Link href="/consultations?view=history">
+            <Button size="sm" variant="outline" className="gap-1.5">
+              <History className="w-3.5 h-3.5" />
+              Reviewed History
+            </Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full">
-
-
-      {/* Gap Analysis Toast Stack */}
       <GapToastStack
         toasts={gapToasts}
         onDismiss={(id) => setGapToasts((prev) => prev.filter((t) => t.id !== id))}
       />
 
+      <RevisionDiffDrawer
+        open={diffDrawerOpen}
+        onClose={() => setDiffDrawerOpen(false)}
+        diffs={diffLog}
+        provenance={provenance}
+        onHighlightSegments={(ids) => setHighlightedSegmentIds(ids)}
+        onUnlockField={handleUnlockField}
+      />
+
       {/* ─── Top bar ────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between px-6 py-3 border-b border-[var(--border)] bg-[var(--background-secondary)] shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-[var(--border)] bg-[var(--background-secondary)] shrink-0">
         <div className="flex items-center gap-3">
           <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-500/10">
             <Stethoscope className="w-4 h-4 text-blue-400" />
           </div>
           <div>
-            <h1 className="text-sm font-semibold text-[var(--foreground)]">{patientName}</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm font-semibold text-[var(--foreground)]">{patientName}</h1>
+              {patientAllergies.length > 0 && (
+                <Badge variant="destructive" className="text-[9px]">
+                  Allergies: {patientAllergies.join(", ")}
+                </Badge>
+              )}
+              {encounters.length > 1 && (
+                <select
+                  value={activeConsultationId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setActiveConsultationId(nextId);
+                    const found = encounters.find((item) => item.id === nextId);
+                    if (found?.patients?.name) setPatientName(found.patients.name);
+                  }}
+                  aria-label="Switch active encounter"
+                  className="text-[11px] rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[var(--foreground-muted)]"
+                >
+                  {encounters.map((enc) => (
+                    <option key={enc.id} value={enc.id}>
+                      {enc.patients?.name || enc.id.slice(0, 8)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
             <p className="text-[10px] text-[var(--foreground-subtle)]">
-              Active Consultation · {isRecording ? "Recording" : "Paused"}
+              Active Consultation · {isRecording ? "Recording" : isFinalized ? "Sealed" : "Ready"}
               {isRecording && (
                 <span className="ml-1.5 text-red-400 font-mono">{formatDurationStr(durationMs)}</span>
               )}
@@ -1146,8 +1849,7 @@ export function ActiveConsultationClient({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          {/* Epidemiology badge */}
+        <div className="flex flex-wrap items-center gap-2">
           {epiInfo && (
             <EpiSeasonBadge
               season={epiInfo.season}
@@ -1156,7 +1858,6 @@ export function ActiveConsultationClient({
             />
           )}
 
-          {/* Rural Mode / Online indicator */}
           <RuralModeIndicator
             isOnline={isOnline}
             isSyncing={isSyncing}
@@ -1166,10 +1867,30 @@ export function ActiveConsultationClient({
             variant="pill"
           />
 
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setDiffDrawerOpen(true)}
+            className="gap-1.5"
+          >
+            <GitBranch className="w-3.5 h-3.5 text-blue-400" />
+            Diffs ({diffLog.length})
+          </Button>
+
+          <Link href="/consultations?view=history">
+            <Button type="button" variant="ghost" size="sm" className="gap-1.5">
+              <History className="w-3.5 h-3.5" />
+              History
+            </Button>
+          </Link>
+
           {unacknowledgedCritical > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-500/30">
               <AlertTriangle className="w-3.5 h-3.5 text-red-400 animate-pulse" />
-              <span className="text-xs text-red-400 font-medium">{unacknowledgedCritical} Critical Alert{unacknowledgedCritical > 1 ? "s" : ""}</span>
+              <span className="text-xs text-red-400 font-medium">
+                {unacknowledgedCritical} Critical Alert{unacknowledgedCritical > 1 ? "s" : ""}
+              </span>
             </div>
           )}
 
@@ -1177,7 +1898,7 @@ export function ActiveConsultationClient({
             variant="outline"
             size="sm"
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || isFinalized}
             className="gap-1.5"
           >
             {isSaving ? (
@@ -1191,14 +1912,25 @@ export function ActiveConsultationClient({
           </Button>
 
           {!isFinalized ? (
-            <Button size="sm" variant="success" className="gap-1.5" onClick={handleFinalize}>
-              <Send className="w-3.5 h-3.5" />
-              End & Finalize
+            <Button
+              size="sm"
+              variant="success"
+              disabled={isApproving || isHydrating}
+              className="gap-1.5"
+              onClick={handleFinalize}
+            >
+              {isApproving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
+              End &amp; Seal EMR
             </Button>
           ) : (
             <div className="flex items-center gap-2">
               <Badge variant="success" className="text-[10px] py-1 px-2.5">
-                <CheckCircle2 className="w-3 h-3 mr-1" /> Finalized
+                <CheckCircle2 className="w-3 h-3 mr-1" /> Sealed
+                {approvedHash ? ` · ${approvedHash.slice(0, 8)}` : ""}
               </Badge>
               <Button
                 size="sm"
@@ -1207,8 +1939,8 @@ export function ActiveConsultationClient({
                   const { billing_draft, safety_alerts: alerts } = useConsultationStore.getState();
                   generateMedicalReport({
                     patientName,
-                    consultationId,
-                    doctorName: "Dr. Arjun Sharma",
+                    consultationId: activeConsultationId,
+                    doctorName,
                     durationMs,
                     chiefComplaint: emr_entry.chief_complaint,
                     symptoms: emr_entry.symptoms,
@@ -1219,9 +1951,20 @@ export function ActiveConsultationClient({
                     medications: emr_entry.medications,
                     labTestsOrdered: emr_entry.lab_tests_ordered,
                     clinicalSummary: emr_entry.clinical_summary,
-                    patientSummary: emr_entry.patient_summary,
-                    safetyAlerts: alerts.map(a => ({ title: a.title, severity: a.severity, acknowledged: a.acknowledged })),
-                    billing: billing_draft as { items: { description: string; fee: number }[]; subtotal: number; gst: number; total: number } | undefined,
+                    patientSummary: vernacularSummary?.headline ?? emr_entry.patient_summary,
+                    safetyAlerts: alerts.map((a) => ({
+                      title: a.title,
+                      severity: a.severity,
+                      acknowledged: a.acknowledged,
+                    })),
+                    billing: billing_draft as
+                      | {
+                          items: { description: string; fee: number }[];
+                          subtotal: number;
+                          gst: number;
+                          total: number;
+                        }
+                      | undefined,
                   });
                 }}
               >
@@ -1231,6 +1974,34 @@ export function ActiveConsultationClient({
             </div>
           )}
         </div>
+      </div>
+
+      {/* ─── Action Error Alert & 3-Agent Pipeline Strip ─────────── */}
+      {actionError && (
+        <div className="mx-6 mt-2 px-3.5 py-2 rounded-lg border border-red-500/40 bg-red-500/10 flex items-center justify-between gap-2">
+          <span className="text-xs text-red-300">{actionError}</span>
+          <button onClick={() => setActionError(null)} className="text-red-300 hover:text-white">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      <div className="px-6 pt-3 shrink-0 space-y-2">
+        <AgentPipelineStrip
+          scribe={scribeStage}
+          safety={safetyStage}
+          translator={translatorStage}
+          transportMode={sttMode}
+          onRunManual={() => void triggerExtractionNow()}
+          disabled={isFinalized || segments.length === 0}
+        />
+
+        <ClinicalRadar
+          prompts={gapPrompts}
+          onDismiss={(prompt) => setGapPrompts((prev) => prev.filter((p) => p !== prompt))}
+          onDismissAll={() => setGapPrompts([])}
+          onSelectPrompt={(prompt) => addManualSegment(`Follow-up check: ${prompt}`, "doctor")}
+        />
       </div>
 
       {/* ─── Rural Mode Banner (offline / pending sync) ──────── */}
@@ -1259,6 +2030,11 @@ export function ActiveConsultationClient({
             onStart={startRecording}
             onStop={stopRecording}
             onReset={resetTranscript}
+            highlightedSegmentIds={highlightedSegmentIds}
+            onSelectSegment={handleSelectTranscriptSegment}
+            onAddManualSegment={
+              !isFinalized ? (text, spk) => void addManualSegment(text, spk) : undefined
+            }
             className="flex-1"
           />
         </div>
@@ -1269,9 +2045,26 @@ export function ActiveConsultationClient({
             <div className="flex items-center gap-2 mb-3">
               <FileText className="w-4 h-4 text-[var(--foreground-subtle)]" />
               <h2 className="text-xs font-semibold text-[var(--foreground)]">Live EMR Extraction</h2>
-              <Badge variant="default" className="text-[9px] ml-auto">ABDM Compliant</Badge>
+              <Badge variant="default" className="text-[9px] ml-auto">
+                ABDM Compliant
+              </Badge>
             </div>
-            <EMRLivePanel />
+            <EMRLivePanel
+              provenance={provenance}
+              highlightedEmrFields={highlightedEmrFields}
+              onClinicianFieldEdit={handleClinicianFieldEdit}
+              onUnlockField={handleUnlockField}
+              onHighlightSegments={(ids) => {
+                setHighlightedSegmentIds(ids);
+                setHighlightedEmrFields([]);
+              }}
+              followUpDueAt={followUpDueAt}
+              followUpEvidence={followUpEvidence}
+              onFollowUpChange={(iso) => {
+                setFollowUpDueAt(iso);
+                void persistEmrDraft({}, "follow_up_due_at", undefined, iso);
+              }}
+            />
           </div>
 
           {/* Patient Voice Consent */}
@@ -1286,7 +2079,7 @@ export function ActiveConsultationClient({
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <ConsentRecorder consultationId={consultationId} />
+              <ConsentRecorder consultationId={activeConsultationId} />
             </CardContent>
           </Card>
 
@@ -1297,7 +2090,7 @@ export function ActiveConsultationClient({
                 <Sparkles className="w-3.5 h-3.5 text-violet-400" />
                 Patient-Friendly Summary
                 <Badge className="ml-auto text-[9px] bg-violet-500/15 text-violet-400 border-violet-500/25">
-                  XAI
+                  XAI + TTS
                 </Badge>
               </CardTitle>
             </CardHeader>
@@ -1305,36 +2098,33 @@ export function ActiveConsultationClient({
               <PatientSummaryPanel
                 emr={emr_entry}
                 patientName={patientName}
-                consultationId={consultationId}
+                consultationId={activeConsultationId}
+                initialSummary={vernacularSummary}
+                onLanguageChange={(lang) => setTargetLang(lang)}
               />
             </CardContent>
           </Card>
         </div>
 
-        {/* Right: Safety + Differentials */}
+        {/* Right: Safety + Differentials + Billing + Cost + Audit */}
         <div className="w-[28%] border-l border-[var(--border)] p-4 overflow-y-auto space-y-4">
-          {/* Safety alerts */}
           <Card className="border-[var(--border)]">
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-2 text-xs">
                 <AlertTriangle className="w-3.5 h-3.5 text-red-400" />
                 Safety Guard
-                {safety_alerts.filter(a => !a.acknowledged).length > 0 && (
+                {safety_alerts.filter((a) => !a.acknowledged).length > 0 && (
                   <Badge variant="destructive" className="ml-auto text-[9px]">
-                    {safety_alerts.filter(a => !a.acknowledged).length}
+                    {safety_alerts.filter((a) => !a.acknowledged).length}
                   </Badge>
                 )}
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <SafetyAlertSidebar
-                alerts={safety_alerts}
-                onAcknowledge={acknowledgeAlert}
-              />
+              <SafetyAlertSidebar alerts={safety_alerts} onAcknowledge={acknowledgeAlert} />
             </CardContent>
           </Card>
 
-          {/* Differential diagnosis */}
           <Card className="border-[var(--border)]">
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-2 text-xs">
@@ -1350,10 +2140,8 @@ export function ActiveConsultationClient({
             </CardContent>
           </Card>
 
-          {/* Live Billing */}
           <LiveBillingPanel durationMs={durationMs} transcript={transcript} />
 
-          {/* Jan Aushadhi drug cost comparison */}
           <Card className="border-[var(--border)]">
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-2 text-xs">
@@ -1369,7 +2157,6 @@ export function ActiveConsultationClient({
             </CardContent>
           </Card>
 
-          {/* Audit Trail */}
           <Card className="border-[var(--border)]">
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-2 text-xs">
@@ -1383,7 +2170,7 @@ export function ActiveConsultationClient({
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <AuditTrailPanel entries={audit_entries} consultationId={consultationId} />
+              <AuditTrailPanel entries={audit_entries} consultationId={activeConsultationId} />
             </CardContent>
           </Card>
         </div>

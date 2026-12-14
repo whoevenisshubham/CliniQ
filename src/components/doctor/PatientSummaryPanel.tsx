@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Sparkles, Languages, MessageSquare, Printer, AlertTriangle,
-  CheckCircle2, Loader2, RefreshCw, ChevronDown, ChevronUp
+  CheckCircle2, Loader2, RefreshCw, ChevronDown, ChevronUp, Volume2, Square
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +14,10 @@ import type { EMREntry } from "@/lib/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-interface PatientSummaryData {
+export type VernacularLang = "en" | "hi" | "Hinglish";
+
+export interface PatientSummaryData {
+  language?: VernacularLang;
   headline: string;
   bullets: string[];
   medication_instructions: string[];
@@ -24,22 +27,23 @@ interface PatientSummaryData {
 
 // ─── WhatsApp message builder ─────────────────────────────────────────────────
 
-function buildWhatsAppMessage(summary: PatientSummaryData, patientName: string, lang: "en" | "hi"): string {
-  const greeting = lang === "hi"
+function buildWhatsAppMessage(summary: PatientSummaryData, patientName: string, lang: VernacularLang): string {
+  const isIndic = lang === "hi" || lang === "Hinglish";
+  const greeting = isIndic
     ? `Namaste *${patientName}*! Aapki aaj ki visit ka summary:`
     : `Hello *${patientName}*, here's your visit summary:`;
 
   const bullets = summary.bullets.map((b) => `• ${b}`).join("\n");
   const meds = summary.medication_instructions.length > 0
-    ? `\n\n*${lang === "hi" ? "Dawaiyaan" : "Your Medicines"}:*\n` +
+    ? `\n\n*${isIndic ? "Dawaiyaan" : "Your Medicines"}:*\n` +
     summary.medication_instructions.map((m) => `• ${m}`).join("\n")
     : "";
-  const followUp = `\n\n*${lang === "hi" ? "Agla appointment" : "Next Visit"}:* ${summary.follow_up}`;
+  const followUp = `\n\n*${isIndic ? "Agla appointment" : "Next Visit"}:* ${summary.follow_up}`;
   const redFlags = summary.red_flags.length > 0
-    ? `\n\n*${lang === "hi" ? "⚠️ Turant doctor ko dikhao agar" : "⚠️ See doctor immediately if"}:*\n` +
+    ? `\n\n*${isIndic ? "⚠️ Turant doctor ko dikhao agar" : "⚠️ See doctor immediately if"}:*\n` +
     summary.red_flags.map((r) => `• ${r}`).join("\n")
     : "";
-  const footer = `\n\n_NexusMD — ${lang === "hi" ? "Aapki sehat, humari zimmedari" : "Your health, our priority"}_`;
+  const footer = `\n\n_CliniQ+ — ${isIndic ? "Aapki sehat, humari zimmedari" : "Your health, our priority"}_`;
 
   return encodeURIComponent(`${greeting}\n\n${bullets}${meds}${followUp}${redFlags}${footer}`);
 }
@@ -50,6 +54,8 @@ interface PatientSummaryPanelProps {
   emr: Partial<EMREntry>;
   patientName?: string;
   consultationId: string;
+  initialSummary?: PatientSummaryData | null;
+  onLanguageChange?: (lang: VernacularLang) => void;
   /** Auto-generate when emr has diagnosis. Default false — user clicks Generate */
   autoGenerate?: boolean;
 }
@@ -58,25 +64,43 @@ export function PatientSummaryPanel({
   emr,
   patientName = "Patient",
   consultationId,
-  autoGenerate = false,
+  initialSummary = null,
+  onLanguageChange,
 }: PatientSummaryPanelProps) {
-  const [summary, setSummary] = useState<PatientSummaryData | null>(null);
-  const [language, setLanguage] = useState<"en" | "hi">("en");
+  const [summary, setSummary] = useState<PatientSummaryData | null>(initialSummary);
+  const [language, setLanguage] = useState<VernacularLang>(initialSummary?.language ?? "hi");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showRedFlags, setShowRedFlags] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
+  useEffect(() => {
+    if (initialSummary) {
+      setSummary(initialSummary);
+      if (initialSummary.language) setLanguage(initialSummary.language);
+    }
+  }, [initialSummary]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   const hasEnoughData = (emr.diagnosis?.length ?? 0) > 0 || (emr.symptoms?.length ?? 0) > 0 || (emr.medications?.length ?? 0) > 0;
 
-  const generate = async (lang: "en" | "hi" = language) => {
+  const generate = async (lang: VernacularLang = language) => {
     if (!hasEnoughData) return;
     setIsLoading(true);
     setError(null);
     try {
+      const apiLang = lang === "Hinglish" ? "hi" : lang;
       const res = await fetch("/api/patient-summary", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ emr, patientName, language: lang, consultationId }),
+        body: JSON.stringify({ emr, patientName, language: apiLang, consultationId }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -88,9 +112,39 @@ export function PatientSummaryPanel({
     }
   };
 
-  const switchLanguage = (lang: "en" | "hi") => {
+  const switchLanguage = (lang: VernacularLang) => {
     setLanguage(lang);
-    if (summary) generate(lang);
+    onLanguageChange?.(lang);
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+    }
+    if (summary) void generate(lang);
+  };
+
+  const toggleSpeak = () => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window) || !summary) return;
+    if (isSpeaking) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const script = [
+      summary.headline,
+      ...(summary.bullets ?? []),
+      ...(summary.medication_instructions ?? []),
+      summary.follow_up,
+    ]
+      .filter(Boolean)
+      .join(". ");
+    const utterance = new SpeechSynthesisUtterance(script);
+    utterance.lang = language === "hi" ? "hi-IN" : "en-IN";
+    utterance.rate = 0.96;
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => setIsSpeaking(false);
+    setIsSpeaking(true);
+    window.speechSynthesis.speak(utterance);
   };
 
   const whatsappUrl = summary
@@ -111,12 +165,13 @@ export function PatientSummaryPanel({
   return (
     <div className="space-y-3">
       {/* Controls */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {/* Language toggle */}
         <div className="flex items-center rounded-lg border border-[var(--border)] overflow-hidden text-[10px]">
-          {(["en", "hi"] as const).map((lang) => (
+          {(["en", "hi", "Hinglish"] as const).map((lang) => (
             <button
               key={lang}
+              type="button"
               onClick={() => switchLanguage(lang)}
               className={cn(
                 "px-2.5 py-1.5 font-medium transition-colors",
@@ -125,7 +180,7 @@ export function PatientSummaryPanel({
                   : "text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
               )}
             >
-              {lang === "en" ? "English" : "हिन्दी"}
+              {lang === "en" ? "English" : lang === "hi" ? "हिन्दी" : "Hinglish"}
             </button>
           ))}
         </div>
@@ -146,6 +201,29 @@ export function PatientSummaryPanel({
           )}
           {summary ? "Regenerate" : "Generate Summary"}
         </Button>
+
+        {summary && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={toggleSpeak}
+            className="gap-1 text-[10px] h-7"
+            title={isSpeaking ? "Stop Read Aloud" : "Read summary aloud"}
+          >
+            {isSpeaking ? (
+              <>
+                <Square className="w-3 h-3 text-red-400" />
+                Stop TTS
+              </>
+            ) : (
+              <>
+                <Volume2 className="w-3 h-3 text-blue-400" />
+                Read Aloud
+              </>
+            )}
+          </Button>
+        )}
 
         {summary && whatsappUrl && (
           <a

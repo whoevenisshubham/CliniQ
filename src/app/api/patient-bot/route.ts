@@ -57,7 +57,63 @@ export async function POST(request: Request) {
       p_embedding: null,
       p_limit: 8,
     });
-    if (!ragRes.error && Array.isArray(ragRes.data)) {
+    if (ragRes.error) {
+      console.warn("[patient-bot] match_patient_knowledge RPC failed, falling back to scoped lookup:", ragRes.error.message);
+      const [{ data: docs }, { data: visits }] = await Promise.all([
+        admin
+          .from("documents")
+          .select("id,title,current_version_id,document_chunks(page,text)")
+          .eq("patient_id", patient.id)
+          .is("deleted_at", null)
+          .eq("status", "ready")
+          .limit(4),
+        admin
+          .from("consultations")
+          .select("id,started_at,emr_versions(id,snapshot,reviewed_at)")
+          .eq("patient_id", patient.id)
+          .eq("status", "completed")
+          .order("started_at", { ascending: false })
+          .limit(4),
+      ]);
+
+      for (const doc of docs ?? []) {
+        const chunks = Array.isArray(doc.document_chunks) ? doc.document_chunks : [];
+        for (const chunk of chunks.slice(0, 2)) {
+          hits.push({
+            source_id: doc.id,
+            source_type: "document",
+            title: doc.title,
+            page: Number(chunk.page ?? 1),
+            excerpt: String(chunk.text ?? "").slice(0, 1000),
+            created_at: new Date().toISOString(),
+            score: 0.25,
+          });
+        }
+      }
+      for (const visit of visits ?? []) {
+        const versions = Array.isArray(visit.emr_versions) ? visit.emr_versions : [];
+        const latest = versions[0] as { id?: string; snapshot?: Record<string, unknown>; reviewed_at?: string } | undefined;
+        if (latest?.id && latest.snapshot) {
+          const snap = latest.snapshot;
+          hits.push({
+            source_id: latest.id,
+            source_type: "approved_visit",
+            title: String(snap.chief_complaint ?? "Approved Consultation"),
+            page: 1,
+            excerpt: [
+              snap.chief_complaint ? `Complaint: ${snap.chief_complaint}` : "",
+              Array.isArray(snap.diagnosis) ? `Diagnosis: ${snap.diagnosis.join(", ")}` : "",
+              snap.clinical_summary ? `Summary: ${snap.clinical_summary}` : "",
+            ]
+              .filter(Boolean)
+              .join(" | "),
+            created_at: latest.reviewed_at ?? visit.started_at,
+            score: 0.2,
+          });
+        }
+      }
+      hits = hits.slice(0, 8);
+    } else if (Array.isArray(ragRes.data)) {
       hits = ragRes.data as RagHit[];
     }
 

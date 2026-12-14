@@ -35,6 +35,8 @@ const EmrBodySchema = z.object({
   vernacular_summary: z.unknown().optional(),
   follow_up_due_at: z.string().nullable().optional(),
   locked_fields: z.array(z.string().trim().min(1).max(64)).max(20).optional(),
+  unlocked_fields: z.array(z.string().trim().min(1).max(64)).max(20).optional(),
+  expected_revision: z.number().int().min(0).optional(),
   patient_summary: z.string().nullable().optional(),
   missing_fields: z.array(z.string()).optional(),
 });
@@ -198,6 +200,15 @@ async function upsertClinicalDraft(consultationId: string, body: unknown, lockCl
     .eq("consultation_id", consultationId)
     .maybeSingle();
 
+  if (
+    input.expected_revision !== undefined &&
+    existing &&
+    typeof existing.revision === "number" &&
+    existing.revision !== input.expected_revision
+  ) {
+    throw new HttpError(409, "REVISION_CONFLICT", "Clinical draft was updated elsewhere. Reload before saving.");
+  }
+
   const prevSnap = (existing?.snapshot ?? emptySnapshot()) as ClinicalSnapshot;
   // Exact 8-key clinical_drafts.snapshot invariant preserved
   const nextSnapshot: ClinicalSnapshot = {
@@ -236,10 +247,23 @@ async function upsertClinicalDraft(consultationId: string, body: unknown, lockCl
     "clinical_summary",
   ];
   const explicitLocked = new Set(input.locked_fields ?? []);
+  const explicitUnlocked = new Set(input.unlocked_fields ?? []);
   const changedFields: string[] = [];
 
   for (const field of keysToInspect) {
     const changed = JSON.stringify(prevSnap[field]) !== JSON.stringify(nextSnapshot[field]);
+    if (explicitUnlocked.has(field)) {
+      const priorEntry = (provenance[field] as Record<string, unknown> | undefined) ?? {};
+      provenance[field] = {
+        ...priorEntry,
+        lockedByClinician: false,
+        unlockedAt: now,
+        editorId: principal.id,
+        revision: nextRevision,
+      };
+      if (changed) changedFields.push(field);
+      continue;
+    }
     if (changed || explicitLocked.has(field)) {
       if (changed) changedFields.push(field);
       provenance[field] = {
@@ -284,13 +308,14 @@ async function upsertClinicalDraft(consultationId: string, body: unknown, lockCl
     .single();
   if (error) throw error;
 
-  await admin
+  const { error: consultUpdErr } = await admin
     .from("consultations")
     .update({
       revision: (typeof consultation.revision === "number" ? consultation.revision : 0) + 1,
       chief_complaint: nextSnapshot.chief_complaint ?? consultation.chief_complaint,
     })
     .eq("id", consultationId);
+  if (consultUpdErr) throw consultUpdErr;
 
   return {
     emr: {
