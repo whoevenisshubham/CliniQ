@@ -37,7 +37,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     const patient = await resolveAuthorizedPatient(admin, principal, id);
     const today = todayIstDate();
 
-    const [{ data: upcoming }, { data: past }, { data: activeQueue }] = await Promise.all([
+    const [{ data: upcoming }, { data: past }, { data: activeQueue }, { data: rels }] = await Promise.all([
       admin
         .from("appointments")
         .select("*, doctor:users!appointments_doctor_id_fkey (name,department)")
@@ -61,12 +61,46 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle(),
+      admin
+        .from("care_relationships")
+        .select("provider_id,workspace_id")
+        .eq("patient_id", patient.id)
+        .is("revoked_at", null),
     ]);
+
+    const workspaceIds = [...new Set([
+      ...(rels ?? []).map((r) => r.workspace_id).filter(Boolean),
+      ...getActiveWorkspaceIds(principal),
+    ])];
+    let doctors: Array<{ id: string; name: string; department: string | null }> = [];
+    if (workspaceIds.length > 0) {
+      const { data: memberships } = await admin
+        .from("workspace_memberships")
+        .select("user_id")
+        .in("workspace_id", workspaceIds)
+        .eq("role", "doctor")
+        .eq("status", "active");
+      const docIds = [...new Set([
+        ...(rels ?? []).map((r) => r.provider_id).filter(Boolean),
+        ...(memberships ?? []).map((m) => m.user_id).filter(Boolean),
+      ])];
+      if (docIds.length > 0) {
+        const { data: docRows } = await admin
+          .from("users")
+          .select("id,name,department")
+          .in("id", docIds)
+          .eq("role", "doctor")
+          .eq("is_active", true)
+          .order("name");
+        doctors = docRows ?? [];
+      }
+    }
 
     return privateJson({
       upcoming: upcoming ?? [],
       past: past ?? [],
       queue_position: activeQueue ?? null,
+      doctors,
     });
   } catch (error) {
     return errorResponse(error);

@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import Link from "next/link";
 import {
     LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
     ResponsiveContainer, Area, AreaChart
@@ -48,6 +49,7 @@ interface PatientReportsClientProps {
 export function PatientReportsClient({ user }: PatientReportsClientProps) {
     const [consultations, setConsultations] = useState<ConsultationReport[]>([]);
     const [healthTrends, setHealthTrends] = useState<HealthTrendPoint[]>([]);
+    const [uploadedDocs, setUploadedDocs] = useState<Array<{ id: string; title: string; status: string; created_at: string }>>([]);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState("");
     const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -56,7 +58,17 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
     useEffect(() => {
         async function fetchData() {
             try {
-                const res = await fetch(`/api/patients/${user.id}/consultations`, { cache: "no-store" });
+                const [res, docsRes] = await Promise.all([
+                    fetch(`/api/patients/${user.id}/consultations`, { cache: "no-store" }),
+                    fetch("/api/documents", { cache: "no-store" }).catch(() => null),
+                ]);
+                if (docsRes && docsRes.ok) {
+                    const docsJson = (await docsRes.json()) as {
+                        data?: { documents?: Array<{ id: string; title: string; status: string; created_at: string }> };
+                        documents?: Array<{ id: string; title: string; status: string; created_at: string }>;
+                    };
+                    setUploadedDocs(docsJson.data?.documents ?? docsJson.documents ?? []);
+                }
                 const data = await res.json();
                 if (data.consultations?.length > 0) {
                     const mapped: ConsultationReport[] = data.consultations.map((c: Record<string, unknown>) => {
@@ -351,6 +363,47 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                     );
                 })}
             </div>
+
+            {/* V2 Private Uploaded Documents & Sharing */}
+            <Card className="border-[var(--border)]">
+                <CardHeader className="pb-2">
+                    <CardTitle className="flex items-center justify-between text-sm">
+                        <span className="flex items-center gap-2">
+                            <FileText className="w-4 h-4 text-blue-400" />
+                            Uploaded Reports &amp; Sharing ({uploadedDocs.length})
+                        </span>
+                        <Link href="/records">
+                            <Button variant="outline" size="sm" className="text-xs h-7">
+                                Upload / Manage Grants
+                            </Button>
+                        </Link>
+                    </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                    {uploadedDocs.length === 0 ? (
+                        <p className="text-xs text-[var(--foreground-subtle)] py-2">
+                            No external PDFs or lab reports uploaded yet.
+                        </p>
+                    ) : (
+                        uploadedDocs.slice(0, 6).map((doc) => (
+                            <div
+                                key={doc.id}
+                                className="flex items-center justify-between px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] text-xs"
+                            >
+                                <span className="font-medium text-[var(--foreground)] truncate">{doc.title}</span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <Badge variant="outline" className="text-[10px] capitalize">
+                                        {doc.status}
+                                    </Badge>
+                                    <span className="text-[10px] text-[var(--foreground-subtle)]">
+                                        {new Date(doc.created_at).toLocaleDateString("en-IN")}
+                                    </span>
+                                </div>
+                            </div>
+                        ))
+                    )}
+                </CardContent>
+            </Card>
         </div>
     );
 }

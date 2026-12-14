@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { PatientDigitalTwin } from "@/components/shared/PatientDigitalTwin";
 import Link from "next/link";
 
 interface PatientDashboardClientProps {
@@ -313,6 +314,8 @@ export function PatientDashboardClient({ user }: PatientDashboardClientProps) {
           </CardContent>
         </Card>
       </div>
+
+      <PatientDigitalTwin patientId={user.id} patientName={user.name} />
     </div>
   );
 }

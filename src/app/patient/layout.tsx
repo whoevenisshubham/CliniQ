@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth";
+import { DashboardShell } from "@/components/shared/DashboardShell";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,5 @@ export default async function PatientLayout({
 }) {
   const user = await requireRole(["patient"]);
   if (!user) redirect("/login");
-  // Repaired patient pages own their RecordLayout; retained paths redirect there.
-  return <>{children}</>;
+  return <DashboardShell user={user}>{children}</DashboardShell>;
 }

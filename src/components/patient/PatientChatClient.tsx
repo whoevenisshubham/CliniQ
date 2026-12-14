@@ -10,12 +10,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { DocumentJumpPreview, type RagCitation } from "@/components/patient/DocumentJumpPreview";
 
 interface Message {
     id: string;
     role: "user" | "assistant";
     content: string;
     timestamp: Date;
+    citations?: RagCitation[];
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -25,32 +27,17 @@ const SUGGESTED_QUESTIONS = [
     { icon: HelpCircle, text: "When is my next follow-up due?", color: "text-amber-400 bg-amber-500/10" },
 ];
 
-const PATIENT_CONTEXT = {
-    name: "Priya Sharma",
-    age: 45,
-    conditions: ["Type 2 Diabetes", "Hypertension"],
-    medications: [
-        { name: "Metformin 500mg", frequency: "Twice daily" },
-        { name: "Amlodipine 5mg", frequency: "Once daily" },
-        { name: "Atorvastatin 10mg", frequency: "Once at night" },
-    ],
-    recent_vitals: { bp: "138/88", blood_sugar_fasting: 142, hba1c: 7.2, weight: "68 kg" },
-    recent_diagnosis: "Type 2 Diabetes - Follow-up, Hypertension Management",
-    allergies: ["Sulfonamides"],
-    last_visit: "Feb 15, 2026",
-    doctor: "Dr. Arjun Sharma",
-};
-
 interface PatientChatClientProps {
     user: { id: string; name: string; email: string; role: string };
 }
 
 export function PatientChatClient({ user }: PatientChatClientProps) {
+    const [activeCitation, setActiveCitation] = useState<RagCitation | null>(null);
     const [messages, setMessages] = useState<Message[]>([
         {
             id: "welcome",
             role: "assistant",
-            content: `Hello ${user.name.split(" ")[0]}! 👋 I'm your NexusMD Health Assistant. I can help you understand your diagnoses, medications, lab reports, and treatment plans.\n\nI have access to your medical records to give you personalized answers. What would you like to know?\n\n⚕️ This is AI-generated guidance based on your records. Always consult your doctor for medical decisions.`,
+            content: `Hello ${user.name.split(" ")[0]}! I'm your CliniQ+ Health Assistant. I can help you understand your approved diagnoses, medications, and lab reports with clickable source citations.\n\n⚕️ This is AI-generated guidance based on your records. Always consult your doctor for medical decisions.`,
             timestamp: new Date(),
         },
     ]);
@@ -89,7 +76,6 @@ export function PatientChatClient({ user }: PatientChatClientProps) {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     messages: apiMessages,
-                    patientContext: PATIENT_CONTEXT,
                 }),
             });
 
@@ -100,6 +86,7 @@ export function PatientChatClient({ user }: PatientChatClientProps) {
                 role: "assistant",
                 content: data.reply || "I'm sorry, I couldn't process that. Please try again.",
                 timestamp: new Date(),
+                citations: Array.isArray(data.citations) ? data.citations : [],
             };
 
             setMessages((prev) => [...prev, assistantMsg]);
@@ -126,7 +113,8 @@ export function PatientChatClient({ user }: PatientChatClientProps) {
     };
 
     return (
-        <div className="flex flex-col h-full max-w-4xl mx-auto">
+        <div className="flex flex-col lg:flex-row h-full overflow-hidden">
+            <div className="flex flex-col flex-1 h-full max-w-4xl mx-auto w-full min-w-0">
             {/* Header */}
             <div className="px-6 pt-6 pb-4">
                 <div className="flex items-center gap-3">
@@ -173,6 +161,27 @@ export function PatientChatClient({ user }: PatientChatClientProps) {
                                                 }`}
                                         >
                                             <div className="whitespace-pre-wrap">{msg.content}</div>
+                                            {msg.citations && msg.citations.length > 0 && (
+                                                <div className="flex flex-wrap gap-1.5 mt-2.5 pt-2 border-t border-[var(--border-subtle)]">
+                                                    {msg.citations.map((cit) => (
+                                                        <button
+                                                            key={cit.ref}
+                                                            type="button"
+                                                            onClick={() => setActiveCitation(cit)}
+                                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border transition-colors ${
+                                                                activeCitation?.ref === cit.ref && activeCitation?.sourceId === cit.sourceId
+                                                                    ? "bg-blue-500/25 border-blue-400 text-blue-200"
+                                                                    : "bg-blue-500/10 border-blue-500/30 text-blue-300 hover:bg-blue-500/20"
+                                                            }`}
+                                                        >
+                                                            <FileText className="w-2.5 h-2.5" />
+                                                            <span className="font-mono font-semibold">[{cit.ref}]</span>
+                                                            <span className="max-w-[140px] truncate">{cit.title}</span>
+                                                            <span>· p.{cit.page}</span>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
                                             <p className={`text-[9px] mt-2 ${msg.role === "user" ? "text-blue-200" : "text-[var(--foreground-subtle)]"}`}>
                                                 {msg.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                                             </p>
@@ -273,12 +282,18 @@ export function PatientChatClient({ user }: PatientChatClientProps) {
                 <div className="flex items-center gap-4 text-[10px] text-[var(--foreground-subtle)]">
                     <span className="flex items-center gap-1">
                         <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
-                        Connected to your EMR
+                        Hybrid RAG Connected (Documents &amp; Approved Visits)
                     </span>
-                    <span>Doctor: {PATIENT_CONTEXT.doctor}</span>
-                    <span>Last visit: {PATIENT_CONTEXT.last_visit}</span>
                 </div>
             </div>
+            </div>
+
+            {activeCitation && (
+                <DocumentJumpPreview
+                    citation={activeCitation}
+                    onClose={() => setActiveCitation(null)}
+                />
+            )}
         </div>
     );
 }

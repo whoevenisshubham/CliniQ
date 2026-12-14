@@ -9,6 +9,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useClinicRealtime } from "@/hooks/useClinicRealtime";
 
 interface AppointmentItem {
     id: string;
@@ -42,9 +43,19 @@ interface PatientAppointmentsClientProps {
     user: { id: string; name: string; email: string; role: string };
 }
 
+interface QueuePositionInfo {
+    id: string;
+    queue_number: number;
+    status: string;
+    priority: string;
+    doctor_name: string;
+    workspace_id: string;
+}
+
 async function loadAppointments(userId: string) {
     try {
         const res = await fetch(`/api/patients/${userId}/appointments`, { cache: "no-store" });
+        if (!res.ok) return null;
         const data = await res.json();
         const mapAppt = (a: Record<string, unknown>): AppointmentItem => ({
             id: a.id as string,
@@ -57,9 +68,19 @@ async function loadAppointments(userId: string) {
             status: (a.status ?? "confirmed") as AppointmentItem["status"],
             reason: (a.reason ?? "") as string,
         });
+        const doctors: DoctorOption[] = Array.isArray(data.doctors)
+            ? data.doctors.map((doc: { id: string; name: string; department?: string | null }) => ({
+                  id: doc.id,
+                  name: doc.name,
+                  department: doc.department || "General Medicine",
+                  available_slots: DEFAULT_SLOTS,
+              }))
+            : [];
         return {
             upcoming: (data.upcoming ?? []).map(mapAppt),
             past: (data.past ?? []).map(mapAppt),
+            queue_position: (data.queue_position ?? null) as QueuePositionInfo | null,
+            doctors,
         };
     } catch {
         return null;
@@ -69,6 +90,8 @@ async function loadAppointments(userId: string) {
 export function PatientAppointmentsClient({ user }: PatientAppointmentsClientProps) {
     const [showBooking, setShowBooking] = useState(false);
     const [doctors, setDoctors] = useState<DoctorOption[]>([]);
+    const [queuePosition, setQueuePosition] = useState<QueuePositionInfo | null>(null);
+    const [bookingError, setBookingError] = useState<string | null>(null);
     const [selectedDoctor, setSelectedDoctor] = useState("");
     const [selectedDate, setSelectedDate] = useState("");
     const [selectedSlot, setSelectedSlot] = useState("");
@@ -83,31 +106,25 @@ export function PatientAppointmentsClient({ user }: PatientAppointmentsClientPro
         if (rows) {
             setUpcoming(rows.upcoming);
             setPast(rows.past);
+            setQueuePosition(rows.queue_position);
+            if (rows.doctors.length > 0) setDoctors(rows.doctors);
         }
     }, [user.id]);
 
-    useEffect(() => {
-        fetch("/api/queue?include=doctors", { cache: "no-store" })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((d: { doctors?: Array<{ id: string; name: string; department?: string | null }> } | null) => {
-                if (d?.doctors?.length) {
-                    setDoctors(
-                        d.doctors.map((doc) => ({
-                            id: doc.id,
-                            name: doc.name,
-                            department: doc.department || "General Medicine",
-                            available_slots: DEFAULT_SLOTS,
-                        }))
-                    );
-                }
-            })
-            .catch(() => {});
-    }, []);
+    useClinicRealtime({
+        workspaceId: queuePosition?.workspace_id ?? undefined,
+        onRefresh: fetchAppointments,
+    });
 
     useEffect(() => {
         let active = true;
         loadAppointments(user.id).then(rows => {
-            if (active && rows) { setUpcoming(rows.upcoming); setPast(rows.past); }
+            if (active && rows) {
+                setUpcoming(rows.upcoming);
+                setPast(rows.past);
+                setQueuePosition(rows.queue_position);
+                if (rows.doctors.length > 0) setDoctors(rows.doctors);
+            }
         });
         return () => { active = false; };
     }, [user.id]);
@@ -115,9 +132,10 @@ export function PatientAppointmentsClient({ user }: PatientAppointmentsClientPro
     const selectedDoctorData = doctors.find((d) => d.id === selectedDoctor);
 
     const handleBook = async () => {
+        setBookingError(null);
         try {
             const doc = doctors.find((d) => d.id === selectedDoctor);
-            await fetch(`/api/patients/${user.id}/appointments`, {
+            const res = await fetch(`/api/patients/${user.id}/appointments`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -129,7 +147,15 @@ export function PatientAppointmentsClient({ user }: PatientAppointmentsClientPro
                     reason,
                 }),
             });
-        } catch { /* fallback to local success */ }
+            if (!res.ok) {
+                const errJson = await res.json().catch(() => ({}));
+                setBookingError(errJson?.error?.message || `Booking failed (HTTP ${res.status})`);
+                return;
+            }
+        } catch {
+            setBookingError("Unable to reach booking endpoint. Please try again.");
+            return;
+        }
 
         setBookingSuccess(true);
         setTimeout(() => {
@@ -167,6 +193,37 @@ export function PatientAppointmentsClient({ user }: PatientAppointmentsClientPro
                     <Plus className="w-3.5 h-3.5" /> Book Appointment
                 </Button>
             </div>
+
+            {/* Live Waiting Room Tracker */}
+            {queuePosition && (
+                <Card className="border-emerald-500/30 bg-emerald-500/5">
+                    <CardContent className="p-4 flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center font-bold text-emerald-300">
+                                #{queuePosition.queue_number}
+                            </div>
+                            <div>
+                                <p className="text-xs font-semibold text-emerald-300 uppercase tracking-wider">
+                                    Live Waiting Room
+                                </p>
+                                <p className="text-sm font-medium text-[var(--foreground)]">
+                                    {queuePosition.doctor_name} · <span className="capitalize">{queuePosition.status}</span>
+                                </p>
+                            </div>
+                        </div>
+                        <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-300 capitalize">
+                            {queuePosition.priority}
+                        </Badge>
+                    </CardContent>
+                </Card>
+            )}
+
+            {bookingError && (
+                <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-xs text-red-300 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{bookingError}</span>
+                </div>
+            )}
 
             {/* Booking Form (Modal-like overlay) */}
             <AnimatePresence>

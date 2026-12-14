@@ -4,6 +4,7 @@ import {announceSessionChange} from '@/lib/client/session-events';
 import React, { useState,useEffect } from "react";
 import { motion } from "framer-motion";
 import { AppSidebar } from "./AppSidebar";
+import { ClinicalCommandPalette } from "./ClinicalCommandPalette";
 import type { UserRole } from "@/lib/types";
 import { useConsultationStore } from "@/store/consultationStore";
 import { configureOfflineActor } from "@/lib/offline-queue";
@@ -39,6 +40,7 @@ export function DashboardShell({ user, children }: DashboardShellProps) {
     <div className="role-shell flex h-screen overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
       <a className="skip-link" href="#workspace-main">Skip to workspace</a>
       <AppSidebar user={user} onSignOut={handleSignOut} />
+      <ClinicalCommandPalette role={user.role} />
       <main id="workspace-main" className="min-w-0 flex-1 overflow-y-auto">
         {signOutError && <p role="alert" className="p-3 text-sm text-red-400">{signOutError}</p>}
         <motion.div

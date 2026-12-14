@@ -10,6 +10,7 @@ import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { computeBilling, formatINR, CATEGORY_COLORS } from "@/lib/billing-engine";
+import { useConsultationStore } from "@/store/consultationStore";
 import { cn } from "@/lib/utils";
 import type { BillingItem } from "@/lib/types";
 
@@ -28,12 +29,13 @@ interface LiveBillingPanelProps {
 
 export function LiveBillingPanel({ durationMs, transcript }: LiveBillingPanelProps) {
   const [expanded, setExpanded] = useState(false);
+  const storeItems = useConsultationStore((s) => s.billing_draft.line_items ?? []);
 
   const billing = useMemo(
-    () => computeBilling({ durationMs, transcript, existingItems: [] }),
-    // Recalculate every time transcript changes (debounced upstream)
+    () => computeBilling({ durationMs, transcript, existingItems: storeItems }),
+    // Recalculate every time transcript or store line items change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [Math.floor(durationMs / 60000), transcript]
+    [Math.floor(durationMs / 60000), transcript, storeItems]
   );
 
   const minutes = Math.max(1, Math.floor(durationMs / 60000));

@@ -1,7 +1,7 @@
 # 06 — CLINIQ+ V2 Feature Traceability & Execution Progress
 
-**Last Updated:** 2026-12-14 (M3 Complete — Full CliniQ+ Frontend Restoration & Realtime Clinic Command Center)
-**Current Branch:** `codex/v2-containment` (`b8f3d4e` + M3 commit)
+**Last Updated:** 2026-12-14 (M4 Complete — Patient Digital Twin, Cmd+K Palette, QR-Verified Rx & Hybrid RAG PDF Jump)
+**Current Branch:** `codex/v2-containment` (`cb3875c` + M4 commit)
 **Canonical Plan:** [00_MASTER_PROJECT_PLAN.md](00_MASTER_PROJECT_PLAN.md)
 **Runbook & Prompts:** [05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md](05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md)
 
@@ -15,7 +15,7 @@
 | **M1 — Backend Foundation & API Restoration** | **DONE** | Installed `zod`; added additive migrations `202612140001_unblock_and_upgrades.sql` & `202612140002_rich_portfolio_seed.sql` + `scripts/seed-rich-demo.mjs` (`seed:demo`); removed artificial 1-shot lockouts in speech/AI/OCR while preserving bounds; added `queue-broadcast.ts` + `GET /api/queue/stream`; unblocked & implemented all 23 contained routes + `GET /api/doctor/overview` + `GET /api/billing` | `npm run typecheck` & `npm run build` verified after final edits (live DB/provider runtime pending `.env.local`) |
 | **M2 — Flagship Live Consultation Engine** | **DONE** | Applied M1 preflight fixes (`admin/users` `care_relationships`, `emr` `unlocked_fields` & `expected_revision`, `consultations` error checks, `patient-bot` fallback logging); ported MediFlow domain logic (`delta-prompt`, `merge`, `safety-rules`, `follow-up`); added `GET /api/icd/search` + `ICD10Search`, `POST /api/stt/token`, `POST /api/transcripts/upsert`, `useScribeStream`, `POST /api/consultations/[id]/agents/stream`, `POST /api/clinical/[id]/approve`, `AgentPipelineStrip`, `ClinicalRadar`, `RevisionDiffDrawer`; upgraded `ActiveConsultationClient`, `LiveTranscriptPanel`, `PatientSummaryPanel` (TTS), and `/consultations` doctor view | `npm run typecheck` (exit 0), `npm run build` (exit 0, `51/51` pages compiled; live STT/AI/DB runtime pending `.env.local`) |
 | **M3 — Full CliniQ+ Frontend Restoration** | **DONE** | Closed all M2 preflight conditions (`approve` hashAuditEntry + `sequence_no`, `emr` `RevisionDiffEntry`, `ActiveConsultationClient` responsive grid + `revision`/`field_provenance`, `transcripts/upsert` `updated_by`, `useScribeStream` WebM guard & `onclose` fallback); created `useClinicRealtime.ts` (Broadcast + `/api/queue/stream` SSE); retired `RoleHomePage` / `WorkspaceAdministration` / redirects across Doctor, Billing, Receptionist, Patient (6 screens), Admin (6 screens), and Research (4 views); restored `origin/main` `SafetyAlertsClient` & `ResearchDashboardClient`; removed all `MOCK_*` arrays; updated `AppSidebar` and added collapsible Quick Synthetic Demo Sign-In on `/login` | `npm run typecheck` (exit 0), `npm run build` (exit 0, `51/51` pages), grep confirms zero `MOCK_` constants or stub renders on primary role routes |
-| **M4 — Distinctive Product Differentiators** | **PENDING** | `PatientDigitalTwin` (`FlashbackCard` + `FamilyHealthGraph` + Recharts), `ClinicalCommandPalette` (`Cmd+K` + Jan Aushadhi -> Billing), QR-verified A4 Rx + `/verify/[hash]`, Hybrid RAG + `DocumentJumpPreview` PDF page jump | Pending M4 execution |
+| **M4 — Distinctive Product Differentiators** | **DONE** | Closed all M3 preflight conditions (`patient/layout.tsx` `DashboardShell`, `DoctorDashboardClient` & `FlashbackCard` flashback object mapping, `GET /api/patients/[id]/appointments` scoped `doctors` + `queue_position` + `useClinicRealtime` + `res.ok`, `PatientsClient` `/consultations` link + `latest_vitals` + `upcoming_appointment`, `PatientReportsClient` `/api/documents` panel, `useClinicRealtime` timer cleanup); built `PatientDigitalTwin.tsx` (`FlashbackCard` + `FamilyHealthGraph` + Recharts longitudinal `LineChart`) embedded in `PatientsClient`, `DoctorDashboardClient`, `PatientDashboardClient`; built `ClinicalCommandPalette.tsx` (`Cmd+K`) in `DashboardShell` synced with `ICD10Search` + `DrugCostPanel` + `LiveBillingPanel`; installed `qrcode` & `@types/qrcode` and wired QR-sealed `approved-report.ts` + zero-PHI `GET /api/verify/[hash]` & `/verify/[hash]`; built `DocumentJumpPreview.tsx` (`pdfjs-dist` canvas jump) + Hybrid RAG `[SRC-N]` citations in `PatientChatClient.tsx` | `npm run typecheck` (exit 0), `npm run build` (exit 0, `51/51` pages compiled) |
 | **M5 — Integration, Polish & Presentation** | **PENDING** | Dark/light theme contrast & `<1024px` responsive QA, `.env.example` audit, portfolio `README.md`, targeted walkthrough | Pending M5 execution |
 
 ---
@@ -63,19 +63,21 @@
 - **Zero Mocks / Zero Stub Routes:** Verified via `Select-String` that zero `MOCK_` constants remain in `src/components/**/*.tsx` and zero `RoleHomePage`, `WorkspaceAdministration`, `AdministrationPage`, or `ResearchPage` stub renders remain on primary role routes.
 - **TypeScript & Production Build:** Ran `npm run typecheck` (`exit 0`) and `npm run build` (`exit 0`, `51/51` static pages compiled with Next `16.1.6 --webpack`).
 
-### 3.4 Unverified / Credential-Gated Runtime Dependencies
-- **Live External Providers (Credential-Gated):** `.env.local` is absent locally. Live Deepgram Nova-3 WS streaming/tokens, Groq `llama-3.3-70b-versatile` extraction/translation, Groq `llama-4-scout` Vision OCR, and live Supabase RPC/DB persistence & Realtime Broadcast have **NOT** been executed against live endpoints yet.
-- **Database Execution:** Additive migrations (`202612140001`, `202612140002`) and `scripts/seed-rich-demo.mjs` remain ready for live Supabase application once `.env.local` and Supabase credentials are supplied.
+### 3.4 Directly Verified in M4
+- **M3 Condition Closures:** Verified `patient/layout.tsx` `DashboardShell` wrapping, `DoctorDashboardClient` & `FlashbackCard` stringified flashback mapping, `GET /api/patients/[id]/appointments` scoped `doctors` & `PatientAppointmentsClient` `queue_position` + `useClinicRealtime` + `res.ok` check, `PatientsClient` `/consultations` route & `latest_vitals`/`upcoming_appointment` mapping, `PatientReportsClient` `/api/documents` card, and `useClinicRealtime` `broadcastSubscribed` timer cleanup.
+- **TypeScript & Production Build:** Ran `npm run typecheck` (`exit 0`) and `npm run build` (`exit 0`, `51/51` static pages compiled with Next `16.1.6 --webpack`), verifying `PatientDigitalTwin`, `ClinicalCommandPalette`, `/api/verify/[hash]`, `/verify/[hash]`, and `DocumentJumpPreview`.
+
+### 3.5 Unverified / Credential-Gated Runtime Dependencies
+- **Live External Providers (Credential-Gated):** `.env.local` is absent locally. Live Deepgram Nova-3 WS streaming/tokens, Groq `llama-3.3-70b-versatile` extraction/translation/RAG, Groq `llama-4-scout` Vision OCR, and live Supabase RPC/DB persistence & Realtime Broadcast remain unexecuted against live endpoints until `.env.local` is configured in M5.
 
 ---
 
-## 4. Active Blockers & Technical Constraints (Entering M4)
+## 4. Active Blockers & Technical Constraints (Entering M5)
 
-1. **Missing `.env.local` for Live Provider / DB Runtime Tests:** Builds and typechecks pass without it, and UI/API layers degrade gracefully when keys are absent, but live DB seeding and STT/AI/Realtime smoke tests require `.env.local`.
-2. **Missing `qrcode` Dependencies in `package.json`:** `zod` installed in M1; `qrcode` + `@types/qrcode` remain for M4 (`/verify/[hash]` QR prescriptions).
+1. **Missing `.env.local` for Live Provider / DB Runtime Tests:** Builds and typechecks pass without it, and UI/API layers degrade gracefully when keys are absent, but live DB seeding and end-to-end walkthroughs require `.env.local`.
 
 ---
 
 ## 5. Immediate Next Action
 
-Execute **Milestone 4 (M4 — Distinctive Product Differentiators: `PatientDigitalTwin`, `Cmd+K` Command Palette, QR Prescriptions `/verify/[hash]`, Hybrid RAG + PDF Page Jump)** using the `/goal` prompt in [05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md](05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md).
+Execute **Milestone 5 (M5 — Integration QA, Theme/Responsive Polish, `.env.example` & Portfolio README)** using the `/goal` prompt in [05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md](05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md).

@@ -13,7 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TriagePanel } from "@/components/doctor/TriagePanel";
-import { FamilyHealthGraph } from "@/components/doctor/FamilyHealthGraph";
+import { PatientDigitalTwin } from "@/components/shared/PatientDigitalTwin";
 import { FlashbackCard, type FlashbackVisit } from "@/components/doctor/FlashbackCard";
 import { ProtocolCreditBadge, GlobalRepositoryModal, useProtocolCredits } from "@/components/doctor/ProtocolCreditBadge";
 import { useClinicRealtime } from "@/hooks/useClinicRealtime";
@@ -81,12 +81,16 @@ interface OverviewResponse {
   }>;
   flashback?: {
     consultationId?: string;
+    patientId?: string;
     patientName?: string;
+    lastVisitAt?: string;
     reviewedAt?: string;
-    chiefComplaint?: string;
+    chiefComplaint?: string | null;
+    diagnoses?: string[];
     diagnosis?: string[];
-    medications?: string[];
-    summary?: string;
+    medications?: Array<string | { name?: string; dose?: string | null; dosage?: string | null }>;
+    clinicalSummary?: string | null;
+    summary?: string | null;
   } | null;
 }
 
@@ -222,13 +226,23 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
   const flashbackVisit: FlashbackVisit | null = useMemo(() => {
     if (!overview?.flashback) return null;
     const fb = overview.flashback;
+    const visitDate = fb.lastVisitAt ?? fb.reviewedAt;
+    const summaryText = fb.clinicalSummary ?? fb.summary;
+    const diags = fb.diagnoses ?? fb.diagnosis ?? [];
+    const meds = (fb.medications ?? [])
+      .map((m) =>
+        typeof m === "string"
+          ? m
+          : [m?.name, m?.dose ?? m?.dosage].filter(Boolean).join(" ")
+      )
+      .filter(Boolean);
     return {
-      date: fb.reviewedAt ? new Date(fb.reviewedAt).toLocaleDateString() : "Recent",
+      date: visitDate ? new Date(visitDate).toLocaleDateString("en-IN") : "Recent",
       patientName: fb.patientName || "Patient",
       chiefComplaint: fb.chiefComplaint || "Follow-up visit",
-      bullets: fb.summary ? [fb.summary] : [],
-      medications: fb.medications ?? [],
-      diagnosis: fb.diagnosis ?? [],
+      bullets: summaryText ? [String(summaryText)] : [],
+      medications: meds,
+      diagnosis: diags.map(String),
     };
   }, [overview?.flashback]);
 
@@ -532,7 +546,10 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
         </div>
       </div>
 
-      <FamilyHealthGraph patientId={primaryPatientId} />
+      <PatientDigitalTwin
+        patientId={primaryPatientId}
+        patientName={queueItems[0]?.patient_name || overview?.recentConsultations?.[0]?.patients?.name || "Patient"}
+      />
     </div>
   );
 }

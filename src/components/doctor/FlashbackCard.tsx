@@ -99,7 +99,7 @@ export function FlashbackCard({ patientName, visitData }: FlashbackCardProps) {
               {visitData.bullets.slice(0, 3).map((b, idx) => (
                 <li key={idx} className="text-[11px] text-[var(--foreground-muted)] flex items-start gap-1.5">
                   <span className="text-[var(--foreground-subtle)]">•</span>
-                  <span>{b}</span>
+                  <span>{typeof b === "string" ? b : JSON.stringify(b)}</span>
                 </li>
               ))}
             </ul>
@@ -110,7 +110,7 @@ export function FlashbackCard({ patientName, visitData }: FlashbackCardProps) {
               {visitData.diagnosis.slice(0, 3).map((d, i) => (
                 <Badge key={i} variant="secondary" className="text-[9px] gap-1">
                   <Stethoscope className="w-2.5 h-2.5" />
-                  {d}
+                  {typeof d === "string" ? d : JSON.stringify(d)}
                 </Badge>
               ))}
             </div>
@@ -118,12 +118,20 @@ export function FlashbackCard({ patientName, visitData }: FlashbackCardProps) {
 
           {visitData.medications.length > 0 && (
             <div className="flex flex-wrap gap-1">
-              {visitData.medications.slice(0, 4).map((m, i) => (
-                <Badge key={i} variant="outline" className="text-[9px] gap-1">
-                  <Pill className="w-2.5 h-2.5 text-emerald-400" />
-                  {m}
-                </Badge>
-              ))}
+              {visitData.medications.slice(0, 4).map((m, i) => {
+                const label =
+                  typeof m === "string"
+                    ? m
+                    : typeof m === "object" && m !== null
+                    ? String((m as { name?: unknown }).name ?? JSON.stringify(m))
+                    : String(m);
+                return (
+                  <Badge key={i} variant="outline" className="text-[9px] gap-1">
+                    <Pill className="w-2.5 h-2.5 text-emerald-400" />
+                    {label}
+                  </Badge>
+                );
+              })}
             </div>
           )}
 

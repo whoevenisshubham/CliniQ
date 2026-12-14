@@ -1553,6 +1553,41 @@ export function ActiveConsultationClient({
     return () => timers.forEach(clearTimeout);
   }, [gapToasts]);
 
+  // Listen for Cmd+K ClinicalCommandPalette insertions
+  useEffect(() => {
+    const onCommand = (e: Event) => {
+      const detail = (e as CustomEvent<{ type?: string; icd?: IcdCode; drug?: { molecule: string } }>).detail;
+      if (!detail) return;
+      const store = useConsultationStore.getState();
+      if (detail.type === "add_icd" && detail.icd) {
+        const cur = store.emr_entry.icd_codes ?? [];
+        if (!cur.some((c) => c.code === detail.icd!.code)) {
+          const nextCodes = [...cur, detail.icd];
+          const nextDiags = [...(store.emr_entry.diagnosis ?? []), detail.icd.description];
+          store.updateEMR({ icd_codes: nextCodes, diagnosis: nextDiags });
+        }
+      } else if (detail.type === "add_ja_med" && detail.drug) {
+        const curMeds = store.emr_entry.medications ?? [];
+        if (!curMeds.some((m) => m.name.toLowerCase().includes(detail.drug!.molecule.toLowerCase()))) {
+          store.updateEMR({
+            medications: [
+              ...curMeds,
+              {
+                name: detail.drug.molecule,
+                dosage: "As prescribed",
+                frequency: "OD",
+                duration: "14 days",
+                route: "Oral",
+              },
+            ],
+          });
+        }
+      }
+    };
+    window.addEventListener("cliniq:command-action", onCommand);
+    return () => window.removeEventListener("cliniq:command-action", onCommand);
+  }, []);
+
   // Offline / Rural mode sync
   const { isOnline, isSyncing, stats: offlineStats, syncNow, lastSyncAt } = useOfflineSync({
     consultationId: activeConsultationId || "new",

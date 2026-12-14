@@ -12,6 +12,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PatientDigitalTwin } from "@/components/shared/PatientDigitalTwin";
 import { cn, formatDate, getInitials } from "@/lib/utils";
 
 interface PatientType {
@@ -118,17 +119,21 @@ function PatientDetail({ patient, onClose }: { patient: PatientType; onClose: ()
         <div className="px-6 py-4 space-y-5">
           {/* Quick Actions */}
           <div className="grid grid-cols-3 gap-2">
-            <Link href={`/doctor/consultation/new?patientId=${patient.id}`}>
+            <Link href={`/consultations?patient=${encodeURIComponent(patient.name)}`}>
               <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
                 <Stethoscope className="w-3.5 h-3.5" /> Consult
               </Button>
             </Link>
-            <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
-              <FileText className="w-3.5 h-3.5" /> EMR
-            </Button>
-            <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
-              <Phone className="w-3.5 h-3.5" /> Call
-            </Button>
+            <Link href="/doctor/emr">
+              <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
+                <FileText className="w-3.5 h-3.5" /> EMR
+              </Button>
+            </Link>
+            <a href={`tel:${patient.phone}`}>
+              <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
+                <Phone className="w-3.5 h-3.5" /> Call
+              </Button>
+            </a>
           </div>
 
           {/* Contact info */}
@@ -222,26 +227,19 @@ function PatientDetail({ patient, onClose }: { patient: PatientType; onClose: ()
             </div>
           </div>
 
-          {/* Recent consultations */}
+          {/* Visit Summary */}
           <div className="space-y-2">
-            <h3 className="text-xs font-semibold text-[var(--foreground-subtle)] uppercase tracking-wider">Recent Consultations</h3>
-            {[
-              { date: patient.last_visit, complaint: patient.chronic_conditions[0] || "General checkup", type: "Follow-up", doctor: "Dr. Arun Mehta" },
-              { date: "2026-01-20", complaint: "Routine blood work review", type: "Lab Review", doctor: "Dr. Arun Mehta" },
-              { date: "2025-12-15", complaint: "Medication adjustment", type: "Follow-up", doctor: "Dr. Arun Mehta" },
-            ].map((c, i) => (
-              <div key={i} className="flex items-center gap-3 p-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--surface-elevated)] transition-colors cursor-pointer">
-                <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
-                  <FileText className="w-3.5 h-3.5 text-blue-400" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-medium text-[var(--foreground)] truncate">{c.complaint}</p>
-                  <p className="text-[10px] text-[var(--foreground-subtle)]">{c.type} · {c.doctor}</p>
-                </div>
-                <span className="text-[10px] text-[var(--foreground-subtle)] shrink-0">{formatDate(c.date)}</span>
-              </div>
-            ))}
+            <h3 className="text-xs font-semibold text-[var(--foreground-subtle)] uppercase tracking-wider">Care Summary</h3>
+            <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--foreground-muted)] space-y-1">
+              <p>Visits recorded: <strong className="text-[var(--foreground)]">{patient.total_visits}</strong></p>
+              <p>Last visit: <strong className="text-[var(--foreground)]">{formatDate(patient.last_visit)}</strong></p>
+              {patient.upcoming_appointment && (
+                <p>Upcoming: <strong className="text-green-400">{patient.upcoming_appointment}</strong></p>
+              )}
+            </div>
           </div>
+
+          <PatientDigitalTwin patientId={patient.id} patientName={patient.name} />
         </div>
       </motion.div>
     </motion.div>
@@ -361,34 +359,54 @@ export function PatientsClient({ user }: PatientsClientProps) {
           total_visits?: number | null;
           status?: string | null;
           risk_level?: string | null;
+          latest_vitals?: Record<string, { value?: number; unit?: string }> | null;
+          upcoming_appointment?: { date?: string; time_slot?: string } | null;
         }>;
       };
-      const mapped: PatientType[] = (json.patients ?? []).map((p) => ({
-        id: p.id,
-        name: p.name,
-        age: p.age ?? 0,
-        gender: p.gender === "M" || p.gender === "F" ? p.gender : "Other",
-        phone: p.phone ?? "—",
-        blood_group: p.blood_group ?? "—",
-        dob: p.dob ?? "—",
-        abha_id: p.abha_id ?? "Pending ABHA",
-        address: p.address ?? "—",
-        allergies: p.allergies ?? [],
-        chronic_conditions: p.chronic_conditions ?? [],
-        emergency_contact: p.emergency_contact ?? "—",
-        last_visit: p.last_visit ?? new Date().toISOString().slice(0, 10),
-        total_visits: p.total_visits ?? 0,
-        status: p.status === "inactive" ? "inactive" : "active",
-        insurance: "Standard OPD",
-        vitals: { bp: "—", sugar: "—", weight: "—" },
-        upcoming_appointment: null,
-        risk_level:
-          p.risk_level === "critical" || p.risk_level === "high"
-            ? p.risk_level
-            : (p.chronic_conditions?.length ?? 0) >= 2
-            ? "high"
-            : "low",
-      }));
+      const mapped: PatientType[] = (json.patients ?? []).map((p) => {
+        const lv = p.latest_vitals ?? {};
+        const bpStr =
+          lv.bp_systolic?.value != null
+            ? `${lv.bp_systolic.value}/${lv.bp_diastolic?.value ?? ""}`
+            : "—";
+        const sugarStr =
+          lv.glucose?.value != null
+            ? `${lv.glucose.value} ${lv.glucose.unit ?? "mg/dL"}`
+            : lv.hba1c?.value != null
+            ? `${lv.hba1c.value}% HbA1c`
+            : "—";
+        const weightStr =
+          lv.weight?.value != null ? `${lv.weight.value} ${lv.weight.unit ?? "kg"}` : "—";
+        const apptStr = p.upcoming_appointment?.date
+          ? [p.upcoming_appointment.date, p.upcoming_appointment.time_slot].filter(Boolean).join(" · ")
+          : null;
+        return {
+          id: p.id,
+          name: p.name,
+          age: p.age ?? 0,
+          gender: p.gender === "M" || p.gender === "F" ? p.gender : "Other",
+          phone: p.phone ?? "—",
+          blood_group: p.blood_group ?? "—",
+          dob: p.dob ?? "—",
+          abha_id: p.abha_id ?? "Pending ABHA",
+          address: p.address ?? "—",
+          allergies: p.allergies ?? [],
+          chronic_conditions: p.chronic_conditions ?? [],
+          emergency_contact: p.emergency_contact ?? "—",
+          last_visit: p.last_visit ?? new Date().toISOString().slice(0, 10),
+          total_visits: p.total_visits ?? 0,
+          status: p.status === "inactive" ? "inactive" : "active",
+          insurance: "Standard OPD",
+          vitals: { bp: bpStr, sugar: sugarStr, weight: weightStr },
+          upcoming_appointment: apptStr,
+          risk_level:
+            p.risk_level === "critical" || p.risk_level === "high"
+              ? p.risk_level
+              : (p.chronic_conditions?.length ?? 0) >= 2
+              ? "high"
+              : "low",
+        };
+      });
       setPatients(mapped);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load patient registry.");

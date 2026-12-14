@@ -39,6 +39,8 @@ export function useClinicRealtime({
     }
 
     let cancelled = false;
+    let broadcastSubscribed = false;
+    let sseTimer: ReturnType<typeof setTimeout> | null = null;
     let eventSource: EventSource | null = null;
     let broadcastChannel: ReturnType<ReturnType<typeof getSupabaseBrowserClient>["channel"]> | null =
       null;
@@ -90,16 +92,21 @@ export function useClinicRealtime({
           .subscribe((status) => {
             if (cancelled) return;
             if (status === "SUBSCRIBED") {
+              broadcastSubscribed = true;
+              if (sseTimer) {
+                clearTimeout(sseTimer);
+                sseTimer = null;
+              }
               setMode("broadcast");
             } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+              broadcastSubscribed = false;
               startSseFallback();
             }
           });
         broadcastChannel = ch;
-        // Also ensure SSE fallback starts if Broadcast doesn't subscribe within 3s
-        setTimeout(() => {
-          if (!cancelled && !eventSource) {
-            // Keep SSE ready if broadcast wasn't established
+        // Start SSE fallback only if Broadcast does not subscribe within 3s
+        sseTimer = setTimeout(() => {
+          if (!cancelled && !broadcastSubscribed && !eventSource) {
             startSseFallback();
           }
         }, 3000);
@@ -113,6 +120,7 @@ export function useClinicRealtime({
     return () => {
       cancelled = true;
       if (timerRef.current) clearTimeout(timerRef.current);
+      if (sseTimer) clearTimeout(sseTimer);
       if (eventSource) {
         eventSource.close();
         eventSource = null;
