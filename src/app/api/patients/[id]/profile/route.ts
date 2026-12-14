@@ -1,50 +1,93 @@
-import { containLegacyRoute } from "@/lib/server/containment";
-import { NextResponse } from "next/server";
-import { getSupabaseAdminClient } from "@/lib/supabase-server";
+import { z } from "zod";
+import { errorResponse, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
+import { parseZod, requireAuthContext, resolveAuthorizedPatient } from "@/lib/server/scope";
 
-async function legacyGET(
-    _request: Request,
-    { params }: { params: Promise<{ id: string }> }
-) {
+const ProfilePatchSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  phone: z.string().trim().max(30).optional().nullable(),
+  dob: z.string().trim().optional().nullable(),
+  gender: z.enum(["M", "F", "Other"]).optional().nullable(),
+  blood_group: z.string().trim().max(12).optional().nullable(),
+  address: z.string().trim().max(300).optional().nullable(),
+  emergency_contact: z.string().trim().max(120).optional().nullable(),
+  allergies: z.array(z.string().trim().min(1).max(120)).max(20).optional(),
+  chronic_conditions: z.array(z.string().trim().min(1).max(120)).max(20).optional(),
+  language_pref: z.enum(["en", "hi", "hinglish"]).optional(),
+});
+
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
     const { id } = await params;
-    const supabase = getSupabaseAdminClient();
+    const { admin, principal } = await requireAuthContext();
+    const patient = await resolveAuthorizedPatient(admin, principal, id);
 
-    try {
-        const { data: patient } = await supabase
-            .from("patients")
-            .select("*")
-            .eq("user_id", id)
-            .single();
+    const [{ data: healthScore }, { data: consents }, { data: userRow }] = await Promise.all([
+      admin
+        .from("health_scores")
+        .select("*")
+        .eq("patient_id", patient.id)
+        .order("computed_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      admin.from("data_consents").select("*").eq("patient_id", patient.id),
+      patient.user_id
+        ? admin.from("users").select("email,language_pref").eq("id", patient.user_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
 
-        if (!patient) {
-            return NextResponse.json({ profile: null });
-        }
-
-        // Get health score
-        const { data: healthScore } = await supabase
-            .from("health_scores")
-            .select("*")
-            .eq("patient_id", patient.id)
-            .order("computed_at", { ascending: false })
-            .limit(1)
-            .single();
-
-        // Get data consents
-        const { data: consents } = await supabase
-            .from("data_consents")
-            .select("*")
-            .eq("patient_id", patient.id);
-
-        return NextResponse.json({
-            profile: patient,
-            health_score: healthScore ?? null,
-            consents: consents ?? [],
-        });
-    } catch (err) {
-        console.error("[API] profile error:", err);
-        return NextResponse.json({ profile: null, error: "Failed to fetch" });
-    }
+    return privateJson({
+      profile: {
+        ...patient,
+        email: userRow?.email ?? null,
+        language_pref: userRow?.language_pref ?? "en",
+      },
+      health_score: healthScore ?? null,
+      consents: consents ?? [],
+    });
+  } catch (error) {
+    return errorResponse(error);
+  }
 }
 
-// Quarantined pending scoped service and database-policy verification.
-export const GET = containLegacyRoute(legacyGET);
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    requireSameOrigin(request);
+    const { id } = await params;
+    const { admin, principal } = await requireAuthContext();
+    const patient = await resolveAuthorizedPatient(admin, principal, id);
+    const input = parseZod(ProfilePatchSchema, await readJson(request));
+
+    const patientUpdate: Record<string, unknown> = {
+      account_revision: (typeof patient.account_revision === "number" ? patient.account_revision : 0) + 1,
+      updated_at: new Date().toISOString(),
+    };
+    if (input.name !== undefined) patientUpdate.name = input.name;
+    if (input.phone !== undefined) patientUpdate.phone = input.phone;
+    if (input.dob !== undefined) patientUpdate.dob = input.dob;
+    if (input.gender !== undefined) patientUpdate.gender = input.gender;
+    if (input.blood_group !== undefined) patientUpdate.blood_group = input.blood_group;
+    if (input.address !== undefined) patientUpdate.address = input.address;
+    if (input.emergency_contact !== undefined) patientUpdate.emergency_contact = input.emergency_contact;
+    if (input.allergies !== undefined) patientUpdate.allergies = input.allergies;
+    if (input.chronic_conditions !== undefined) patientUpdate.chronic_conditions = input.chronic_conditions;
+
+    const { data: updated, error } = await admin
+      .from("patients")
+      .update(patientUpdate)
+      .eq("id", patient.id)
+      .select("*")
+      .single();
+    if (error) throw error;
+
+    if (input.language_pref && patient.user_id) {
+      await admin
+        .from("users")
+        .update({ language_pref: input.language_pref, updated_at: new Date().toISOString() })
+        .eq("id", patient.user_id);
+    }
+
+    return privateJson({ profile: updated });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

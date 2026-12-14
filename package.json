@@ -13,6 +13,7 @@
     "test:integration:prepare": "node scripts/prepare-isolated.mjs --apply-local-synthetic",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "setup:demo:local": "node scripts/setup-demo.mjs --local-synthetic",
+    "seed:demo": "node scripts/seed-rich-demo.mjs",
     "jobs:local": "node --conditions=react-server --import tsx scripts/run-document-jobs.ts --local-synthetic",
     "eval:offline": "vitest run --config vitest.integration.config.ts tests/integration/ai.test.ts"
   },
@@ -54,6 +55,7 @@
     "server-only": "0.0.1",
     "tailwind-merge": "^3.5.0",
     "ws": "8.18.3",
+    "zod": "^4.6.7",
     "zustand": "^5.0.11"
   },
   "devDependencies": {

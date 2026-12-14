@@ -1,82 +1,90 @@
-import { containLegacyRoute } from "@/lib/server/containment";
-import { NextResponse } from "next/server";
 import { Groq } from "groq-sdk";
+import { z } from "zod";
+import { checkSafetyConsistencies } from "@/lib/safety-guard";
+import { errorResponse, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
+import { parseZod, requireAuthContext, requireRole } from "@/lib/server/scope";
 
-export const maxDuration = 10; // set a max duration since groq is fast
+export const maxDuration = 10;
 
-function getGroq() {
-    if (!process.env.GROQ_API_KEY) throw new Error("Missing GROQ_API_KEY");
-    return new Groq({ apiKey: process.env.GROQ_API_KEY });
-}
+const LiveSafetySchema = z.object({
+  transcriptChunk: z.string().trim().max(4000),
+  patientAllergies: z.array(z.string().trim().min(1).max(120)).max(30).default([]),
+  chronicConditions: z.array(z.string().trim().min(1).max(120)).max(30).default([]),
+});
 
-// System prompt optimized for speed and precise JSON extraction
+const GroqLiveSafetyResponse = z.object({
+  alerts: z
+    .array(
+      z.object({
+        drug: z.string(),
+        reason: z.string(),
+        severity: z.enum(["critical", "high", "medium", "low"]).default("critical"),
+      })
+    )
+    .default([]),
+});
+
 const SYSTEM_PROMPT = `You are a clinical safety AI (Liability Shield).
-Your task is to analyze snippets of a live doctor-patient consultation transcript and detect if the doctor mentions prescribing a new medication that explicitly conflicts with the patient's known allergies or chronic conditions.
+Analyze a live doctor-patient consultation transcript snippet and detect if the clinician proposes prescribing a medication that conflicts with the patient's recorded allergies or chronic conditions.
+Return JSON only: { "alerts": [ { "drug": "string", "reason": "string", "severity": "critical"|"high"|"medium"|"low" } ] }.
+If no explicit prescribing conflict exists, return { "alerts": [] }.`;
 
-Rules:
-1. ONLY return a JSON array of alerts under the key "alerts".
-2. If no conflict is found, return { "alerts": [] }
-3. Be strict: only flag if a specific medication is actively being proposed/prescribed and it conflicts with the profile.
-4. Each alert must have: "drug" (the medication name), "reason" (short explanation of the conflict), "severity" (always "critical" for allergy/condition conflicts).
+export async function POST(request: Request) {
+  try {
+    requireSameOrigin(request);
+    const { principal } = await requireAuthContext();
+    requireRole(principal, ["doctor"]);
 
-JSON format:
-{
-  "alerts": [
-    { "drug": "String", "reason": "String", "severity": "critical" }
-  ]
-}`;
-
-async function legacyPOST(request: Request) {
-    const groq = getGroq();
-    try {
-        const { transcriptChunk, patientAllergies, chronicConditions } = await request.json();
-
-        if (!transcriptChunk || transcriptChunk.length < 10) {
-            return NextResponse.json({ alerts: [] });
-        }
-
-        const allergiesArr = Array.isArray(patientAllergies) ? patientAllergies : [];
-        const conditionsArr = Array.isArray(chronicConditions) ? chronicConditions : [];
-
-        // If patient has no history, no alerts can be generated
-        if (allergiesArr.length === 0 && conditionsArr.length === 0) {
-            return NextResponse.json({ alerts: [] });
-        }
-
-        const patientContext = `
-Patient History:
-- Allergies: ${allergiesArr.length ? allergiesArr.join(", ") : "None reported"}
-- Chronic Conditions: ${conditionsArr.length ? conditionsArr.join(", ") : "None reported"}
-
-Transcript Snippet:
-"${transcriptChunk}"
-`;
-
-        const chatCompletion = await groq.chat.completions.create({
-            messages: [
-                { role: "system", content: SYSTEM_PROMPT },
-                { role: "user", content: patientContext }
-            ],
-            model: "llama-3.3-70b-versatile", // fast model
-            temperature: 0, // deterministic
-            response_format: { type: "json_object" },
-        });
-
-        const responseContent = chatCompletion.choices[0]?.message?.content || '{"alerts": []}';
-        const parsed = JSON.parse(responseContent);
-
-        return NextResponse.json({
-            alerts: parsed.alerts || [],
-            checked_at: new Date().toISOString()
-        });
-    } catch (error) {
-        console.error("[Live Safety API] Error:", error);
-        return NextResponse.json(
-            { error: "Safety processing failed", alerts: [] },
-            { status: 500 }
-        );
+    const input = parseZod(LiveSafetySchema, await readJson(request, 16384));
+    if (input.transcriptChunk.length < 10) {
+      return privateJson({ alerts: [], checked_at: new Date().toISOString() });
     }
-}
+    if (!input.patientAllergies.length && !input.chronicConditions.length) {
+      return privateJson({ alerts: [], checked_at: new Date().toISOString() });
+    }
 
-// Quarantined pending scoped service and database-policy verification.
-export const POST = containLegacyRoute(legacyPOST);
+    // Fast deterministic keyword check as baseline/fallback
+    const mentionedWords = input.transcriptChunk
+      .split(/[^a-zA-Z0-9-]+/)
+      .map((w) => w.trim())
+      .filter((w) => w.length >= 4);
+    const deterministic = checkSafetyConsistencies({
+      prescribedMeds: mentionedWords,
+      patientAllergies: input.patientAllergies,
+      consultationId: "live",
+    }).map((a) => ({
+      drug: a.drug_a ?? a.title,
+      reason: a.description,
+      severity: a.severity,
+    }));
+
+    if (!process.env.GROQ_API_KEY) {
+      return privateJson({ alerts: deterministic, mode: "deterministic", checked_at: new Date().toISOString() });
+    }
+
+    try {
+      const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, maxRetries: 0, timeout: 8000 });
+      const completion = await groq.chat.completions.create({
+        model: process.env.AI_TEXT_MODEL || "llama-3.3-70b-versatile",
+        temperature: 0,
+        max_completion_tokens: 512,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          {
+            role: "user",
+            content: `Patient History:\n- Allergies: ${input.patientAllergies.join(", ") || "None"}\n- Chronic Conditions: ${input.chronicConditions.join(", ") || "None"}\n\nTranscript Snippet:\n"${input.transcriptChunk}"`,
+          },
+        ],
+      });
+      const parsed = GroqLiveSafetyResponse.safeParse(JSON.parse(completion.choices[0]?.message?.content || '{"alerts":[]}'));
+      const llmAlerts = parsed.success ? parsed.data.alerts : [];
+      const merged = [...deterministic, ...llmAlerts.filter((l) => !deterministic.some((d) => d.drug.toLowerCase() === l.drug.toLowerCase()))];
+      return privateJson({ alerts: merged, mode: "groq+deterministic", checked_at: new Date().toISOString() });
+    } catch {
+      return privateJson({ alerts: deterministic, mode: "deterministic_fallback", checked_at: new Date().toISOString() });
+    }
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

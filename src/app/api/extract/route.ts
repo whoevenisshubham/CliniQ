@@ -1,29 +1,35 @@
-import { containLegacyRoute } from "@/lib/server/containment";
-import { NextResponse } from "next/server";
 import Groq from "groq-sdk";
+import { z } from "zod";
 import { buildEpidemiologyContext } from "@/lib/epidemiology";
-
-function getGroq() {
-  if (!process.env.GROQ_API_KEY) throw new Error("Missing GROQ_API_KEY");
-  return new Groq({ apiKey: process.env.GROQ_API_KEY });
-}
-
 import { EXTRACTION_SYSTEM_PROMPT } from "@/lib/server/ai/prompts";
+import { errorResponse, HttpError, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
+import { parseZod, requireAuthContext, requireRole, resolveAuthorizedConsultation, UUID_REGEX } from "@/lib/server/scope";
 
-async function legacyPOST(request: Request) {
-  const groq = getGroq();
+const ExtractRequestSchema = z.object({
+  transcript: z.string().trim().min(20).max(100_000),
+  consultationId: z.string().optional(),
+  existingEMR: z.record(z.string(), z.unknown()).optional(),
+  location: z.string().trim().max(60).optional(),
+});
+
+export async function POST(request: Request) {
   try {
-    const { transcript, consultationId, existingEMR, location } = await request.json();
+    requireSameOrigin(request);
+    const { admin, principal } = await requireAuthContext();
+    requireRole(principal, ["doctor"]);
 
-    if (!transcript || transcript.length < 20) {
-      return NextResponse.json(
-        { error: "Transcript too short for extraction" },
-        { status: 400 }
-      );
+    const input = parseZod(ExtractRequestSchema, await readJson(request, 131_072));
+    if (input.consultationId && UUID_REGEX.test(input.consultationId)) {
+      await resolveAuthorizedConsultation(admin, principal, input.consultationId, "doctor_write");
     }
 
-    // Build epidemiology context (default: Pune)
-    const epiCtx = buildEpidemiologyContext(location ?? "pune");
+    if (!process.env.GROQ_API_KEY) {
+      throw new HttpError(503, "AI_UNCONFIGURED", "GROQ_API_KEY is not configured. Continue with manual clinical entry.");
+    }
+
+    const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, maxRetries: 0, timeout: 30000 });
+    const epiCtx = buildEpidemiologyContext(input.location ?? "pune");
+    const model = process.env.AI_TEXT_MODEL || "llama-3.3-70b-versatile";
 
     const differentialsPrompt = `You are a clinical differential diagnosis engine for Indian healthcare.
 Based on the patient's symptoms and transcript, generate a ranked differential diagnosis list.
@@ -33,41 +39,45 @@ ${epiCtx.llmContextBlock}
 INSTRUCTIONS:
 - Return a JSON object with key "differentials" containing an array
 - Max 5 differentials, ranked by probability (highest first)
-- Seasonal/endemic conditions consistent with symptoms should be weighted HIGHER per the epidemiological context above
 - Each entry: {"condition": string, "probability": number 0-100, "reasoning": string, "suggested_tests": [string], "icd_code": string|null}
 - The "reasoning" field MUST explain if seasonal weighting was applied`;
 
-    // Run extraction and differentials in parallel
     const [extractionResponse, differentialsResponse] = await Promise.all([
       groq.chat.completions.create({
-        model: "llama-3.3-70b-versatile",
+        model,
         temperature: 0.1,
+        max_completion_tokens: 2500,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: EXTRACTION_SYSTEM_PROMPT },
           {
             role: "user",
-            content: `Extract medical data from this consultation transcript:\n\n---\n${transcript}\n---\n\n${existingEMR ? `Existing EMR context: ${JSON.stringify(existingEMR)}` : ""}`,
+            content: `Extract medical data from this consultation transcript:\n\n---\n${input.transcript}\n---\n\n${
+              input.existingEMR ? `Existing EMR context: ${JSON.stringify(input.existingEMR)}` : ""
+            }`,
           },
         ],
       }),
       groq.chat.completions.create({
-        model: "llama-3.3-70b-versatile",
+        model,
         temperature: 0.2,
+        max_completion_tokens: 1500,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: differentialsPrompt },
-          {
-            role: "user",
-            content: `Consultation transcript:\n${transcript}`,
-          },
+          { role: "user", content: `Consultation transcript:\n${input.transcript}` },
         ],
       }),
     ]);
 
-    const emr = JSON.parse(extractionResponse.choices[0]?.message?.content ?? "{}");
-    let differentials: unknown[] = [];
+    let emr: Record<string, unknown> = {};
+    try {
+      emr = JSON.parse(extractionResponse.choices[0]?.message?.content ?? "{}") as Record<string, unknown>;
+    } catch {
+      throw new HttpError(502, "INVALID_AI_OUTPUT", "AI returned malformed extraction JSON.");
+    }
 
+    let differentials: unknown[] = [];
     try {
       const diffRaw = JSON.parse(differentialsResponse.choices[0]?.message?.content ?? "{}");
       differentials = Array.isArray(diffRaw)
@@ -79,25 +89,19 @@ INSTRUCTIONS:
       differentials = [];
     }
 
-    return NextResponse.json({
+    return privateJson({
       emr,
       differentials,
-      consultationId,
+      consultationId: input.consultationId ?? null,
       epidemiology: {
         season: epiCtx.seasonLabel,
         location: epiCtx.location,
         alert_note: epiCtx.alertNote,
       },
       extracted_at: new Date().toISOString(),
+      requires_review: true,
     });
   } catch (error) {
-    console.error("[Extract API] Error:", error);
-    return NextResponse.json(
-      { error: "Extraction failed", details: error instanceof Error ? error.message : "Unknown error" },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }
-
-// Quarantined pending scoped service and database-policy verification.
-export const POST = containLegacyRoute(legacyPOST);
