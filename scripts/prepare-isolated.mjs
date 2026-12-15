@@ -66,5 +66,9 @@ sql(`insert into public.care_relationships(patient_id,workspace_id,provider_id,s
 const target=path.join(root,'tests/infra/.runtime');mkdirSync(target,{recursive:true});
 writeFileSync(path.join(target,'fixture.json'),JSON.stringify({actors:a,ids,runId:provision.runId}));
 execFileSync(process.execPath,['--conditions=react-server','--import','tsx','scripts/rehearse-optional-upgrade.ts','--local-synthetic'],{cwd:root,stdio:'inherit'});
+const v2Upgrades = ['supabase/migrations/202612140001_unblock_and_upgrades.sql', 'supabase/migrations/202612150001_atomic_consultation_create.sql']
+  .map((f) => transactionBody(readFileSync(path.join(root, f), 'utf8')))
+  .join('\n');
+sql(`BEGIN;\n${v2Upgrades}\nCOMMIT;`);
 writeFileSync(path.join(target,'preservation.json'),JSON.stringify({timestamp:new Date().toISOString(),sourceSha:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),dirty:!!execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'}).trim(),migrationManifest:plan.manifest,hashScope:plan.hashScope,databaseVersion:sql('show server_version'),freshBaseline:{users:0,patients:0,memberships:0},before,after,originalFieldsPreserved:true,explicitMappingOnly:true},null,2));
 console.log(JSON.stringify({freshBaseline:'passed; no seeded identities',legacyUpgrade:'passed',tablesCompared:Object.keys(before).length,historicalRowsPreserved:Object.values(before).reduce((n,x)=>n+x.rows,0),authAccounts:Object.keys(a).length,credentialOutput:false}));

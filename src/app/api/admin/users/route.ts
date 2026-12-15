@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { errorResponse, HttpError, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
-import { getActiveWorkspaceIds, parseZod, requireAuthContext, requireRole, UUID_REGEX } from "@/lib/server/scope";
+import {
+  getActiveWorkspaceIds,
+  parseZod,
+  requireAuthContext,
+  requireRole,
+  resolveActiveWorkspaceId,
+  UUID_REGEX,
+} from "@/lib/server/scope";
 
 const CreateMemberSchema = z.object({
   email: z.string().trim().email().max(254),
@@ -80,12 +87,8 @@ export async function POST(request: Request) {
     const { admin, principal } = await requireAuthContext();
     requireRole(principal, ["admin"]);
 
-    const workspaces = getActiveWorkspaceIds(principal);
     const input = parseZod(CreateMemberSchema, await readJson(request));
-    const targetWorkspace = input.workspaceId ?? workspaces[0];
-    if (!targetWorkspace || !workspaces.includes(targetWorkspace)) {
-      throw new HttpError(403, "FORBIDDEN", "Target workspace is outside your admin scope.");
-    }
+    const targetWorkspace = resolveActiveWorkspaceId(principal, input.workspaceId);
 
     const { data: user, error: insErr } = await admin
       .from("users")
@@ -160,12 +163,8 @@ export async function PATCH(request: Request) {
     const { admin, principal } = await requireAuthContext();
     requireRole(principal, ["admin"]);
 
-    const workspaces = getActiveWorkspaceIds(principal);
     const input = parseZod(PatchMemberSchema, await readJson(request));
-    const targetWorkspace = input.workspaceId ?? workspaces[0];
-    if (!targetWorkspace || !workspaces.includes(targetWorkspace)) {
-      throw new HttpError(403, "FORBIDDEN", "Target workspace is outside your admin scope.");
-    }
+    const targetWorkspace = resolveActiveWorkspaceId(principal, input.workspaceId);
 
     if (input.userId === principal.id && input.status === "inactive") {
       throw new HttpError(400, "SELF_DEACTIVATION_FORBIDDEN", "Administrators cannot deactivate their own account.");

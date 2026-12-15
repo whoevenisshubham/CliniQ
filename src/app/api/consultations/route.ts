@@ -19,6 +19,7 @@ const CreateConsultationSchema = z.object({
   patient_id: z.string().regex(UUID_REGEX),
   doctor_id: z.string().regex(UUID_REGEX).optional(),
   workspace_id: z.string().regex(UUID_REGEX).optional(),
+  idempotency_key: z.string().trim().min(1).max(128).optional(),
   consultation_type: z.enum(["general", "followup", "emergency", "triage", "teleconsult"]).default("general"),
   chief_complaint: z.string().trim().max(2000).default(""),
   mode: z.enum(["in-person", "teleconsult"]).default("in-person"),
@@ -111,6 +112,23 @@ export async function POST(request: Request) {
     const doctorId = principal.role === "doctor" ? principal.id : input.doctor_id;
     if (!doctorId) throw new HttpError(400, "INVALID_INPUT", "doctor_id is required.");
 
+    if (principal.role === "receptionist") {
+      const { data: docMem } = await admin
+        .from("workspace_memberships")
+        .select("user_id")
+        .eq("workspace_id", workspaceId)
+        .eq("user_id", doctorId)
+        .eq("role", "doctor")
+        .eq("status", "active")
+        .maybeSingle();
+      if (!docMem) {
+        throw new HttpError(403, "FORBIDDEN", "Selected doctor is not an active member of this workspace.");
+      }
+    }
+
+    const idempotencyKey =
+      request.headers.get("idempotency-key")?.trim() || input.idempotency_key || null;
+
     const startedAt = new Date().toISOString();
     const initialSnapshot = {
       ...emptySnapshot(),
@@ -138,6 +156,7 @@ export async function POST(request: Request) {
       p_audit_hash: hash,
       p_previous_hash: GENESIS_HASH,
       p_started_at: startedAt,
+      p_idempotency_key: idempotencyKey,
     });
 
     if (error || !consultation) {

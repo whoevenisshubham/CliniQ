@@ -37,11 +37,17 @@ export function resolveActiveWorkspaceId(
     }
     return requestedWorkspaceId;
   }
-  const fallback = activeWorkspaces[0];
-  if (!fallback) {
+  if (activeWorkspaces.length === 0) {
     throw new HttpError(403, "WORKSPACE_REQUIRED", "Active workspace required.");
   }
-  return fallback;
+  if (activeWorkspaces.length > 1) {
+    throw new HttpError(
+      400,
+      "WORKSPACE_SELECTION_REQUIRED",
+      "Multiple active workspaces found. Specify workspace_id explicitly."
+    );
+  }
+  return activeWorkspaces[0];
 }
 
 export function parseZod<T>(schema: ZodType<T>, data: unknown): T {

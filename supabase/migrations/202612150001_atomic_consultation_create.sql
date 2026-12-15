@@ -1,5 +1,12 @@
--- M6: Transactional consultation initialization (consultation + clinical_drafts + audit_log)
+-- M6: Transactional, idempotent consultation initialization (consultation + clinical_drafts + audit_log)
 BEGIN;
+
+ALTER TABLE public.consultations
+  ADD COLUMN IF NOT EXISTS idempotency_key text;
+
+CREATE UNIQUE INDEX IF NOT EXISTS consultations_workspace_idempotency_uq
+  ON public.consultations (workspace_id, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
 
 CREATE OR REPLACE FUNCTION public.create_consultation_atomic(
   p_patient_id uuid,
@@ -14,7 +21,8 @@ CREATE OR REPLACE FUNCTION public.create_consultation_atomic(
   p_audit_id uuid,
   p_audit_hash text,
   p_previous_hash text,
-  p_started_at timestamptz
+  p_started_at timestamptz,
+  p_idempotency_key text DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -23,7 +31,21 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_consultation public.consultations%ROWTYPE;
+  v_key text := NULLIF(trim(COALESCE(p_idempotency_key, '')), '');
 BEGIN
+  IF v_key IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtext(p_workspace_id::text || ':' || v_key));
+    SELECT *
+      INTO v_consultation
+      FROM public.consultations
+     WHERE workspace_id = p_workspace_id
+       AND idempotency_key = v_key
+     LIMIT 1;
+    IF FOUND THEN
+      RETURN to_jsonb(v_consultation);
+    END IF;
+  END IF;
+
   INSERT INTO public.consultations (
     patient_id,
     doctor_id,
@@ -34,7 +56,8 @@ BEGIN
     status,
     started_at,
     consent_recorded,
-    revision
+    revision,
+    idempotency_key
   )
   VALUES (
     p_patient_id,
@@ -46,7 +69,8 @@ BEGIN
     'active',
     COALESCE(p_started_at, now()),
     false,
-    0
+    0,
+    v_key
   )
   RETURNING * INTO v_consultation;
 
@@ -99,10 +123,10 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.create_consultation_atomic(
-  uuid, uuid, uuid, text, text, text, uuid, text, jsonb, uuid, text, text, timestamptz
+  uuid, uuid, uuid, text, text, text, uuid, text, jsonb, uuid, text, text, timestamptz, text
 ) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.create_consultation_atomic(
-  uuid, uuid, uuid, text, text, text, uuid, text, jsonb, uuid, text, text, timestamptz
+  uuid, uuid, uuid, text, text, text, uuid, text, jsonb, uuid, text, text, timestamptz, text
 ) TO service_role;
 
 COMMIT;

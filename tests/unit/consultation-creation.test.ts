@@ -112,4 +112,57 @@ describe("POST /api/consultations atomic creation & workspace membership", () =>
     const body = await res.json();
     expect(body.error.code).toBe("DRAFT_INIT_FAILED");
   });
+
+  it("requires explicit workspace_id when principal has multiple active workspaces", async () => {
+    vi.mocked(requireAuthContext).mockResolvedValueOnce({
+      admin: { rpc: rpcMock } as never,
+      client: {} as never,
+      principal: {
+        id: DOCTOR_ID,
+        authUserId: "auth-doc",
+        name: "Dr. Arjun",
+        email: "dr.arjun@cliniq.demo",
+        role: "doctor",
+        memberships: [
+          { workspace_id: WORKSPACE_A, role: "doctor", status: "active" },
+          { workspace_id: WORKSPACE_B, role: "doctor", status: "active" },
+        ],
+      } as never,
+    });
+
+    const res = await POST(
+      makeRequest({
+        patient_id: PATIENT_ID,
+        chief_complaint: "Fever",
+      })
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.code).toBe("WORKSPACE_SELECTION_REQUIRED");
+    expect(rpcMock).not.toHaveBeenCalled();
+  });
+
+  it("forwards Idempotency-Key header to create_consultation_atomic", async () => {
+    rpcMock.mockResolvedValue({
+      data: { id: "10000000-0000-4000-8000-000000000555", status: "active", workspace_id: WORKSPACE_A },
+      error: null,
+    });
+
+    const req = new Request("http://localhost:3000/api/consultations", {
+      method: "POST",
+      headers: {
+        origin: "http://localhost:3000",
+        "content-type": "application/json",
+        "idempotency-key": "retry-key-123",
+      },
+      body: JSON.stringify({
+        patient_id: PATIENT_ID,
+        chief_complaint: "Fever",
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(201);
+    expect(rpcMock.mock.calls[0][1].p_idempotency_key).toBe("retry-key-123");
+  });
 });
