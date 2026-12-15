@@ -2179,7 +2179,7 @@ export function ActiveConsultationClient({
               <FileText className="w-4 h-4 text-[var(--foreground-subtle)]" />
               <h2 className="text-xs font-semibold text-[var(--foreground)]">Live EMR Extraction</h2>
               <Badge variant="default" className="text-[9px] ml-auto">
-                ABDM Compliant
+                Clinician-Reviewed
               </Badge>
             </div>
             <EMRLivePanel

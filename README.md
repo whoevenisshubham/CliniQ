@@ -1,8 +1,8 @@
 # CLINIQ+ — Ambient Clinical Scribe, EMR & Continuity Platform
 
-**CLINIQ+** is an end-to-end clinical documentation, OPD queue orchestration, and patient continuity platform built on **Next.js 16 (App Router)**, **React 19**, **TypeScript**, and **Supabase (PostgreSQL + `pgvector` + Auth + Storage + Realtime Broadcast)**.
+**CLINIQ+** is an end-to-end clinical documentation, OPD queue orchestration, and patient continuity platform built on **Next.js 16 (App Router)**, **React 19**, **TypeScript**, and **Supabase (PostgreSQL + Auth + Storage + Realtime Broadcast)**.
 
-It unifies **CliniQ+'s** multi-role clinical UX (Doctor, Patient, Receptionist, Admin, Research) with an incremental **Deepgram Nova-3** + **Groq (`llama-3.3-70b-versatile` & `llama-4-scout`)** AI pipeline, clinician-locked EMR provenance, tamper-evident **SHA-256** prescription sealing, and **Hybrid RAG** document citations.
+It unifies **CliniQ+'s** multi-role clinical UX (Doctor, Patient, Receptionist, Admin, Research) with an incremental **Deepgram Nova-3** + **Groq (`openai/gpt-oss-20b` & `qwen/qwen3.8-27b`)** AI pipeline, clinician-locked EMR provenance, tamper-evident **SHA-256** prescription sealing, and **PostgreSQL FTS + Trigram RAG** document citations.
 
 ---
 
@@ -18,11 +18,11 @@ Browser (React 19 + Zustand + Dual-Mode STT)
    ├── 4. Atomic Seal (POST /api/clinical/[id]/approve):
    │      validate_clinical_snapshot (8-key invariant) -> INSERT emr_versions (BEFORE INSERT trigger trg_emr_version_prepare_seal) -> prescriptions + audit_log hash chain
    ├── 5. Zero-PHI Realtime Sync: Server-published Supabase Broadcast (clinic-queue:{workspaceId}) + /api/queue/stream SSE fallback
-   └── 6. Hybrid RAG (POST /api/patient-bot): match_patient_knowledge (pgvector + tsvector + pg_trgm) -> [SRC-N] citations -> pdfjs-dist canvas jump
+   └── 6. Scoped RAG (POST /api/patient-bot): match_patient_knowledge (PostgreSQL tsvector + pg_trgm; pgvector column provisioned for optional embeddings) -> [SRC-N] citations -> pdfjs-dist canvas jump
 ```
 
 ### Key Architectural Trade-Offs
-- **PostgreSQL Modular Monolith over Multi-DB:** All clinical drafts, immutable `emr_versions`, `pgvector` chunks, and hash-chained `audit_log` live in Supabase PostgreSQL with Row-Level Security, avoiding cross-database distributed transactions.
+- **PostgreSQL Modular Monolith over Multi-DB:** All clinical drafts, immutable `emr_versions`, `document_chunks`, and hash-chained `audit_log` live in Supabase PostgreSQL with Row-Level Security, avoiding cross-database distributed transactions.
 - **`BEFORE INSERT` Sealing vs Post-Insert `UPDATE`:** `emr_versions` enforces `approved_immutable` (`BEFORE UPDATE OR DELETE`). `trg_emr_version_prepare_seal` seals `verification_hash`, `audit_chain_prev`, and metadata atomically during `INSERT`.
 - **Non-PHI Realtime Broadcast + SSE Fallback:** Because `httpOnly` auth cookies prevent browser `postgres_changes` subscriptions, the server publishes PHI-free `clinic_event` notifications over Supabase Broadcast with automatic `/api/queue/stream` SSE fallback, triggering scoped API re-fetches.
 - **Clinician Lock Provenance:** Manual clinician edits set `field_provenance[field].lockedByClinician = true`; subsequent AI delta merges skip locked fields and record skipped suggestions in `revision_diff_log`.
@@ -65,6 +65,11 @@ Browser (React 19 + Zustand + Dual-Mode STT)
 
 ---
 
+## Demo & Sandbox Boundaries
+- **Synthetic Data Only:** All pre-seeded records (`10000000-0000-4000-8000-*` / `@cliniq.demo`) are strictly synthetic and scoped to `is_demo = true` workspaces.
+- **No Public Seed Endpoint:** `/api/seed` is permanently removed (`410 ENDPOINT_REMOVED`). Seeding runs strictly via CLI (`npm run seed:demo`) with `SUPABASE_SERVICE_ROLE_KEY` kept server-side/offline.
+- **Hosted Sandbox & Reset Strategy:** Because public demo accounts on `/login` share the `is_demo = true` workspace, concurrent visitors can observe each other's queue/draft mutations in the shared sandbox. For public portfolio hosting, isolate preview deployments on a dedicated synthetic Supabase project (`is_demo = true`) and reset/re-seed only `is_demo = true` rows via an authenticated CI/admin cron using `scripts/seed-rich-demo.mjs` (never exposing service-role keys to the browser).
+
 ## Verification Boundary
-- **Verified locally without `.env.local`:** `npm run lint`, `npm run typecheck`, `npm run build` (`51/51` pages), `node --check scripts/seed-rich-demo.mjs`, and zero `MOCK_*` / stub route scans.
-- **Credential-gated (requires `.env.local`):** Live Supabase DB migrations/seeding, Deepgram Nova-3 WS streaming, Groq LLM/OCR inference, and live Realtime Broadcast delivery.
+- **Verified locally:** `npm run lint`, `npm run typecheck`, `npm run test:unit`, `npm run build`, `node scripts/verify-worker-package.mjs`, `node scripts/check-vercel-traces.mjs`, and `node scripts/prepare-optional-rollout.mjs`.
+- **Docker/Environment-gated:** Local isolated Supabase rehearsal (`npm run test:integration:prepare`, `npm run test:integration`, `scripts/verify-hosted-preview-local.mjs --local-synthetic`) requires a running Docker daemon; live Deepgram/Groq calls require valid API keys in `.env.local`.

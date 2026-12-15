@@ -34,7 +34,7 @@ export const DEMO_CLINICAL_SCENARIOS: DemoClinicalScenario[] = [
     id: "allergy-swap",
     label: "Penicillin Allergy Guard",
     tag: "Cross-Reactivity",
-    description: "Tests live beta-lactam allergy blocking & automatic macrolide swap + Jan Aushadhi pricing.",
+    description: "Tests live beta-lactam allergy conflict flagging & clinician-reviewed macrolide alternative + reference Jan Aushadhi pricing.",
     turns: [
       { speaker: "patient", text: "Gale mein kharaash aur sookhi khansi hai 4 din se." },
       { speaker: "doctor", text: "Exam shows pharyngeal erythema, SpO2 98%, temp 100.4 F. Acute upper respiratory tract infection." },

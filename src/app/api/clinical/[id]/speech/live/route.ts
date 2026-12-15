@@ -66,6 +66,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     }
 
     const capMs = Math.min(availability.maxClipMs ?? MAX_STREAM_SPEECH_MS, 300_000);
+    if (capMs > 60_000 && q.get("streamVersion") !== "2") {
+      throw new HttpError(409, "STREAM_PROTOCOL_UPGRADE_REQUIRED", "Extended streaming requires streamVersion=2.");
+    }
     return upgradeWebSocket(
       (socket) =>
         relaySpeech(socket, client, admin, {

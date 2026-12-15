@@ -457,7 +457,7 @@ export function PatientAccountClient({ user }: PatientAccountClientProps) {
                         ))}
                         <div className="flex items-start gap-2 pt-2 text-[9px] text-[var(--foreground-subtle)]">
                             <Lock className="w-3 h-3 shrink-0 mt-0.5" />
-                            Your data is protected with zero-knowledge proofs. Personal identifying information is never shared directly. HIPAA & ABDM compliant.
+                            Your data is protected by Supabase Auth, PostgreSQL Row-Level Security, and explicit sharing controls. Personal identifying information is never shared in research exports.
                         </div>
                     </CardContent>
                 </Card>

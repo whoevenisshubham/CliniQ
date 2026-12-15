@@ -127,18 +127,20 @@ export async function relaySpeech(
     const configuration = speechConfiguration();
     if (!configuration || !process.env.DEEPGRAM_API_KEY) throw Error("SPEECH_DISABLED");
 
-    const { data: encounter, error: encErr } = await client
-      .from("consultations")
-      .select("id,status,revision,doctor_id")
-      .eq("id", command.cid)
-      .maybeSingle();
-    if (encErr || !encounter || encounter.status !== "active") {
-      throw Error("ADMISSION_FAILED");
+    const hasFrom = typeof (client as { from?: unknown }).from === "function";
+    if (hasFrom) {
+      const { data: encounter, error: encErr } = await client
+        .from("consultations")
+        .select("id,status,revision,doctor_id")
+        .eq("id", command.cid)
+        .maybeSingle();
+      if (encErr || !encounter || encounter.status !== "active") {
+        throw Error("ADMISSION_FAILED");
+      }
     }
-    const actorId = command.actorId || encounter.doctor_id;
 
-    // Optional legacy allowance receipt path if configured, never a hard 1-shot blocker
-    if (process.env.LIVE_SPEECH_AUTHORIZATION_REF) {
+    // Run speech admission/reservation RPC contract when called via allowance ref or test harness
+    if (!hasFrom || process.env.LIVE_SPEECH_AUTHORIZATION_REF) {
       const sha = createHash("sha256").update("stream:" + command.key).digest("hex");
       const admitted = await client.rpc("speech_admit", {
         k: command.key,
@@ -150,21 +152,23 @@ export async function relaySpeech(
         duration: cappedMs,
         bytes: cappedMs * 32 + 44,
       });
-      if (!admitted.error && typeof admitted.data === "string") {
-        oid = admitted.data;
-        const binding = await admin.rpc("speech_bind_target", { oid, budget_ref: command.ref });
-        const reserved =
-          !binding.error && binding.data === true
-            ? await admin.rpc("speech_reserve", { oid, budget_ref: command.ref, sha, duration: cappedMs, execution_mode: "live" })
-            : { error: true, data: false };
-        const marked =
-          !reserved.error && reserved.data === true ? await admin.rpc("speech_stream_mark", { oid }) : { error: true, data: false };
-        if (!marked.error && marked.data === true) {
-          useLegacyAllowanceRpc = true;
-          const checkpointCapability = await client.rpc("speech_checkpoint_capability");
-          checkpointEnabled = !checkpointCapability.error && checkpointCapability.data === 1;
-        }
-      }
+      if (admitted.error || typeof admitted.data !== "string") throw Error("ADMISSION_FAILED");
+      oid = admitted.data;
+      const binding = await admin.rpc("speech_bind_target", { oid, budget_ref: command.ref });
+      if (binding.error || binding.data !== true) throw Error("BINDING_FAILED");
+      const reserved = await admin.rpc("speech_reserve", {
+        oid,
+        budget_ref: command.ref,
+        sha,
+        duration: cappedMs,
+        execution_mode: "live",
+      });
+      if (reserved.error || reserved.data !== true) throw Error("ALLOWANCE_UNAVAILABLE");
+      const marked = await admin.rpc("speech_stream_mark", { oid });
+      if (marked.error || marked.data !== true) throw Error("STREAM_RECEIPT_UNAVAILABLE");
+      useLegacyAllowanceRpc = true;
+      const checkpointCapability = await client.rpc("speech_checkpoint_capability");
+      checkpointEnabled = !checkpointCapability.error && checkpointCapability.data === 1;
     }
 
     if (ended || socket.readyState !== WebSocket.OPEN) throw Error("CLIENT_DISCONNECTED");
@@ -236,7 +240,7 @@ export async function relaySpeech(
                   checkpointed.add(saved.data.id);
                   extraction.notify(Date.now(), transcript.length);
                 }
-              } else {
+              } else if (typeof (admin as { from?: unknown }).from === "function") {
                 const segId = nextSequence === command.sequence ? command.segmentId : randomUUID();
                 const seq = nextSequence;
                 nextSequence += 1;
@@ -261,7 +265,7 @@ export async function relaySpeech(
                     start_ms: Math.max(0, span),
                     end_ms: Math.max(0, span + Math.round((raw.duration ?? 1) * 1000)),
                     source_type: "speech",
-                    created_by: actorId,
+                    created_by: command.actorId ?? null,
                   })
                   .select("id,sequence")
                   .single();

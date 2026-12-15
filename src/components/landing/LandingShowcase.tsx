@@ -258,7 +258,7 @@ export function LandingShowcase() {
                     <p className="text-[11px] text-[var(--foreground-muted)]">Highlights maternal Type-2 Diabetes &amp; cardiovascular heritability</p>
                   </div>
                 </div>
-                <span className="text-[10px] font-mono text-[var(--primary)] shrink-0">Live Graph</span>
+                <span className="text-[10px] font-mono text-[var(--primary)] shrink-0">Synthetic Sample</span>
               </div>
             </motion.div>
           )}
@@ -323,7 +323,7 @@ export function LandingShowcase() {
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--safe)]">
                       <IndianRupee className="w-3.5 h-3.5" /> Jan Aushadhi Optimizer
                     </span>
-                    <span className="text-[10px] font-mono text-[var(--foreground-subtle)]">Live Sync</span>
+                    <span className="text-[10px] font-mono text-[var(--foreground-subtle)]">Reference Catalog</span>
                   </div>
                   <div className="space-y-1.5 text-xs tabular-clinical">
                     <div className="flex justify-between">

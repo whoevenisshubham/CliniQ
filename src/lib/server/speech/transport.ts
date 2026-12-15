@@ -11,10 +11,16 @@ export type SpeechModelConfig = {
 
 export function speechConfiguration(): SpeechModelConfig | null {
   if (!process.env.DEEPGRAM_API_KEY) return null;
+  const model = process.env.AI_SPEECH_MODEL || targetedSpeech.model;
+  const language = process.env.AI_SPEECH_LANGUAGE || targetedSpeech.language;
+  const validPair =
+    (model === targetedSpeech.model && language === targetedSpeech.language) ||
+    (model === retainedSpeech.model && language === retainedSpeech.language);
+  if (!validPair) return null;
   return {
     provider: "deepgram",
-    model: process.env.AI_SPEECH_MODEL || targetedSpeech.model,
-    language: process.env.AI_SPEECH_LANGUAGE || targetedSpeech.language,
+    model,
+    language,
   };
 }
 
@@ -37,7 +43,15 @@ export function speechTransport(): SpeechTransport {
     },
   };
   const key = process.env.DEEPGRAM_API_KEY;
-  if (!key || process.env.SPEECH_FORCE_DISABLED === "true") return disabled;
+  if (
+    !key ||
+    process.env.SPEECH_ENABLED === "false" ||
+    process.env.SPEECH_FORCE_DISABLED === "true" ||
+    process.env.SPEECH_PROVIDER_VERIFIED === "false" ||
+    (process.env.SPEECH_ENABLED === "true" && process.env.SPEECH_PROVIDER_VERIFIED !== "true")
+  ) {
+    return disabled;
+  }
   const configuration = speechConfiguration();
   if (!configuration) return disabled;
   const ref = process.env.LIVE_SPEECH_AUTHORIZATION_REF || "deepgram-default";

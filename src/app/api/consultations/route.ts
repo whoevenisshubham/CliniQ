@@ -8,6 +8,7 @@ import {
   parseZod,
   requireAuthContext,
   requireRole,
+  resolveActiveWorkspaceId,
   resolveAuthorizedConsultation,
   resolveAuthorizedPatient,
   UUID_REGEX,
@@ -17,6 +18,7 @@ import { broadcastQueueChange } from "@/lib/server/realtime/queue-broadcast";
 const CreateConsultationSchema = z.object({
   patient_id: z.string().regex(UUID_REGEX),
   doctor_id: z.string().regex(UUID_REGEX).optional(),
+  workspace_id: z.string().regex(UUID_REGEX).optional(),
   consultation_type: z.enum(["general", "followup", "emergency", "triage", "teleconsult"]).default("general"),
   chief_complaint: z.string().trim().max(2000).default(""),
   mode: z.enum(["in-person", "teleconsult"]).default("in-person"),
@@ -103,64 +105,44 @@ export async function POST(request: Request) {
     const { admin, principal } = await requireAuthContext();
     requireRole(principal, ["doctor", "receptionist"]);
 
-    const workspaces = getActiveWorkspaceIds(principal);
-    const workspaceId = workspaces[0];
-    if (!workspaceId) throw new HttpError(403, "WORKSPACE_REQUIRED", "Active workspace required.");
-
     const input = parseZod(CreateConsultationSchema, await readJson(request));
+    const workspaceId = resolveActiveWorkspaceId(principal, input.workspace_id);
     const patient = await resolveAuthorizedPatient(admin, principal, input.patient_id);
     const doctorId = principal.role === "doctor" ? principal.id : input.doctor_id;
     if (!doctorId) throw new HttpError(400, "INVALID_INPUT", "doctor_id is required.");
 
-    const { data: consultation, error } = await admin
-      .from("consultations")
-      .insert({
-        patient_id: patient.id,
-        doctor_id: doctorId,
-        workspace_id: workspaceId,
-        consultation_type: input.consultation_type,
-        chief_complaint: input.chief_complaint,
-        mode: input.mode,
-        status: "active",
-        started_at: new Date().toISOString(),
-        consent_recorded: false,
-        revision: 0,
-      })
-      .select("*")
-      .single();
-
-    if (error) throw error;
-
+    const startedAt = new Date().toISOString();
     const initialSnapshot = {
       ...emptySnapshot(),
       chief_complaint: input.chief_complaint || null,
     };
-    const { error: draftErr } = await admin.from("clinical_drafts").insert({
-      consultation_id: consultation.id,
-      revision: 0,
-      snapshot: initialSnapshot,
-      provenance: {},
-      updated_by: principal.id,
-    });
-    if (draftErr) throw draftErr;
+    const auditId = randomUUID();
+    const hash = await hashAuditEntry(
+      GENESIS_HASH,
+      "CONSULTATION_STARTED",
+      { patientId: patient.id, doctorId, workspaceId },
+      startedAt
+    );
 
-    const timestamp = new Date().toISOString();
-    const hash = await hashAuditEntry(GENESIS_HASH, "CONSULTATION_STARTED", { consultationId: consultation.id }, timestamp);
-    const { error: auditErr } = await admin.from("audit_log").insert({
-      id: randomUUID(),
-      consultation_id: consultation.id,
-      event_type: "encounter_created",
-      actor_id: principal.id,
-      actor_role: principal.role,
-      payload: { consultationType: input.consultation_type },
-      timestamp,
-      hash,
-      previous_hash: GENESIS_HASH,
-      workspace_id: workspaceId,
-      sequence_no: 1,
-      event_version: 1,
+    const { data: consultation, error } = await admin.rpc("create_consultation_atomic", {
+      p_patient_id: patient.id,
+      p_doctor_id: doctorId,
+      p_workspace_id: workspaceId,
+      p_consultation_type: input.consultation_type,
+      p_chief_complaint: input.chief_complaint,
+      p_mode: input.mode,
+      p_actor_id: principal.id,
+      p_actor_role: principal.role,
+      p_snapshot: initialSnapshot,
+      p_audit_id: auditId,
+      p_audit_hash: hash,
+      p_previous_hash: GENESIS_HASH,
+      p_started_at: startedAt,
     });
-    if (auditErr) throw auditErr;
+
+    if (error || !consultation) {
+      throw error ?? new HttpError(500, "CONSULTATION_CREATE_FAILED", "Failed to initialize consultation.");
+    }
 
     return privateJson({ consultation }, 201);
   } catch (error) {

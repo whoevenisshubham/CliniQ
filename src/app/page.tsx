@@ -45,7 +45,7 @@ const ROLE_MODULES = [
     summary:
       "Patients own a longitudinal view of vitals, approved clinical records, medication adherence streaks, waiting-room rank, and cited RAG explanations.",
     capabilities: [
-      "Hybrid RAG (pgvector + Postgres FTS) with PDF.js page jump",
+      "PostgreSQL FTS + Trigram RAG with PDF.js page jump",
       "4-generation interactive Family Health Graph & vital trends",
       "Vernacular care handouts (English / Hindi / Hinglish)",
       "Granular patient sharing & research consent switches",
@@ -109,7 +109,7 @@ const ARCHITECTURE_PILLARS = [
     icon: Database,
     title: "Hybrid Vector + Full-Text Retrieval",
     detail:
-      "Supabase `pgvector` HNSW indexes combine with PostgreSQL `tsvector` ranking inside `match_patient_knowledge()` for exact PDF page-jump citations.",
+      "PostgreSQL tsvector full-text search and pg_trgm fuzzy ranking inside match_patient_knowledge() retrieve scoped excerpts with exact PDF page-jump citations.",
   },
   {
     icon: QrCode,
@@ -228,7 +228,7 @@ export default function HomePage() {
                     { title: "5 Role Workspaces", sub: "Doctor to Research" },
                     { title: "3-Agent SSE", sub: "Live orchestration" },
                     { title: "SHA-256 Sealed", sub: "Immutable EMR rows" },
-                    { title: "pgvector + FTS", sub: "Cited PDF jump" },
+                    { title: "Postgres FTS + Trigram", sub: "Cited PDF jump" },
                   ].map((spec) => (
                     <div key={spec.title} className="space-y-0.5">
                       <p className="text-xs sm:text-sm font-bold text-[var(--foreground)]">{spec.title}</p>
@@ -345,7 +345,7 @@ export default function HomePage() {
                     "React 19",
                     "TypeScript",
                     "Supabase RLS",
-                    "pgvector",
+                    "Postgres FTS + pg_trgm",
                     "Deepgram Nova-3",
                     "Groq LLM",
                   ].map((tech) => (

@@ -205,7 +205,7 @@ export function ConsentRecorder({
           </p>
           <p className="text-[10px] text-[var(--foreground-subtle)]">
             {state === "idle" ? "5-second clip will be encrypted and linked to EMR" :
-             state === "done" ? "Tamper-evident record stored in ABDM-compliant storage" :
+             state === "done" ? "Tamper-evident consent metadata recorded" :
              ""}
           </p>
         </div>

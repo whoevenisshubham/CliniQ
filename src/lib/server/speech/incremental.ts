@@ -62,17 +62,17 @@ export function incrementalExtraction(
 
   const drain = async () => {
     while (pending && !halted) {
-      if (options.finalAfterStop && successful >= 4) {
+      if (options.finalAfterStop && successful >= 2) {
         pending = false;
         return;
       }
-      if (options.finalAfterStop && successful === 1 && !finishing && passes >= MAX_INCREMENTAL_PASSES) {
+      if (options.finalAfterStop && successful === 1 && !finishing) {
         deferredUntilFinish = true;
         emit({ type: "emr_status", state: "waiting_for_finish" });
         return;
       }
       pending = false;
-      if (process.env.LIVE_EMR_INCREMENTAL_DISABLED === "true") return;
+      if (process.env.LIVE_EMR_INCREMENTAL_ENABLED !== "true" || process.env.LIVE_EMR_INCREMENTAL_DISABLED === "true") return;
       if (Date.now() >= deadline) {
         halted = true;
         emit({ type: "emr_status", state: "session_deadline" });
@@ -85,6 +85,37 @@ export function incrementalExtraction(
         return;
       }
       try {
+        const allowance = await admin
+          .from("provider_allowances")
+          .select("enabled,model,ends_at,next_send_at,max_requests,requests,max_output,output_tokens")
+          .eq("authorization_ref", config.authorizationRef)
+          .maybeSingle();
+        const b = allowance.data;
+        if (
+          allowance.error ||
+          !b ||
+          !b.enabled ||
+          b.model !== config.model ||
+          Date.parse(b.ends_at) <= Date.now() ||
+          b.requests >= b.max_requests ||
+          b.max_output - b.output_tokens < 3000
+        ) {
+          halted = true;
+          emit({ type: "emr_status", state: "allowance_unavailable" });
+          return;
+        }
+        const delay = Math.max(0, Date.parse(b.next_send_at) - Date.now());
+        if (delay) {
+          if (Date.now() + delay + 45000 > deadline || Date.parse(b.ends_at) <= Date.now() + delay) {
+            halted = true;
+            emit({ type: "emr_status", state: "session_deadline" });
+            return;
+          }
+          emit({ type: "emr_status", state: "waiting_for_allowed_time", waitMs: delay });
+          pending = true;
+          await wait(delay);
+          continue;
+        }
         thread ??= createThread(client, randomUUID(), cid);
         const tid = await thread;
         if (halted) return;

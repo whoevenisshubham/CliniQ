@@ -26,6 +26,24 @@ export function getActiveWorkspaceIds(principal: Principal): string[] {
     .map((m) => m.workspace_id);
 }
 
+export function resolveActiveWorkspaceId(
+  principal: Principal,
+  requestedWorkspaceId?: string | null
+): string {
+  const activeWorkspaces = getActiveWorkspaceIds(principal);
+  if (requestedWorkspaceId) {
+    if (!activeWorkspaces.includes(requestedWorkspaceId)) {
+      throw new HttpError(403, "FORBIDDEN", "Target workspace is outside your active membership scope.");
+    }
+    return requestedWorkspaceId;
+  }
+  const fallback = activeWorkspaces[0];
+  if (!fallback) {
+    throw new HttpError(403, "WORKSPACE_REQUIRED", "Active workspace required.");
+  }
+  return fallback;
+}
+
 export function parseZod<T>(schema: ZodType<T>, data: unknown): T {
   const res = schema.safeParse(data);
   if (!res.success) {

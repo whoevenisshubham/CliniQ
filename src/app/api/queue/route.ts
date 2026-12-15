@@ -5,6 +5,7 @@ import {
   parseZod,
   requireAuthContext,
   requireRole,
+  resolveActiveWorkspaceId,
   UUID_REGEX,
 } from "@/lib/server/scope";
 import { broadcastQueueChange } from "@/lib/server/realtime/queue-broadcast";
@@ -17,6 +18,7 @@ const QueuePostSchema = z.object({
   priority: z.enum(["normal", "urgent", "emergency"]).default("normal"),
   reason: z.string().trim().max(500).default(""),
   visit_type: z.enum(["walk-in", "appointment", "emergency", "referral"]).default("walk-in"),
+  workspace_id: z.string().regex(UUID_REGEX).optional(),
 });
 
 const FlatOrTypedVitalsSchema = z.record(
@@ -157,11 +159,8 @@ export async function POST(request: Request) {
     const { admin, principal } = await requireAuthContext();
     requireRole(principal, ["receptionist", "doctor", "admin"]);
 
-    const workspaces = getActiveWorkspaceIds(principal);
-    const workspaceId = workspaces[0];
-    if (!workspaceId) throw new HttpError(403, "WORKSPACE_REQUIRED", "Active workspace required.");
-
     const input = parseZod(QueuePostSchema, await readJson(request));
+    const workspaceId = resolveActiveWorkspaceId(principal, input.workspace_id);
 
     // Resolve patient_ref by patients.id or patients.user_id
     let patientRow: { id: string; name: string } | null = null;

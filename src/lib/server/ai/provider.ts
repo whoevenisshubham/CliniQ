@@ -14,7 +14,10 @@ export function classifyProviderFailure(status?: number) {
 
 export function providerConfiguration() {
   return {
-    enabled: !!process.env.GROQ_API_KEY && process.env.AI_FORCE_DISABLED !== "true",
+    enabled:
+      !!process.env.GROQ_API_KEY &&
+      process.env.AI_ENABLED !== "false" &&
+      process.env.AI_FORCE_DISABLED !== "true",
     model: process.env.AI_TEXT_MODEL || HISTORICAL_TEXT_MODEL,
     authorizationRef: process.env.LIVE_AI_AUTHORIZATION_REF || "groq-default",
   };
@@ -33,7 +36,11 @@ export async function executeLive(input: {
   model: string;
 }): Promise<ProviderReply> {
   const c = providerConfiguration();
-  if (!c.enabled || !input.attemptId) {
+  if (
+    !c.enabled ||
+    !input.attemptId ||
+    (process.env.LIVE_AI_AUTHORIZATION_REF && input.authorizationRef !== c.authorizationRef)
+  ) {
     throw new Error("PROVIDER_DISABLED");
   }
   const activeModel = input.model || c.model;

@@ -18,6 +18,11 @@ const stop = new Set(
   )
 );
 
+function supports(claim: string, quote: string) {
+  const q = new Set(tokens(quote));
+  return tokens(claim).filter((t) => !stop.has(t)).every((t) => q.has(t));
+}
+
 function units(s: string) {
   return s
     .split(/(?<=[.!?।])\s+|\r?\n+/u)
@@ -98,6 +103,9 @@ export function normalizeClinicalFacts(
 
   const facts = parsed.data.facts.map((f) => {
     const sources = f.s.map(pick);
+    if (input.newSourceIds && !sources.some((s) => input.newSourceIds!.includes(s.segmentId!))) {
+      throw Error("UNCHANGED_SOURCE_REPEATED");
+    }
     const prior = [
       ...new Map(
         [
@@ -106,6 +114,13 @@ export function normalizeClinicalFacts(
         ].map((s) => [s.segmentId, s])
       ).values(),
     ];
+    if (f.p !== "uncertain" && f.k !== "uncertain") {
+      const sourceText = f.q || sources.map((s) => s.text).join(" ");
+      if (!supports(f.t, sourceText)) throw Error("UNSUPPORTED_PARAPHRASE");
+    }
+    if (f.k === "symptom" && (f.p === "present" || f.p === "absent") && f.q) {
+      if (sourcePolarity(f.t, f.q) !== f.p) throw Error("POLARITY_CONFLICT");
+    }
     return { f, sources, prior };
   });
 
@@ -127,7 +142,18 @@ export function normalizeClinicalFacts(
 
     let medication: Medication | null = null;
     if (f.k === "medicine" || f.k === "prescription") {
-      if (!f.m) continue;
+      if (!f.m) throw Error("MEDICATION_SCHEMA");
+      if (prior.length && !supports(f.m.n, f.q)) throw Error("AMBIGUOUS_MEDICATION_CORRECTION");
+      for (const [key, val] of Object.entries(f.m)) {
+        if (
+          val !== null &&
+          (typeof val !== "string" ||
+            !supports(val, key === "d" ? f.q : f.q + " " + prior.map((s) => s.text).join(" ")) ||
+            (key === "d" && sourcePolarity(val, f.q) !== "present"))
+        ) {
+          throw Error("MEDICATION_FIDELITY");
+        }
+      }
       medication = {
         id,
         name: f.m.n,
@@ -141,7 +167,16 @@ export function normalizeClinicalFacts(
         ),
       };
       validateClinicalSnapshot({ ...emptySnapshot(), medications: [medication] });
-      if (f.k === "prescription" && !noNew && f.p === "present") {
+      if (f.k === "prescription") {
+        if (
+          noNew ||
+          f.p !== "present" ||
+          !sources.every((s) => s.speaker === "clinician") ||
+          !/\b(?:prescribe|prescribed|start|take|begin)\b|दवा शुरू|लेने के लिए|लिख रहा/iu.test(f.q) ||
+          /\b(?:current medication|currently taking|existing|already taking)\b|पहले से/iu.test(f.q)
+        ) {
+          throw Error("NEW_PRESCRIPTION_CONTEXT_REQUIRED");
+        }
         op("medications", [medication]);
         continue;
       }
@@ -171,10 +206,7 @@ export function normalizeClinicalFacts(
 
     const assertion: ClinicalAssertion = {
       id,
-      kind:
-        f.k === "complaint" || f.k === "assessment" || f.k === "prescription" || f.k === "uncertain"
-          ? "uncertain"
-          : f.k,
+      kind: f.k === "complaint" || f.k === "assessment" ? "uncertain" : f.k,
       text: f.t,
       polarity: effectivePolarity,
       source_ids: ids,

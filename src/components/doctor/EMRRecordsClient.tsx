@@ -575,7 +575,7 @@ export function EMRRecordsClient({ user }: EMRRecordsClientProps) {
       <PageHeader
         eyebrow="Electronic Medical Records"
         title="EMR Records"
-        description={`${records.length} longitudinal encounters · ABDM-compliant immutable clinical versions`}
+        description={`${records.length} longitudinal encounters · Immutable clinician-approved versions`}
         actions={
           <Button variant="outline" size="sm" onClick={() => void loadRecords()} className="gap-1.5 h-9 text-xs">
             <RefreshCw className="w-3.5 h-3.5" />

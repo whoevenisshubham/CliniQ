@@ -5,6 +5,7 @@ import {
   parseZod,
   requireAuthContext,
   requireRole,
+  resolveActiveWorkspaceId,
   UUID_REGEX,
 } from "@/lib/server/scope";
 
@@ -20,6 +21,7 @@ const CreatePatientSchema = z.object({
   emergency_contact: z.string().trim().max(120).optional().nullable(),
   address: z.string().trim().max(300).optional().nullable(),
   doctor_id: z.string().regex(UUID_REGEX).optional().nullable(),
+  workspace_id: z.string().regex(UUID_REGEX).optional(),
 });
 
 function computeAge(dob: string | null): number | null {
@@ -143,11 +145,8 @@ export async function POST(request: Request) {
     const { admin, principal } = await requireAuthContext();
     requireRole(principal, ["receptionist", "doctor", "admin"]);
 
-    const workspaces = getActiveWorkspaceIds(principal);
-    const workspaceId = workspaces[0];
-    if (!workspaceId) throw new HttpError(403, "WORKSPACE_REQUIRED", "Active workspace required.");
-
     const input = parseZod(CreatePatientSchema, await readJson(request));
+    const workspaceId = resolveActiveWorkspaceId(principal, input.workspace_id);
 
     // Walk-in registration preserves user_id = NULL and uses UUID PK
     const { data: patient, error: patientError } = await admin
