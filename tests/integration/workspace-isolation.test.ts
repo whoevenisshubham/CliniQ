@@ -16,7 +16,7 @@ const admin = createClient(config.API_URL, config.SERVICE_ROLE_KEY, {
 
 describe("M6.1 atomic consultation RPC & multi-workspace isolation", () => {
   it("rolls back consultation and audit_log when clinical_drafts snapshot invariant fails", async () => {
-    const beforeCount = Number(sql("select count(*) from public.consultations"));
+    const rollbackKey = `rollback-${randomUUID()}`;
     const invalidSnapshot = { chief_complaint: "Missing other 7 required keys" };
 
     const { error } = await admin.rpc("create_consultation_atomic", {
@@ -33,12 +33,14 @@ describe("M6.1 atomic consultation RPC & multi-workspace isolation", () => {
       p_audit_hash: "0".repeat(64),
       p_previous_hash: "0".repeat(64),
       p_started_at: new Date().toISOString(),
-      p_idempotency_key: `rollback-${randomUUID()}`,
+      p_idempotency_key: rollbackKey,
     });
 
     expect(error).not.toBeNull();
-    const afterCount = Number(sql("select count(*) from public.consultations"));
-    expect(afterCount).toBe(beforeCount);
+    const rollbackCount = Number(
+      sql(`select count(*) from public.consultations where idempotency_key = '${rollbackKey}'`)
+    );
+    expect(rollbackCount).toBe(0);
   });
 
   it("is idempotent across duplicate retries with the same idempotency_key", async () => {

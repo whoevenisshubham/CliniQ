@@ -129,4 +129,5 @@ GRANT EXECUTE ON FUNCTION public.create_consultation_atomic(
   uuid, uuid, uuid, text, text, text, uuid, text, jsonb, uuid, text, text, timestamptz, text
 ) TO service_role;
 
+NOTIFY pgrst, 'reload schema';
 COMMIT;
