@@ -84,7 +84,10 @@ export async function speechAvailability(client: SupabaseClient, admin: () => Su
 
   // Honor explicit allowance rows if LIVE_SPEECH_AUTHORIZATION_REF is explicitly set; otherwise
   // allow bounded speech directly for authenticated treating clinicians without 1-shot lockouts.
-  const explicitRef = process.env.LIVE_SPEECH_AUTHORIZATION_REF;
+  const explicitRef =
+    "authorizationRef" in transport && typeof transport.authorizationRef === "string"
+      ? transport.authorizationRef
+      : process.env.LIVE_SPEECH_AUTHORIZATION_REF;
   if (explicitRef) {
     const now = Date.now();
     const allowance = await admin()
