@@ -203,7 +203,7 @@ export function AdminAuditClient({ user }: AdminAuditClientProps) {
                                     animate={{ opacity: 1, height: "auto" }}
                                     className="ml-12 mr-4 mb-2 bg-[var(--surface)] border border-[var(--border)] rounded-lg p-3 space-y-2"
                                 >
-                                    <div className="grid grid-cols-3 gap-3 text-xs">
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                                         <div>
                                             <p className="text-[9px] text-[var(--foreground-subtle)] uppercase">Event ID</p>
                                             <p className="font-mono text-[var(--foreground)]">{entry.id}</p>

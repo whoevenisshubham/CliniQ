@@ -12,6 +12,12 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { DataTable } from "@/components/ui/data-table";
+import { EmptyState, ErrorState, LoadingSkeletonGrid } from "@/components/ui/state-panels";
+import type { ColumnDef } from "@tanstack/react-table";
 import { PatientDigitalTwin } from "@/components/shared/PatientDigitalTwin";
 import { cn, formatDate, getInitials } from "@/lib/utils";
 
@@ -335,6 +341,7 @@ export function PatientsClient({ user }: PatientsClientProps) {
   const [activeFilter, setActiveFilter] = useState<FilterKey>("all");
   const [selectedPatient, setSelectedPatient] = useState<PatientType | null>(null);
   const [sortBy, setSortBy] = useState<"name" | "risk" | "lastVisit">("risk");
+  const [viewMode, setViewMode] = useState<"list" | "table">("table");
 
   const loadPatients = useCallback(async () => {
     setError(null);
@@ -421,6 +428,77 @@ export function PatientsClient({ user }: PatientsClientProps) {
 
   const STATS = useMemo(() => getPatientStats(patients), [patients]);
 
+  const tableColumns = useMemo<ColumnDef<PatientType>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        header: "Patient",
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div className="flex items-center gap-2.5 min-w-[180px]">
+              <div className="w-8 h-8 rounded-xl bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center text-[11px] font-bold shrink-0">
+                {getInitials(p.name)}
+              </div>
+              <div className="min-w-0">
+                <p className="font-semibold text-[var(--foreground)] truncate">{p.name}</p>
+                <p className="text-[11px] font-mono text-[var(--foreground-subtle)]">
+                  {p.age}{p.gender} · {p.blood_group}
+                </p>
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "risk_level",
+        header: "Risk",
+        cell: ({ row }) => {
+          const risk = RISK_CONFIG[row.original.risk_level];
+          return <Badge variant={risk.variant}>{risk.label}</Badge>;
+        },
+      },
+      {
+        id: "conditions",
+        header: "Conditions & Allergies",
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div className="space-y-1 max-w-[240px]">
+              <p className="text-xs text-[var(--foreground-muted)] truncate">
+                {p.chronic_conditions.length > 0 ? p.chronic_conditions.join(", ") : "Routine OPD care"}
+              </p>
+              {p.allergies.length > 0 && (
+                <Badge variant="destructive" className="text-[10px]">
+                  Allergy: {p.allergies.slice(0, 2).join(", ")}
+                </Badge>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "vitals",
+        header: "Latest Vitals",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-[var(--foreground-muted)] tabular-clinical">
+            BP {row.original.vitals.bp} · {row.original.vitals.sugar}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "last_visit",
+        header: "Last Visit",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-[var(--foreground-muted)] tabular-clinical">
+            {formatDate(row.original.last_visit)}
+          </span>
+        ),
+      },
+    ],
+    []
+  );
+
   const filteredPatients = useMemo(() => {
     const list = patients.filter((p) => {
       const matchesSearch =
@@ -451,130 +529,141 @@ export function PatientsClient({ user }: PatientsClientProps) {
   }, [patients, searchQuery, activeFilter, sortBy]);
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--foreground)] flex items-center gap-2">
-            <Users className="w-5 h-5 text-blue-400" />
-            Patient Registry
-          </h1>
-          <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            {patients.length} patients · {patients.filter((p) => p.status === "active").length} active
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={() => void loadPatients()} className="gap-1.5 text-xs">
-            <RefreshCw className="w-3.5 h-3.5" />
-            Refresh
-          </Button>
-          <Link href="/receptionist">
-            <Button size="sm" className="gap-1.5 text-xs">
-              <Plus className="w-3.5 h-3.5" />
-              Check-In Patient
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+      <PageHeader
+        eyebrow="Patient Directory & Digital Twin"
+        title="Patient Registry"
+        description={`${patients.length} clinical records · ${patients.filter((p) => p.status === "active").length} active care relationships`}
+        actions={
+          <>
+            <SegmentedControl
+              size="sm"
+              value={viewMode}
+              onChange={setViewMode}
+              options={[
+                { key: "table", label: "Table View" },
+                { key: "list", label: "Clinical Cards" },
+              ]}
+            />
+            <Button variant="outline" size="sm" onClick={() => void loadPatients()} className="gap-1.5 h-9 text-xs">
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
             </Button>
-          </Link>
-        </div>
-      </div>
+            <Link href="/receptionist">
+              <Button size="sm" className="gap-1.5 h-9 text-xs">
+                <Plus className="w-3.5 h-3.5" />
+                Check-In Patient
+              </Button>
+            </Link>
+          </>
+        }
+      />
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 flex items-center justify-between text-xs text-red-300">
-          <span>{error}</span>
-          <Button size="sm" variant="outline" onClick={() => void loadPatients()}>Retry</Button>
-        </div>
-      )}
+      {error && <ErrorState message={error} onRetry={() => void loadPatients()} />}
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {STATS.map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <motion.div
-              key={stat.label}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05 }}
-            >
-              <Card className="border-[var(--border)]">
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs text-[var(--foreground-subtle)]">{stat.label}</p>
-                      <p className="text-2xl font-bold text-[var(--foreground)] mt-0.5">{stat.value}</p>
-                    </div>
-                    <div className={cn("flex items-center justify-center w-9 h-9 rounded-lg", stat.bg)}>
-                      <Icon className={cn("w-4 h-4", stat.color)} />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          );
-        })}
+        <StatCard
+          index={0}
+          label="Total Patients"
+          value={patients.length}
+          loading={isLoading}
+          icon={Users}
+          tone="primary"
+          sublabel="Workspace registry"
+        />
+        <StatCard
+          index={1}
+          label="High & Critical Risk"
+          value={patients.filter((p) => p.risk_level === "critical" || p.risk_level === "high").length}
+          loading={isLoading}
+          icon={AlertTriangle}
+          tone="critical"
+          sublabel="Priority clinical tracking"
+        />
+        <StatCard
+          index={2}
+          label="Upcoming Appts"
+          value={patients.filter((p) => Boolean(p.upcoming_appointment)).length}
+          loading={isLoading}
+          icon={Calendar}
+          tone="safe"
+          sublabel="Scheduled follow-ups"
+        />
+        <StatCard
+          index={3}
+          label="Active Cases"
+          value={patients.filter((p) => p.status === "active").length}
+          loading={isLoading}
+          icon={Activity}
+          tone="warning"
+          sublabel={`${STATS[3]?.value ?? 0} open relationships`}
+        />
       </div>
 
-      {/* Search & Filters */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--foreground-subtle)]" />
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by name, phone, ABHA ID, or condition..."
-            className="w-full pl-9 pr-4 py-2 text-sm bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:border-blue-500/50 transition-colors"
-          />
-        </div>
-        <div className="flex items-center gap-1.5">
-          {FILTERS.map((f) => (
-            <button
-              key={f.key}
-              onClick={() => setActiveFilter(f.key)}
-              className={cn(
-                "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border",
-                activeFilter === f.key
-                  ? "bg-blue-500/15 border-blue-500/30 text-blue-400"
-                  : "bg-[var(--surface)] border-[var(--border)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
-              )}
+      {/* Filters */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedControl
+          size="sm"
+          value={activeFilter}
+          onChange={setActiveFilter}
+          options={FILTERS.map((f) => ({ key: f.key, label: f.label }))}
+        />
+
+        {viewMode === "list" && (
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+            <div className="relative flex-1 sm:w-64">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--foreground-subtle)]" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search name, ABHA, condition..."
+                className="w-full h-9 pl-8 pr-3 text-xs bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/30"
+              />
+            </div>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              aria-label="Sort patients"
+              className="h-9 px-3 rounded-xl text-xs bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground-muted)] focus:outline-none cursor-pointer"
             >
-              {f.label}
-            </button>
-          ))}
-        </div>
-        <select
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-          className="px-3 py-1.5 rounded-lg text-xs bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground-muted)] focus:outline-none cursor-pointer"
-        >
-          <option value="risk">Sort: Risk Level</option>
-          <option value="name">Sort: Name</option>
-          <option value="lastVisit">Sort: Last Visit</option>
-        </select>
+              <option value="risk">Sort: Risk Level</option>
+              <option value="name">Sort: Name</option>
+              <option value="lastVisit">Sort: Last Visit</option>
+            </select>
+          </div>
+        )}
       </div>
 
-      {/* Patient List */}
-      <div className="space-y-2">
-        {isLoading ? (
-          <div className="flex flex-col items-center justify-center py-16 text-[var(--foreground-subtle)]">
-            <Loader2 className="w-8 h-8 mb-3 animate-spin text-blue-400" />
-            <p className="text-sm">Loading patient registry…</p>
-          </div>
-        ) : filteredPatients.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-[var(--foreground-subtle)]">
-            <Users className="w-10 h-10 mb-3 opacity-30" />
-            <p className="text-sm">No patients match your search</p>
-            <p className="text-xs mt-1">Try adjusting your filters or search query</p>
-          </div>
-        ) : (
-          filteredPatients.map((patient, i) => (
+      {/* Patient Directory Content */}
+      {isLoading ? (
+        <LoadingSkeletonGrid cards={0} rows={5} />
+      ) : filteredPatients.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="No patients match your criteria"
+          description="Adjust risk filters or register a walk-in patient from Front Desk."
+        />
+      ) : viewMode === "table" ? (
+        <DataTable
+          columns={tableColumns}
+          data={filteredPatients}
+          searchPlaceholder="Filter patients by name, condition, ABHA..."
+          onRowClick={(p) => setSelectedPatient(p)}
+          pageSize={8}
+        />
+      ) : (
+        <div className="space-y-2">
+          {filteredPatients.map((patient, i) => (
             <PatientRow
               key={patient.id}
               patient={patient}
               index={i}
               onClick={() => setSelectedPatient(patient)}
             />
-          ))
-        )}
-      </div>
+          ))}
+        </div>
+      )}
 
       {/* Patient Detail Drawer */}
       <AnimatePresence>

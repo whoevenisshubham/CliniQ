@@ -25,6 +25,8 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { ClinicalChartTooltip } from "@/components/ui/chart-tooltip";
 import { FlashbackCard, type FlashbackVisit } from "@/components/doctor/FlashbackCard";
 import { FamilyHealthGraph } from "@/components/doctor/FamilyHealthGraph";
 import { cn } from "@/lib/utils";
@@ -218,26 +220,21 @@ export function PatientDigitalTwin({
             </Badge>
           </CardTitle>
 
-          <div className="flex items-center gap-1.5">
-            {(["timeline", "vitals", "family"] as const).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setActiveTab(tab)}
-                className={cn(
-                  "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors border",
-                  activeTab === tab
-                    ? "bg-blue-500/15 border-blue-500/40 text-blue-300"
-                    : "bg-[var(--surface)] border-[var(--border)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
-                )}
-              >
-                {tab === "timeline" ? "Timeline" : tab === "vitals" ? "Vitals & Labs" : "Hereditary Tree"}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              size="sm"
+              value={activeTab}
+              onChange={setActiveTab}
+              options={[
+                { key: "timeline", label: "Timeline" },
+                { key: "vitals", label: "Vitals & Labs" },
+                { key: "family", label: "Hereditary Tree" },
+              ]}
+            />
             <Button
               type="button"
               size="icon-sm"
-              variant="ghost"
+              variant="outline"
               onClick={() => void loadTwin()}
               title="Refresh Digital Twin"
             >
@@ -361,13 +358,7 @@ export function PatientDigitalTwin({
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
                     <XAxis dataKey="date" tick={{ fontSize: 10 }} stroke="#94a3b8" />
                     <YAxis tick={{ fontSize: 10 }} stroke="#94a3b8" />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "var(--card)",
-                        borderColor: "var(--border)",
-                        fontSize: "11px",
-                      }}
-                    />
+                    <Tooltip content={<ClinicalChartTooltip />} />
                     <Legend wrapperStyle={{ fontSize: "11px" }} />
                     <Line type="monotone" dataKey="bp_systolic" name="BP Systolic (mmHg)" stroke="#ef4444" strokeWidth={2} connectNulls dot={{ r: 3 }} />
                     <Line type="monotone" dataKey="bp_diastolic" name="BP Diastolic (mmHg)" stroke="#f97316" strokeWidth={2} connectNulls dot={{ r: 3 }} />

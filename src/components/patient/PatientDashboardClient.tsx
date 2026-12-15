@@ -10,6 +10,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { EmptyState, ErrorState, LoadingSkeletonGrid } from "@/components/ui/state-panels";
 import { PatientDigitalTwin } from "@/components/shared/PatientDigitalTwin";
 import Link from "next/link";
 
@@ -127,73 +130,78 @@ export function PatientDashboardClient({ user }: PatientDashboardClientProps) {
   }, [loadData]);
 
   return (
-    <div className="p-6 space-y-6 max-w-4xl mx-auto">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--foreground)]">
-            Welcome, {user.name.split(" ")[0]}
-          </h1>
-          <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            Your health summary, approved records, and medication continuity
-          </p>
-        </div>
-        <Button variant="ghost" size="sm" onClick={() => void loadData()} className="gap-1.5 text-xs">
-          <RefreshCw className="w-3.5 h-3.5" />
-          Refresh
-        </Button>
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-6xl mx-auto">
+      <PageHeader
+        eyebrow="Patient Health Portal"
+        title={`Welcome, ${user.name.split(" ")[0]}`}
+        description="Your longitudinal health twin, approved visit records, and medication continuity"
+        actions={
+          <>
+            <Link href="/patient/chat">
+              <Button size="sm" className="gap-1.5 h-9 text-xs">
+                <MessageSquare className="w-3.5 h-3.5" />
+                Ask AI Health Assistant
+              </Button>
+            </Link>
+            <Button variant="outline" size="sm" onClick={() => void loadData()} className="gap-1.5 h-9 text-xs">
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
+            </Button>
+          </>
+        }
+      />
+
+      {error && <ErrorState message={error} onRetry={() => void loadData()} />}
+
+      {/* Patient KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <StatCard
+          index={0}
+          label="Medication Adherence"
+          value={adherenceScore !== null ? `${adherenceScore}%` : "—"}
+          loading={isLoading}
+          icon={TrendingUp}
+          tone="safe"
+          sublabel="Live continuity streak"
+        />
+        <StatCard
+          index={1}
+          label="Approved Visits"
+          value={visits.length}
+          loading={isLoading}
+          icon={FileText}
+          tone="primary"
+          sublabel={visits[0]?.date ? `Last visit ${visits[0].date}` : "No visits yet"}
+        />
+        <StatCard
+          index={2}
+          label="Active Medications"
+          value={meds.length}
+          loading={isLoading}
+          icon={Pill}
+          tone="info"
+          sublabel="Synced prescriptions"
+        />
       </div>
-
-      {error && (
-        <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 flex items-center justify-between text-xs text-red-300">
-          <span>{error}</span>
-          <Button size="sm" variant="outline" onClick={() => void loadData()}>Retry</Button>
-        </div>
-      )}
-
-      {/* Continuity & Adherence Card */}
-      <Card className="border-blue-500/30 bg-gradient-to-br from-blue-500/10 to-transparent">
-        <CardContent className="p-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs text-[var(--foreground-subtle)]">Medication Adherence</p>
-              <p className="text-4xl font-bold text-blue-400 mt-1">
-                {isLoading ? "—" : adherenceScore !== null ? `${adherenceScore}%` : "—"}
-              </p>
-              <p className="text-xs text-[var(--foreground-muted)] mt-1">
-                {visits.length} approved visit{visits.length === 1 ? "" : "s"} · {meds.length} active medication{meds.length === 1 ? "" : "s"}
-              </p>
-            </div>
-            <div className="text-right">
-              <div className="flex items-center gap-1.5 text-xs text-green-400 justify-end">
-                <TrendingUp className="w-3.5 h-3.5" />
-                Live Continuity Sync
-              </div>
-              <p className="text-[10px] text-[var(--foreground-subtle)] mt-1">
-                {visits[0]?.date ? `Last visit ${visits[0].date}` : "No visits yet"}
-              </p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Recent consultations */}
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <FileText className="w-4 h-4 text-blue-400" />
+              <FileText className="w-4 h-4 text-[var(--primary)]" />
               Recent Consultations
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
             {isLoading ? (
-              <div className="py-8 flex items-center justify-center text-xs text-[var(--foreground-subtle)] gap-2">
-                <Loader2 className="w-4 h-4 animate-spin" /> Loading consultations...
-              </div>
+              <LoadingSkeletonGrid cards={0} rows={3} />
             ) : visits.length === 0 ? (
-              <p className="text-xs text-[var(--foreground-subtle)] py-6 text-center">
-                No completed consultations recorded yet.
-              </p>
+              <EmptyState
+                icon={FileText}
+                title="No completed consultations yet"
+                description="Approved visit summaries appear here automatically after clinician sign-off."
+              />
             ) : (
               visits.map((c, i) => (
                 <Link key={c.id} href={`/consultations?id=${encodeURIComponent(c.id)}`}>
@@ -201,14 +209,14 @@ export function PatientDashboardClient({ user }: PatientDashboardClientProps) {
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: i * 0.05 }}
-                    className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[var(--surface-elevated)] transition-colors cursor-pointer group"
+                    className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-[var(--surface-elevated)] transition-colors cursor-pointer group"
                   >
-                    <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
-                      <HeartPulse className="w-3.5 h-3.5 text-blue-400" />
+                    <div className="w-8 h-8 rounded-xl bg-[var(--primary-soft)] flex items-center justify-center shrink-0">
+                      <HeartPulse className="w-3.5 h-3.5 text-[var(--primary)]" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-[var(--foreground)] truncate">{c.diagnosis}</p>
-                      <p className="text-[10px] text-[var(--foreground-subtle)]">{c.doctor} · {c.date}</p>
+                      <p className="text-xs font-semibold text-[var(--foreground)] truncate">{c.diagnosis}</p>
+                      <p className="text-[11px] text-[var(--foreground-subtle)]">{c.doctor} · {c.date}</p>
                     </div>
                     <ChevronRight className="w-3.5 h-3.5 text-[var(--foreground-subtle)] opacity-0 group-hover:opacity-100 transition-opacity" />
                   </motion.div>
@@ -227,33 +235,33 @@ export function PatientDashboardClient({ user }: PatientDashboardClientProps) {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Pill className="w-4 h-4 text-green-400" />
+              <Pill className="w-4 h-4 text-[var(--safe)]" />
               Active Medications
-              <Badge variant="secondary" className="ml-auto text-[9px]">{meds.length} active</Badge>
+              <Badge variant="secondary" className="ml-auto text-[10px]">{meds.length} active</Badge>
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             {isLoading ? (
-              <div className="py-8 flex items-center justify-center text-xs text-[var(--foreground-subtle)] gap-2">
-                <Loader2 className="w-4 h-4 animate-spin" /> Loading medications...
-              </div>
+              <LoadingSkeletonGrid cards={0} rows={3} />
             ) : meds.length === 0 ? (
-              <p className="text-xs text-[var(--foreground-subtle)] py-6 text-center">
-                No active prescriptions found.
-              </p>
+              <EmptyState
+                icon={Pill}
+                title="No active prescriptions"
+                description="Current prescriptions and refill schedules will show up here."
+              />
             ) : (
               meds.map((med, i) => (
                 <div key={i} className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <p className="text-xs font-medium text-[var(--foreground)]">{med.name}</p>
-                    <span className="text-[10px] text-[var(--foreground-subtle)]">{med.adherence}%</span>
+                    <p className="text-xs font-semibold text-[var(--foreground)]">{med.name}</p>
+                    <span className="text-[11px] font-mono tabular-clinical text-[var(--foreground-subtle)]">{med.adherence}%</span>
                   </div>
                   <Progress
                     value={med.adherence}
-                    className="h-1"
-                    indicatorClassName={med.adherence >= 90 ? "bg-green-500" : "bg-amber-500"}
+                    className="h-1.5"
+                    indicatorClassName={med.adherence >= 90 ? "bg-[var(--safe)]" : "bg-[var(--warning)]"}
                   />
-                  <p className="text-[10px] text-[var(--foreground-subtle)]">{med.frequency}</p>
+                  <p className="text-[11px] text-[var(--foreground-subtle)]">{med.frequency}</p>
                 </div>
               ))
             )}
@@ -264,23 +272,23 @@ export function PatientDashboardClient({ user }: PatientDashboardClientProps) {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Star className="w-4 h-4 text-amber-400" />
+              <Star className="w-4 h-4 text-[var(--warning)]" />
               Quick Actions
             </CardTitle>
           </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-2">
+          <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {[
-              { label: "AI Health Assistant", icon: MessageSquare, href: "/patient/chat", color: "text-blue-400 bg-blue-500/10" },
-              { label: "Appointments & Queue", icon: Calendar, href: "/patient/appointments", color: "text-green-400 bg-green-500/10" },
-              { label: "My Reports & Docs", icon: FileText, href: "/patient/reports", color: "text-purple-400 bg-purple-500/10" },
-              { label: "Rx & Jan Aushadhi", icon: Shield, href: "/patient/prescriptions", color: "text-amber-400 bg-amber-500/10" },
+              { label: "AI Health Assistant", icon: MessageSquare, href: "/patient/chat", tone: "text-[var(--primary)] bg-[var(--primary-soft)]" },
+              { label: "Appointments & Queue", icon: Calendar, href: "/patient/appointments", tone: "text-[var(--safe)] bg-[var(--safe-bg)]" },
+              { label: "My Reports & Docs", icon: FileText, href: "/patient/reports", tone: "text-violet-600 dark:text-violet-300 bg-violet-500/10" },
+              { label: "Rx & Jan Aushadhi", icon: Shield, href: "/patient/prescriptions", tone: "text-[var(--warning)] bg-[var(--warning-bg)]" },
             ].map((action) => {
               const Icon = action.icon;
               return (
                 <Link key={action.label} href={action.href}>
-                  <div className="flex items-center gap-2 p-3 rounded-lg border border-[var(--border)] hover:border-[var(--border)]/80 transition-colors cursor-pointer">
-                    <div className={`flex items-center justify-center w-7 h-7 rounded-md ${action.color}`}>
-                      <Icon className="w-3.5 h-3.5" />
+                  <div className="flex items-center gap-2.5 p-3 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)]/45 hover:bg-[var(--surface-elevated)] transition-all cursor-pointer">
+                    <div className={`flex items-center justify-center w-8 h-8 rounded-lg ${action.tone}`}>
+                      <Icon className="w-4 h-4" />
                     </div>
                     <span className="text-xs font-medium text-[var(--foreground)]">{action.label}</span>
                   </div>
@@ -305,9 +313,9 @@ export function PatientDashboardClient({ user }: PatientDashboardClientProps) {
               </p>
             ) : (
               meds.slice(0, 4).map((m, i) => (
-                <div key={i} className="flex items-center justify-between text-xs p-2 rounded-lg bg-[var(--surface)] border border-[var(--border-subtle)]">
+                <div key={i} className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-[var(--background)] border border-[var(--border-subtle)]">
                   <span className="text-[var(--foreground)] font-medium">{m.name}</span>
-                  <span className="text-[10px] text-[var(--foreground-subtle)]">{m.frequency}</span>
+                  <span className="text-[11px] font-mono text-[var(--foreground-subtle)]">{m.frequency}</span>
                 </div>
               ))
             )}

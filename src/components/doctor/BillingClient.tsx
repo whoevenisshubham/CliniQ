@@ -12,6 +12,10 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { EmptyState, ErrorState, LoadingSkeletonGrid } from "@/components/ui/state-panels";
 import { cn, formatDate } from "@/lib/utils";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -442,100 +446,72 @@ export function BillingClient({ user }: BillingClientProps) {
   const stats = getStats(bills);
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--foreground)] flex items-center gap-2">
-            <CreditCard className="w-5 h-5 text-amber-400" />
-            Billing &amp; Invoices
-          </h1>
-          <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            {bills.length} invoices · Auto-generated from consultations
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={() => void loadBills()} className="gap-1.5 text-xs">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+      <PageHeader
+        eyebrow="OPD Revenue & Jan Aushadhi Ledger"
+        title="Billing & Invoices"
+        description={`${bills.length} clinical invoices · Automatically itemized from consultation drafts`}
+        actions={
+          <Button variant="outline" size="sm" onClick={() => void loadBills()} className="gap-1.5 h-9 text-xs">
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
           </Button>
-        </div>
-      </div>
+        }
+      />
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 flex items-center justify-between text-xs text-red-300">
-          <span>{error}</span>
-          <Button size="sm" variant="outline" onClick={() => void loadBills()}>Retry</Button>
-        </div>
-      )}
+      {error && <ErrorState message={error} onRetry={() => void loadBills()} />}
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {stats.map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <motion.div key={stat.label} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-              <Card className="border-[var(--border)]">
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs text-[var(--foreground-subtle)]">{stat.label}</p>
-                      <p className="text-lg font-bold text-[var(--foreground)] mt-0.5">{stat.value}</p>
-                    </div>
-                    <div className={cn("flex items-center justify-center w-9 h-9 rounded-lg", stat.bg)}>
-                      <Icon className={cn("w-4 h-4", stat.color)} />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          );
-        })}
+        {stats.map((stat, i) => (
+          <StatCard
+            key={stat.label}
+            index={i}
+            label={stat.label}
+            value={stat.value}
+            loading={isLoading}
+            icon={stat.icon}
+            tone={i === 0 ? "safe" : i === 1 ? "primary" : i === 2 ? "warning" : "violet"}
+            sublabel="Workspace INR ledger"
+          />
+        ))}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Main billing list */}
         <div className="lg:col-span-2 space-y-4">
-          {/* Search & Filters */}
-          <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex-1 min-w-[200px]">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--foreground-subtle)]" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--foreground-subtle)]" />
               <input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by patient, receipt #, or insurance..."
-                className="w-full pl-9 pr-4 py-2 text-sm bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:border-blue-500/50 transition-colors"
+                className="w-full h-9 pl-8 pr-3 text-xs bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/30"
               />
             </div>
-            <div className="flex items-center gap-1.5">
-              {(["all", "paid", "pending", "insurance-pending"] as const).map((status) => (
-                <button
-                  key={status}
-                  onClick={() => setStatusFilter(status)}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border",
-                    statusFilter === status
-                      ? "bg-blue-500/15 border-blue-500/30 text-blue-400"
-                      : "bg-[var(--surface)] border-[var(--border)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
-                  )}
-                >
-                  {status === "all" ? "All" : status === "insurance-pending" ? "Insurance" : status.charAt(0).toUpperCase() + status.slice(1)}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              size="sm"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { key: "all", label: "All" },
+                { key: "paid", label: "Paid" },
+                { key: "pending", label: "Pending" },
+                { key: "insurance-pending", label: "Insurance" },
+              ]}
+            />
           </div>
 
-          {/* Billing List */}
           <div className="space-y-2">
             {isLoading ? (
-              <div className="flex items-center justify-center py-16 text-xs text-[var(--foreground-subtle)] gap-2">
-                <Loader2 className="w-4 h-4 animate-spin" /> Loading invoices...
-              </div>
+              <LoadingSkeletonGrid cards={0} rows={4} />
             ) : filteredBills.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16 text-[var(--foreground-subtle)]">
-                <CreditCard className="w-10 h-10 mb-3 opacity-30" />
-                <p className="text-sm">No invoices match your search</p>
-              </div>
+              <EmptyState
+                icon={CreditCard}
+                title="No invoices match your search"
+                description="Finalized consultation drafts generate itemized billing records here."
+              />
             ) : (
               filteredBills.map((bill, i) => (
                 <BillingRow

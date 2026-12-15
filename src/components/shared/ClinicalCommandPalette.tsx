@@ -187,29 +187,21 @@ export function ClinicalCommandPalette({ role }: ClinicalCommandPaletteProps) {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="fixed bottom-4 right-4 z-30 hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--border)] bg-[var(--card)]/90 backdrop-blur text-xs text-[var(--foreground-muted)] hover:text-[var(--foreground)] shadow-lg transition-colors"
-        title="Open Clinical Command Palette (Ctrl+K / Cmd+K)"
-      >
-        <Command className="w-3.5 h-3.5 text-blue-400" />
-        <span>Quick Search</span>
-        <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)]">
-          ⌘K
-        </kbd>
-      </button>
-
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/60 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4 bg-black/55 backdrop-blur-xs"
           onClick={(e) => {
             if (e.target === e.currentTarget) setOpen(false);
           }}
         >
-          <div className="w-full max-w-xl rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl overflow-hidden">
-            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-[var(--border)]">
-              <Search className="w-4 h-4 text-blue-400 shrink-0" />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Clinical command palette"
+            className="w-full max-w-xl rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-lg)] overflow-hidden animate-fade-up"
+          >
+            <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-[var(--border)] bg-[var(--background-secondary)]/50">
+              <Search className="w-4 h-4 text-[var(--primary)] shrink-0" />
               <input
                 autoFocus
                 value={query}
@@ -217,11 +209,12 @@ export function ClinicalCommandPalette({ role }: ClinicalCommandPaletteProps) {
                 placeholder="Search patients, routes, ICD-10 codes, or Jan Aushadhi generics..."
                 className="flex-1 bg-transparent text-sm outline-none text-[var(--foreground)] placeholder:text-[var(--foreground-subtle)]"
               />
-              {isSearching && <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />}
+              {isSearching && <Loader2 className="w-4 h-4 text-[var(--primary)] animate-spin" />}
               <button
                 type="button"
+                aria-label="Close command palette"
                 onClick={() => setOpen(false)}
-                className="text-[var(--foreground-subtle)] hover:text-[var(--foreground)]"
+                className="p-1 rounded-lg text-[var(--foreground-subtle)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]"
               >
                 <X className="w-4 h-4" />
               </button>

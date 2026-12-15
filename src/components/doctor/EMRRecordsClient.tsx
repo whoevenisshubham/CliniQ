@@ -12,6 +12,10 @@ import { PrescriptionStudioModal } from "@/components/consultation/PrescriptionS
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { EmptyState, ErrorState, LoadingSkeletonGrid } from "@/components/ui/state-panels";
 import { cn, formatDate, getInitials } from "@/lib/utils";
 
 interface EMRRecord {
@@ -567,102 +571,108 @@ export function EMRRecordsClient({ user }: EMRRecordsClientProps) {
   }, [records, searchQuery, statusFilter, typeFilter]);
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--foreground)] flex items-center gap-2">
-            <ClipboardList className="w-5 h-5 text-blue-400" />
-            EMR Records
-          </h1>
-          <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            {records.length} records · ABDM-compliant electronic medical records
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={() => void loadRecords()} className="gap-1.5 text-xs">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+      <PageHeader
+        eyebrow="Electronic Medical Records"
+        title="EMR Records"
+        description={`${records.length} longitudinal encounters · ABDM-compliant immutable clinical versions`}
+        actions={
+          <Button variant="outline" size="sm" onClick={() => void loadRecords()} className="gap-1.5 h-9 text-xs">
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
           </Button>
-        </div>
-      </div>
+        }
+      />
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 flex items-center justify-between text-xs text-red-300">
-          <span>{error}</span>
-          <Button size="sm" variant="outline" onClick={() => void loadRecords()}>Retry</Button>
-        </div>
-      )}
+      {error && <ErrorState message={error} onRetry={() => void loadRecords()} />}
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {STATS.map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <motion.div key={stat.label} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-              <Card className="border-[var(--border)]">
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs text-[var(--foreground-subtle)]">{stat.label}</p>
-                      <p className="text-2xl font-bold text-[var(--foreground)] mt-0.5">{stat.value}</p>
-                    </div>
-                    <div className={cn("flex items-center justify-center w-9 h-9 rounded-lg", stat.bg)}>
-                      <Icon className={cn("w-4 h-4", stat.color)} />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          );
-        })}
+        <StatCard
+          index={0}
+          label="Total Records"
+          value={records.length}
+          loading={isLoading}
+          icon={ClipboardList}
+          tone="primary"
+          sublabel={STATS[0]?.label}
+        />
+        <StatCard
+          index={1}
+          label="This Week"
+          value={Number(STATS[1]?.value ?? 0)}
+          loading={isLoading}
+          icon={Calendar}
+          tone="safe"
+          sublabel="Recent 7 days"
+        />
+        <StatCard
+          index={2}
+          label="Pending Review"
+          value={Number(STATS[2]?.value ?? 0)}
+          loading={isLoading}
+          icon={Clock}
+          tone="warning"
+          sublabel="Draft / active"
+        />
+        <StatCard
+          index={3}
+          label="ICD Codes Mapped"
+          value={Number(STATS[3]?.value ?? 0)}
+          loading={isLoading}
+          icon={Activity}
+          tone="violet"
+          sublabel="Standardized diagnoses"
+        />
       </div>
 
       {/* Search & Filters */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--foreground-subtle)]" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[220px] max-w-md">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--foreground-subtle)]" />
           <input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by patient, complaint, diagnosis, or ICD code..."
-            className="w-full pl-9 pr-4 py-2 text-sm bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:border-blue-500/50 transition-colors"
+            className="w-full h-9 pl-8 pr-3 text-xs bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/30"
           />
         </div>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-          className="px-3 py-2 rounded-lg text-xs bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground-muted)] focus:outline-none cursor-pointer"
-        >
-          <option value="all">All Status</option>
-          <option value="completed">Completed</option>
-          <option value="in-review">In Review</option>
-          <option value="draft">Draft</option>
-        </select>
-        <select
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value as typeof typeFilter)}
-          className="px-3 py-2 rounded-lg text-xs bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground-muted)] focus:outline-none cursor-pointer"
-        >
-          <option value="all">All Types</option>
-          <option value="general">General</option>
-          <option value="followup">Follow-up</option>
-          <option value="emergency">Emergency</option>
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedControl
+            size="sm"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={[
+              { key: "all", label: "All Status" },
+              { key: "completed", label: "Completed" },
+              { key: "in-review", label: "In Review" },
+              { key: "draft", label: "Draft" },
+            ]}
+          />
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as typeof typeFilter)}
+            aria-label="Filter by visit type"
+            className="h-9 px-3 rounded-xl text-xs bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground-muted)] focus:outline-none cursor-pointer"
+          >
+            <option value="all">All Types</option>
+            <option value="general">General</option>
+            <option value="followup">Follow-up</option>
+            <option value="emergency">Emergency</option>
+          </select>
+        </div>
       </div>
 
       {/* Records List */}
       <div className="space-y-2">
         {isLoading ? (
-          <div className="flex items-center justify-center py-16 text-xs text-[var(--foreground-subtle)] gap-2">
-            <Loader2 className="w-4 h-4 animate-spin" /> Loading EMR records...
-          </div>
+          <LoadingSkeletonGrid cards={0} rows={5} />
         ) : filteredRecords.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-[var(--foreground-subtle)]">
-            <ClipboardList className="w-10 h-10 mb-3 opacity-30" />
-            <p className="text-sm">No records match your search</p>
-            <p className="text-xs mt-1">Try adjusting your filters</p>
-          </div>
+          <EmptyState
+            icon={ClipboardList}
+            title="No EMR records match your search"
+            description="Try clearing the status or type filter."
+          />
         ) : (
           filteredRecords.map((record, i) => (
             <EMRRow

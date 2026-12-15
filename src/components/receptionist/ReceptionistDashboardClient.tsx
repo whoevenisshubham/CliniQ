@@ -11,6 +11,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useClinicRealtime } from "@/hooks/useClinicRealtime";
 import { getInitials } from "@/lib/utils";
 
@@ -249,48 +252,29 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
     const completedCount = queue.filter(q => q.status === "completed").length;
 
     return (
-        <div className="p-6 space-y-6 max-w-6xl mx-auto">
-            {/* Header */}
-            <div className="flex items-start justify-between">
-                <div>
-                    <h1 className="text-xl font-bold text-[var(--foreground)]">Front Desk</h1>
-                    <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-                        Patient registration, queue management & vitals
-                    </p>
-                </div>
-                <div className="flex gap-2">
-                    <Button size="sm" className="gap-1.5" onClick={() => setShowQueueForm(true)}>
-                        <Plus className="w-3.5 h-3.5" /> Add to Queue
-                    </Button>
-                    <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setActiveTab("register")}>
-                        <UserPlus className="w-3.5 h-3.5" /> Register Patient
-                    </Button>
-                </div>
-            </div>
+        <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+            <PageHeader
+                eyebrow="OPD Intake & Triage Dispatch"
+                title="Front Desk Command Center"
+                description="Live walk-in registration, baseline vitals intake, and zero-refresh doctor queue synchronization"
+                actions={
+                    <>
+                        <Button size="sm" className="gap-1.5 h-9" onClick={() => setShowQueueForm(true)}>
+                            <Plus className="w-3.5 h-3.5" /> Add to Queue
+                        </Button>
+                        <Button size="sm" variant="outline" className="gap-1.5 h-9" onClick={() => setActiveTab("register")}>
+                            <UserPlus className="w-3.5 h-3.5" /> Register Patient
+                        </Button>
+                    </>
+                }
+            />
 
             {/* Stats */}
-            <div className="grid grid-cols-4 gap-3">
-                {[
-                    { label: "Total Today", value: queue.length.toString(), color: "text-blue-400", bg: "bg-blue-500/10", icon: ClipboardList },
-                    { label: "Waiting", value: waitingCount.toString(), color: "text-amber-400", bg: "bg-amber-500/10", icon: Clock },
-                    { label: "In Consultation", value: inConsultCount.toString(), color: "text-green-400", bg: "bg-green-500/10", icon: Activity },
-                    { label: "Completed", value: completedCount.toString(), color: "text-purple-400", bg: "bg-purple-500/10", icon: Check },
-                ].map((stat) => {
-                    const Icon = stat.icon;
-                    return (
-                        <Card key={stat.label}>
-                            <CardContent className="p-3 flex items-center gap-3">
-                                <div className={`w-9 h-9 rounded-lg ${stat.bg} flex items-center justify-center shrink-0`}>
-                                    <Icon className={`w-4 h-4 ${stat.color}`} />
-                                </div>
-                                <div>
-                                    <p className="text-[10px] text-[var(--foreground-subtle)]">{stat.label}</p>
-                                    <p className={`text-lg font-bold ${stat.color}`}>{stat.value}</p>
-                                </div>
-                            </CardContent>
-                        </Card>
-                    );
-                })}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <StatCard index={0} label="Total Today" value={queue.length} icon={ClipboardList} tone="primary" sublabel="Checked in" />
+                <StatCard index={1} label="Waiting" value={waitingCount} icon={Clock} tone="warning" sublabel="Awaiting clinician" />
+                <StatCard index={2} label="In Consultation" value={inConsultCount} icon={Activity} tone="safe" sublabel="Active rooms" />
+                <StatCard index={3} label="Completed" value={completedCount} icon={Check} tone="violet" sublabel="Discharged today" />
             </div>
 
             {/* Patient Search */}
@@ -339,27 +323,14 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
             </Card>
 
             {/* Tabs */}
-            <div className="flex bg-[var(--surface)] rounded-lg p-0.5 border border-[var(--border)] w-fit">
-                {[
-                    { key: "queue", label: `Patient Queue (${waitingCount})`, icon: ClipboardList },
+            <SegmentedControl
+                value={activeTab === "vitals" ? "queue" : activeTab}
+                onChange={(val) => setActiveTab(val as "queue" | "register")}
+                options={[
+                    { key: "queue", label: "Patient Queue", count: waitingCount, icon: ClipboardList },
                     { key: "register", label: "Register New Patient", icon: UserPlus },
-                ].map((tab) => {
-                    const Icon = tab.icon;
-                    return (
-                        <button
-                            key={tab.key}
-                            onClick={() => setActiveTab(tab.key as "queue" | "register")}
-                            className={`flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium transition-all ${activeTab === tab.key
-                                    ? "bg-blue-600 text-white shadow"
-                                    : "text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
-                                }`}
-                        >
-                            <Icon className="w-3.5 h-3.5" />
-                            {tab.label}
-                        </button>
-                    );
-                })}
-            </div>
+                ]}
+            />
 
             {/* Add to Queue Form */}
             <AnimatePresence>
@@ -373,7 +344,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                                 </CardTitle>
                             </CardHeader>
                             <CardContent>
-                                <div className="grid grid-cols-4 gap-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                                     <div>
                                         <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">Patient Name</label>
                                         <input value={queueForm.patient_name} onChange={(e) => setQueueForm({ ...queueForm, patient_name: e.target.value })} placeholder="Patient name" className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50" />
@@ -420,8 +391,9 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
             {/* Queue Tab */}
             {activeTab === "queue" && (
                 <Card>
-                    <CardContent className="p-0">
-                        <div className="grid grid-cols-[60px_1fr_1fr_100px_100px_100px_80px] gap-2 px-4 py-2.5 border-b border-[var(--border)] text-[9px] text-[var(--foreground-subtle)] uppercase tracking-wider font-semibold">
+                    <CardContent className="p-0 overflow-x-auto">
+                        <div className="min-w-[680px]">
+                        <div className="grid grid-cols-[60px_1fr_1fr_100px_115px_90px_80px] gap-2 px-4 py-3 border-b border-[var(--border)] bg-[var(--background-secondary)]/65 text-[10px] text-[var(--foreground-subtle)] uppercase tracking-wider font-semibold">
                             <span>#</span>
                             <span>Patient</span>
                             <span>Doctor</span>
@@ -448,7 +420,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                                         initial={{ opacity: 0 }}
                                         animate={{ opacity: 1 }}
                                         transition={{ delay: i * 0.03 }}
-                                        className="grid grid-cols-[60px_1fr_1fr_100px_100px_100px_80px] gap-2 px-4 py-3 border-b border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] transition-colors items-center"
+                                        className="grid grid-cols-[60px_1fr_1fr_100px_115px_90px_80px] gap-2 px-4 py-3 border-b border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] transition-colors items-center"
                                     >
                                         <span className="text-lg font-bold text-[var(--foreground)]">{entry.queue_number}</span>
                                         <div className="flex items-center gap-2 min-w-0">
@@ -489,6 +461,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                                 );
                             })
                         )}
+                        </div>
                     </CardContent>
                 </Card>
             )}
@@ -502,7 +475,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
-                        <div className="grid grid-cols-3 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                             <div>
                                 <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">Full Name *</label>
                                 <input value={regForm.name} onChange={(e) => setRegForm({ ...regForm, name: e.target.value })} placeholder="Patient's full name" className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50" />
@@ -534,7 +507,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                                 <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">ABHA ID</label>
                                 <input value={regForm.abha_id} onChange={(e) => setRegForm({ ...regForm, abha_id: e.target.value })} placeholder="14-digit ABHA" className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50" />
                             </div>
-                            <div className="col-span-3 grid grid-cols-3 gap-4">
+                            <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-1 sm:grid-cols-3 gap-4">
                                 <div>
                                     <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">Allergies (comma-separated)</label>
                                     <input value={regForm.allergies} onChange={(e) => setRegForm({ ...regForm, allergies: e.target.value })} placeholder="Penicillin, Sulfa" className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50" />
@@ -571,7 +544,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
-                        <div className="grid grid-cols-4 gap-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                             {[
                                 { key: "bp_systolic", label: "BP Systolic", unit: "mmHg", icon: Activity, placeholder: "120" },
                                 { key: "bp_diastolic", label: "BP Diastolic", unit: "mmHg", icon: Activity, placeholder: "80" },

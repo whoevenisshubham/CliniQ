@@ -13,6 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { LiveTranscriptPanel } from "./LiveTranscriptPanel";
 import { DrugCostPanel } from "./DrugCostPanel";
 import { LiveBillingPanel } from "./LiveBillingPanel";
@@ -1256,6 +1257,7 @@ export function ActiveConsultationClient({
   const [draftRevision, setDraftRevision] = useState<number>(0);
   const [diffDrawerOpen, setDiffDrawerOpen] = useState<boolean>(false);
   const [studioOpen, setStudioOpen] = useState<boolean>(false);
+  const [mobileZone, setMobileZone] = useState<"transcript" | "emr" | "copilot">("emr");
 
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved">("idle");
@@ -1905,16 +1907,16 @@ export function ActiveConsultationClient({
       />
 
       {/* ─── Top bar ────────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-[var(--border)] bg-[var(--background-secondary)] shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-500/10">
-            <Stethoscope className="w-4 h-4 text-blue-400" />
+      <div className="surface-glass flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-[var(--border)] shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-[var(--primary-soft)] border border-[var(--primary)]/20 shrink-0">
+            <Stethoscope className="w-4 h-4 text-[var(--primary)]" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold text-[var(--foreground)]">{patientName}</h1>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-sm font-bold tracking-tight text-[var(--foreground)] truncate">{patientName}</h1>
               {patientAllergies.length > 0 && (
-                <Badge variant="destructive" className="text-[9px]">
+                <Badge variant="destructive" className="text-[10px]">
                   Allergies: {patientAllergies.join(", ")}
                 </Badge>
               )}
@@ -1928,7 +1930,7 @@ export function ActiveConsultationClient({
                     if (found?.patients?.name) setPatientName(found.patients.name);
                   }}
                   aria-label="Switch active encounter"
-                  className="text-[11px] rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[var(--foreground-muted)]"
+                  className="text-[11px] rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[var(--foreground-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/30"
                 >
                   {encounters.map((enc) => (
                     <option key={enc.id} value={enc.id}>
@@ -1938,10 +1940,14 @@ export function ActiveConsultationClient({
                 </select>
               )}
             </div>
-            <p className="text-[10px] text-[var(--foreground-subtle)]">
-              Active Consultation · {isRecording ? "Recording" : isFinalized ? "Sealed" : "Ready"}
+            <p className="text-[11px] text-[var(--foreground-subtle)] flex items-center gap-1.5 mt-0.5">
+              <span>Live Encounter</span>
+              <span>·</span>
+              <span className={cn("font-semibold", isRecording ? "text-[var(--critical)]" : isFinalized ? "text-[var(--safe)]" : "text-[var(--primary)]")}>
+                {isRecording ? "Recording" : isFinalized ? "Sealed" : "Ready"}
+              </span>
               {isRecording && (
-                <span className="ml-1.5 text-red-400 font-mono">{formatDurationStr(durationMs)}</span>
+                <span className="ml-1 text-[var(--critical)] font-mono tabular-clinical">{formatDurationStr(durationMs)}</span>
               )}
             </p>
           </div>
@@ -2112,10 +2118,34 @@ export function ActiveConsultationClient({
         variant="banner"
       />
 
+      {/* ─── Mobile/Tablet Zone Switcher (<1024px) ───────────────── */}
+      <div className="lg:hidden px-4 pt-3 shrink-0">
+        <SegmentedControl
+          value={mobileZone}
+          onChange={setMobileZone}
+          size="sm"
+          className="w-full grid grid-cols-3"
+          options={[
+            { key: "transcript", label: "Transcript", count: segments.length },
+            { key: "emr", label: "Live EMR" },
+            {
+              key: "copilot",
+              label: "Co-Pilot",
+              count: safety_alerts.filter((a) => !a.acknowledged).length || undefined,
+            },
+          ]}
+        />
+      </div>
+
       {/* ─── Main 3-column layout ────────────────────────────────── */}
       <div className="flex flex-col lg:flex-row flex-1 overflow-y-auto lg:overflow-hidden">
         {/* Left: Live Transcript */}
-        <div className="w-full lg:w-[30%] border-b lg:border-b-0 lg:border-r border-[var(--border)] p-4 lg:overflow-hidden flex flex-col">
+        <div
+          className={cn(
+            "w-full lg:w-[30%] border-b lg:border-b-0 lg:border-r border-[var(--border)] p-4 lg:overflow-hidden flex-col",
+            mobileZone === "transcript" ? "flex flex-1 min-h-[420px]" : "hidden lg:flex"
+          )}
+        >
           <LiveTranscriptPanel
             isRecording={isRecording}
             isConnecting={isConnecting}
@@ -2138,7 +2168,12 @@ export function ActiveConsultationClient({
         </div>
 
         {/* Center: EMR Live Panel */}
-        <div className="flex-1 p-4 lg:overflow-y-auto space-y-4">
+        <div
+          className={cn(
+            "flex-1 p-4 lg:overflow-y-auto space-y-4",
+            mobileZone === "emr" ? "block" : "hidden lg:block"
+          )}
+        >
           <div>
             <div className="flex items-center gap-2 mb-3">
               <FileText className="w-4 h-4 text-[var(--foreground-subtle)]" />
@@ -2205,7 +2240,12 @@ export function ActiveConsultationClient({
         </div>
 
         {/* Right: Safety + Differentials + Billing + Cost + Audit */}
-        <div className="w-full lg:w-[28%] border-t lg:border-t-0 lg:border-l border-[var(--border)] p-4 lg:overflow-y-auto space-y-4">
+        <div
+          className={cn(
+            "w-full lg:w-[28%] border-t lg:border-t-0 lg:border-l border-[var(--border)] p-4 lg:overflow-y-auto space-y-4",
+            mobileZone === "copilot" ? "block" : "hidden lg:block"
+          )}
+        >
           <Card className="border-[var(--border)]">
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-2 text-xs">

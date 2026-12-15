@@ -3,6 +3,7 @@ import { requirePrincipal } from "@/lib/server/auth/context";
 import { ConsultationReview, ApprovedRecord } from "@/components/consultation/ConsultationReview";
 import { ActiveConsultationClient } from "@/components/doctor/ActiveConsultationClient";
 import { WorkspaceFrame } from "@/components/shared/WorkspaceFrame";
+import { DashboardShell } from "@/components/shared/DashboardShell";
 import { RecordLayout } from "@/components/documents/DocumentSurface";
 import { getSupabaseServerClient } from "@/lib/supabase-server";
 import { validateClinicalSnapshot } from "@/lib/clinical/schema";
@@ -75,11 +76,21 @@ export default async function Page({
     }
     return (
       <WorkspaceFrame principal={p}>
-        <ActiveConsultationClient
-          consultationId={resolvedConsultationId}
-          patientName={patient}
-          doctorName={p.name}
-        />
+        <DashboardShell
+          user={{
+            id: p.id,
+            name: p.name,
+            email: p.email,
+            role: p.role,
+            avatar_url: p.avatar_url,
+          }}
+        >
+          <ActiveConsultationClient
+            consultationId={resolvedConsultationId}
+            patientName={patient}
+            doctorName={p.name}
+          />
+        </DashboardShell>
       </WorkspaceFrame>
     );
   }

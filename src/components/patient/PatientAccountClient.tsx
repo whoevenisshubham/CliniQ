@@ -237,7 +237,7 @@ export function PatientAccountClient({ user }: PatientAccountClientProps) {
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-3 gap-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                 <div>
                                     <label className="text-[10px] text-[var(--foreground-subtle)] uppercase tracking-wider">Date of Birth</label>
                                     {isEditing ? (

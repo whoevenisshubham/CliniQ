@@ -141,18 +141,20 @@ export function LiveTranscriptPanel({
   return (
     <div
       className={cn(
-        "flex flex-col h-full bg-[var(--surface)] rounded-xl border border-[var(--border)] overflow-hidden",
+        "flex flex-col h-full bg-[var(--surface)] rounded-2xl border border-[var(--border)] shadow-[var(--shadow-sm)] overflow-hidden",
         className
       )}
     >
       {/* ─── Header ────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)] bg-[var(--background-secondary)]">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)] bg-[var(--background-secondary)]/80">
         <div className="flex items-center gap-3">
           <div className={cn(
-            "flex items-center justify-center w-7 h-7 rounded-lg",
-            isRecording ? "bg-red-500/15" : "bg-[var(--surface-elevated)]"
+            "flex items-center justify-center w-8 h-8 rounded-xl border",
+            isRecording
+              ? "bg-[var(--critical-bg)] border-[var(--critical-border)]"
+              : "bg-[var(--surface)] border-[var(--border)]"
           )}>
-            <Mic className={cn("w-3.5 h-3.5", isRecording ? "text-red-400" : "text-[var(--foreground-muted)]")} />
+            <Mic className={cn("w-4 h-4", isRecording ? "text-[var(--critical)]" : "text-[var(--foreground-muted)]")} />
           </div>
           <div>
             <h3 className="text-xs font-semibold text-[var(--foreground)]">
@@ -171,6 +173,20 @@ export function LiveTranscriptPanel({
           )}
         </div>
       </div>
+
+      {/* Live audio waveform strip while recording */}
+      {isRecording && (
+        <div className="flex items-center justify-center gap-1 h-7 px-4 bg-[var(--critical-bg)]/50 border-b border-[var(--critical-border)]" aria-hidden="true">
+          {[10, 18, 12, 22, 14, 20, 9, 19, 13, 21, 15, 11].map((h, idx) => (
+            <motion.span
+              key={idx}
+              className="w-1 rounded-full bg-[var(--recording)]"
+              animate={{ height: [6, h, 8] }}
+              transition={{ duration: 0.75 + (idx % 4) * 0.14, repeat: Infinity, ease: "easeInOut" }}
+            />
+          ))}
+        </div>
+      )}
 
       {primaryControls&&<div className="scribe-primary-controls">{primaryControls}</div>}
 

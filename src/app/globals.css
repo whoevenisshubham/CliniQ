@@ -2,12 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Role home actions must override the retained unlayered anchor inheritance. */
-a.role-home-primary {color:#fff;background:#2563eb}
-a.role-home-primary:hover {background:#1d4ed8}
-
-/* Original d2fadb62 clinical shell palette; light mode retains readable contrast. */
-.role-shell {--background:#f8fafc;--background-secondary:#f1f5f9;--surface:#fff;--surface-elevated:#edf2fa;--border:#cbd5e1;--border-subtle:#e2e8f0;--foreground:#0f172a;--foreground-muted:#475569;--foreground-subtle:#526176;--primary:#2563eb;--primary-hover:#1d4ed8;--primary-foreground:#fff;--sidebar-bg:#f1f5f9;--sidebar-border:#cbd5e1}
-.dark .role-shell {--background:#0a0f1e;--background-secondary:#0d1526;--surface:#111827;--surface-elevated:#1a2540;--border:#26344f;--border-subtle:#162035;--foreground:#e2e8f0;--foreground-muted:#a0afc4;--foreground-subtle:#8495af;--sidebar-bg:#070c18;--sidebar-border:#26344f;--primary:#8ab4ff;--primary-hover:#abcaff;--primary-foreground:#0a0f1e}
+a.role-home-primary {color:#fff;background:#0f62fe}
+a.role-home-primary:hover {background:#0353e9}
 
 .ocr-page-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 1.5rem; margin-block: 1.5rem; }
 .ocr-page-pair img { display: block; max-width: 100%; max-height: 38rem; object-fit: contain; border: 1px solid var(--border); }
@@ -19,41 +15,149 @@ a.role-home-primary:hover {background:#1d4ed8}
 @source not "**/aux";
 @source not "**/prn";
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   CLINIQ+ CLINICAL PRECISION DESIGN SYSTEM — LIGHT & DARK SEMANTIC TOKENS
+   Inspired by Linear hierarchy, Stripe craft, and Apple Health clarity.
+   ═══════════════════════════════════════════════════════════════════════════ */
 :root {
-  /* NexusMD Clinical Dark Theme */
-  --background: #0a0f1e;
-  --background-secondary: #0d1526;
-  --surface: #111827;
-  --surface-elevated: #1a2540;
-  --border: #1e2d4a;
-  --border-subtle: #162035;
+  --font-geist-sans: "Geist Variable";
+  --font-geist-mono: "Geist Mono Variable";
 
-  --foreground: #e2e8f0;
-  --foreground-muted: #94a3b8;
+  /* Layered Ceramic Surfaces (Light Mode) */
+  --background: #f6f8fb;
+  --background-secondary: #eef2f7;
+  --surface: #ffffff;
+  --surface-elevated: #f1f5fa;
+  --surface-glass: rgba(255, 255, 255, 0.84);
+  --card: #ffffff;
+
+  /* Borders & Hairlines */
+  --border: #dce3ee;
+  --border-subtle: #e9eef5;
+  --border-strong: #c5d1e2;
+
+  /* Typography Hierarchy */
+  --foreground: #0b1526;
+  --foreground-muted: #43536b;
   --foreground-subtle: #64748b;
 
-  /* Brand */
-  --primary: #2563eb;
-  --primary-hover: #1d4ed8;
+  /* Brand & Accent */
+  --primary: #0f62fe;
+  --primary-hover: #0353e9;
   --primary-foreground: #ffffff;
+  --primary-soft: rgba(15, 98, 254, 0.09);
 
-  /* Clinical Status */
-  --safe: #16a34a;
-  --safe-bg: #052e16;
-  --warning: #d97706;
-  --warning-bg: #1c0f00;
-  --critical: #dc2626;
-  --critical-bg: #240808;
-  --info: #0ea5e9;
-  --info-bg: #0c1a2e;
+  --accent: #0d9488;
+  --accent-soft: rgba(13, 148, 136, 0.1);
+
+  /* Semantic Clinical Status (WCAG AA contrast in light mode) */
+  --safe: #047857;
+  --safe-bg: #ecfdf5;
+  --safe-border: #a7f3d0;
+  --warning: #b45309;
+  --warning-bg: #fffbeb;
+  --warning-border: #fde68a;
+  --critical: #b91c1c;
+  --critical-bg: #fef2f2;
+  --critical-border: #fecaca;
+  --info: #0369a1;
+  --info-bg: #f0f9ff;
+  --info-border: #bae6fd;
 
   /* Recording */
-  --recording: #ef4444;
+  --recording: #e11d48;
 
-  /* Sidebar */
-  --sidebar-width: 256px;
-  --sidebar-bg: #070c18;
-  --sidebar-border: #0f1c32;
+  /* Charts */
+  --chart-1: #0f62fe;
+  --chart-2: #0d9488;
+  --chart-3: #7c3aed;
+  --chart-4: #d97706;
+  --chart-5: #e11d48;
+
+  /* Sidebar & Shell */
+  --sidebar-width: 260px;
+  --sidebar-bg: #f1f5fa;
+  --sidebar-border: #dce3ee;
+
+  /* Shadows & Elevation */
+  --shadow-xs: 0 1px 2px rgba(11, 21, 38, 0.04);
+  --shadow-sm: 0 1px 3px rgba(11, 21, 38, 0.06), 0 1px 2px rgba(11, 21, 38, 0.03);
+  --shadow-md: 0 8px 24px -6px rgba(11, 21, 38, 0.08), 0 2px 6px -1px rgba(11, 21, 38, 0.04);
+  --shadow-lg: 0 20px 50px -12px rgba(11, 21, 38, 0.14);
+
+  /* Radii & Motion */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.25rem;
+  --ease-clinical: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 150ms;
+  --duration-normal: 240ms;
+}
+
+.dark {
+  /* Obsidian Telemetry Surfaces (Dark Mode — intentionally sculpted) */
+  --background: #060b14;
+  --background-secondary: #0a1220;
+  --surface: #0e1726;
+  --surface-elevated: #152136;
+  --surface-glass: rgba(14, 23, 38, 0.8);
+  --card: #0e1726;
+
+  /* Hairlines */
+  --border: #1e2d47;
+  --border-subtle: #152136;
+  --border-strong: #2d4266;
+
+  /* Typography */
+  --foreground: #eef3fa;
+  --foreground-muted: #9eb0c8;
+  --foreground-subtle: #7387a3;
+
+  /* Brand & Accent */
+  --primary: #3b82f6;
+  --primary-hover: #60a5fa;
+  --primary-foreground: #ffffff;
+  --primary-soft: rgba(59, 130, 246, 0.15);
+
+  --accent: #2dd4bf;
+  --accent-soft: rgba(45, 212, 191, 0.14);
+
+  /* Semantic Clinical Status (luminous on obsidian) */
+  --safe: #34d399;
+  --safe-bg: rgba(16, 185, 129, 0.12);
+  --safe-border: rgba(52, 211, 153, 0.28);
+  --warning: #fbbf24;
+  --warning-bg: rgba(245, 158, 11, 0.12);
+  --warning-border: rgba(251, 191, 36, 0.28);
+  --critical: #f87171;
+  --critical-bg: rgba(239, 68, 68, 0.14);
+  --critical-border: rgba(248, 113, 113, 0.32);
+  --info: #38bdf8;
+  --info-bg: rgba(14, 165, 233, 0.14);
+  --info-border: rgba(56, 189, 248, 0.3);
+
+  --recording: #fb7185;
+
+  --chart-1: #60a5fa;
+  --chart-2: #2dd4bf;
+  --chart-3: #a78bfa;
+  --chart-4: #fbbf24;
+  --chart-5: #fb7185;
+
+  --sidebar-bg: #070d18;
+  --sidebar-border: #162238;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --shadow-md: 0 12px 28px -8px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-lg: 0 24px 60px -12px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.role-shell {
+  --background: var(--background);
+  --surface: var(--surface);
+  --surface-elevated: var(--surface-elevated);
 }
 
 @theme inline {
@@ -72,27 +176,28 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
-  line-height: 1.6;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 /* Scrollbar */
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--background);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 2px;
+  background: var(--border-strong);
+  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--foreground-subtle);
 }
 
-/* Recording pulse keyframes */
+/* Recording & Status Keyframes */
 @keyframes pulse-record {
   0%,
   100% {
@@ -100,15 +205,15 @@ body {
     transform: scale(1);
   }
   50% {
-    opacity: 0.5;
-    transform: scale(1.4);
+    opacity: 0.45;
+    transform: scale(1.35);
   }
 }
 
 @keyframes ripple {
   0% {
     transform: scale(0.8);
-    opacity: 1;
+    opacity: 0.9;
   }
   100% {
     transform: scale(2.4);
@@ -126,17 +231,6 @@ body {
   }
 }
 
-@keyframes slide-in-right {
-  from {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
 @keyframes fade-up {
   from {
     transform: translateY(8px);
@@ -145,6 +239,15 @@ body {
   to {
     transform: translateY(0);
     opacity: 1;
+  }
+}
+
+@keyframes shimmer-sweep {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
   }
 }
 
@@ -161,15 +264,50 @@ body {
 }
 
 .animate-fade-up {
-  animation: fade-up 0.3s ease-out forwards;
+  animation: fade-up 0.3s var(--ease-clinical) forwards;
 }
 
-/* Clinical grid background pattern */
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--border-subtle) 25%,
+    var(--border) 50%,
+    var(--border-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer-sweep 1.6s ease-in-out infinite;
+}
+
+/* Clinical architectural surfaces & subtle dot matrix */
 .clinical-grid {
+  background-image: radial-gradient(circle, rgba(15, 98, 254, 0.14) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+.dark .clinical-grid {
+  background-image: radial-gradient(circle, rgba(96, 165, 250, 0.16) 1px, transparent 1px);
+}
+
+.ambient-mesh {
   background-image:
-    linear-gradient(rgba(37, 99, 235, 0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(37, 99, 235, 0.03) 1px, transparent 1px);
-  background-size: 40px 40px;
+    radial-gradient(ellipse 75% 50% at 15% 0%, var(--primary-soft) 0px, transparent 58%),
+    radial-gradient(ellipse 65% 45% at 85% 15%, var(--accent-soft) 0px, transparent 52%);
+}
+
+.surface-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.surface-glass {
+  background: var(--surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-color: var(--border);
+}
+
+.tabular-clinical {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Gradient borders */
@@ -177,7 +315,7 @@ body {
   border: 1px solid transparent;
   background:
     linear-gradient(var(--surface), var(--surface)) padding-box,
-    linear-gradient(135deg, var(--primary), transparent 60%) border-box;
+    linear-gradient(135deg, var(--primary), var(--accent) 55%, transparent 90%) border-box;
 }
 
 /* Status indicators */
@@ -201,50 +339,6 @@ body {
 }
 .transcript-final {
   color: var(--foreground);
-}
-:root {
-  --background: #f7f8f5;
-  --background-secondary: #eef3ef;
-  --surface: #fff;
-  --surface-elevated: #eef3ef;
-  --border: #d5dfd9;
-  --border-subtle: #e1e8e2;
-  --foreground: #142d2b;
-  --foreground-muted: #506662;
-  --foreground-subtle: #586d67;
-  --primary: #006b5c;
-  --primary-hover: #00564b;
-  --primary-foreground: #fff;
-  --sidebar-bg: #eef3ef;
-  --sidebar-border: #d5dfd9;
-  --safe: #17664b;
-  --safe-bg: #e0f0e7;
-  --warning: #855207;
-  --warning-bg: #fff1d4;
-  --critical: #a92f2f;
-  --critical-bg: #fde8e8;
-}
-.dark {
-  --background: #101b1b;
-  --background-secondary: #172626;
-  --surface: #172626;
-  --surface-elevated: #213535;
-  --border: #3b514a;
-  --border-subtle: #2a4039;
-  --foreground: #edf5f0;
-  --foreground-muted: #b4c8c1;
-  --foreground-subtle: #b4c8c1;
-  --primary: #66d2b1;
-  --primary-hover: #89dfc3;
-  --primary-foreground: #102c24;
-  --sidebar-bg: #132120;
-  --sidebar-border: #3b514a;
-  --safe: #9cdec2;
-  --safe-bg: #183f32;
-  --warning: #f3cb7c;
-  --warning-bg: #3a2b0e;
-  --critical: #ffb1b1;
-  --critical-bg: #421f22;
 }
 html {
   scroll-behavior: smooth;

@@ -1,8 +1,5 @@
 "use client";
 
-import { ThemeToggle } from "@/components/shared/ThemeProvider";
-import {announceSessionChange} from '@/lib/client/session-events';
-import {verifiedGoogleStartUrl} from '@/lib/client/oauth';
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -17,14 +14,23 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
+  Stethoscope,
+  Radio,
+  HeartPulse,
+  ShieldCheck,
+  FlaskConical,
+  ArrowLeft,
 } from "lucide-react";
+import { ThemeToggle } from "@/components/shared/ThemeProvider";
+import { announceSessionChange } from "@/lib/client/session-events";
+import { verifiedGoogleStartUrl } from "@/lib/client/oauth";
 
 const DEMO_ACCOUNTS = [
-  { role: "Doctor", email: "dr.arjun@cliniq.demo", label: "Dr. Arjun Sharma" },
-  { role: "Receptionist", email: "reception@cliniq.demo", label: "Front Desk" },
-  { role: "Patient", email: "priya.sharma@cliniq.demo", label: "Priya Sharma" },
-  { role: "Admin", email: "admin@cliniq.demo", label: "Clinic Admin" },
-  { role: "Researcher", email: "research@cliniq.demo", label: "Research Cohort" },
+  { role: "Doctor", email: "dr.arjun@cliniq.demo", label: "Dr. Arjun Sharma", icon: Stethoscope },
+  { role: "Receptionist", email: "reception@cliniq.demo", label: "Front Desk", icon: Radio },
+  { role: "Patient", email: "priya.sharma@cliniq.demo", label: "Priya Sharma", icon: HeartPulse },
+  { role: "Admin", email: "admin@cliniq.demo", label: "Clinic Admin", icon: ShieldCheck },
+  { role: "Researcher", email: "research@cliniq.demo", label: "Research Cohort", icon: FlaskConical },
 ];
 
 const ROLE_PATHS: Record<string, string> = {
@@ -42,17 +48,30 @@ export default function LoginPage() {
   const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showDemo, setShowDemo] = useState(false);
-  const googleEnabled=process.env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED==='true';
+  const [showDemo, setShowDemo] = useState(true);
+  const googleEnabled = process.env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED === "true";
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const oauthErr = params.get("oauth_error");
     if (oauthErr) setError(oauthErr);
   }, []);
-  async function startGoogle(){
-    if(loading)return;setLoading(true);setError(null);
-    try{const response=await fetch('/api/auth/google',{method:'POST'});const body=await response.json();if(!response.ok)throw new Error(body.error?.message||'Google sign-in is unavailable.');window.location.assign(verifiedGoogleStartUrl(body.data?.url,process.env.NEXT_PUBLIC_SUPABASE_URL));}
-    catch(e){setError(e instanceof Error?e.message:'Google sign-in is unavailable.');setLoading(false);}
+
+  async function startGoogle() {
+    if (loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/auth/google", { method: "POST" });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error?.message || "Google sign-in is unavailable.");
+      window.location.assign(
+        verifiedGoogleStartUrl(body.data?.url, process.env.NEXT_PUBLIC_SUPABASE_URL)
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Google sign-in is unavailable.");
+      setLoading(false);
+    }
   }
 
   async function doLogin(e: string, p: string) {
@@ -74,7 +93,6 @@ export default function LoginPage() {
         setError("Sign-in could not be confirmed.");
         return;
       }
-      // A new document clears the previous actor's in-memory editor/capture state.
       announceSessionChange();
       window.location.assign(ROLE_PATHS[role]);
     } catch {
@@ -85,53 +103,93 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex clinical-grid">
-      <div className="absolute top-4 right-4">
-        <ThemeToggle />
-      </div>
-      <div className="hidden lg:flex flex-col justify-between w-[45%] bg-[var(--sidebar-bg)] border-r border-[var(--sidebar-border)] p-12">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[var(--primary)] flex items-center justify-center">
-            <Activity className="w-5 h-5 text-[var(--primary-foreground)]" />
-          </div>
-          <span className="text-lg font-bold text-[var(--foreground)]">
-            CLINIQ<span className="text-[var(--primary)]">+</span>
+    <div className="role-shell min-h-screen flex bg-[var(--background)] text-[var(--foreground)] clinical-grid ambient-mesh">
+      {/* Left Brand Showcase Panel */}
+      <div className="hidden lg:flex flex-col justify-between w-[46%] border-r border-[var(--border)] bg-[var(--sidebar-bg)] p-12 relative overflow-hidden">
+        <div className="flex items-center justify-between">
+          <Link href="/" className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[var(--primary)] to-[var(--accent)] flex items-center justify-center text-white shadow-[var(--shadow-sm)]">
+              <Activity className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-lg font-bold tracking-tight text-[var(--foreground)]">
+                CLINIQ<span className="text-[var(--primary)]">+</span>
+              </span>
+              <p className="text-[10px] font-mono text-[var(--foreground-subtle)]">CLINICAL OS</p>
+            </div>
+          </Link>
+          <ThemeToggle />
+        </div>
+
+        <div className="space-y-6 max-w-md">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-[11px] font-mono text-[var(--primary)]">
+            Multi-Role Healthcare Platform
           </span>
-        </div>
-        <div className="space-y-5">
-          <h1 className="text-4xl font-bold text-[var(--foreground)] leading-tight">
-            Your records.
-            <br />
-            <span className="text-[var(--primary)]">Your context.</span>
+          <h1 className="text-4xl font-bold tracking-tight text-[var(--foreground)] leading-[1.12]">
+            Precision clinical records.{" "}
+            <span className="bg-gradient-to-r from-[var(--primary)] to-[var(--accent)] bg-clip-text text-transparent">
+              Shared in real time.
+            </span>
           </h1>
-          <p className="text-sm text-[var(--foreground-muted)] leading-relaxed max-w-xs">
-            Private records and source text for your next care conversation.
-            Clinical features are still being built and verified.
+          <p className="text-sm text-[var(--foreground-muted)] leading-relaxed">
+            Access ambient bilingual consultation capture, clinician-locked EMR versions, safety
+            guards, Digital Twin timelines, and zero-PHI QR verification inside one coherent system.
           </p>
+
+          <div className="grid grid-cols-2 gap-3 pt-2">
+            {[
+              { label: "Supabase RLS", sub: "Strict ownership" },
+              { label: "3-Agent SSE", sub: "Live extraction" },
+              { label: "Hybrid RAG", sub: "PDF page jump" },
+              { label: "SHA-256 Chain", sub: "Immutable seal" },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3"
+              >
+                <p className="text-xs font-semibold text-[var(--foreground)]">{item.label}</p>
+                <p className="text-[11px] text-[var(--foreground-muted)]">{item.sub}</p>
+              </div>
+            ))}
+          </div>
         </div>
-        <p className="text-xs text-[var(--foreground-subtle)]">
-          Educational workspace · Synthetic data only
-        </p>
+
+        <div className="flex items-center justify-between text-xs text-[var(--foreground-subtle)]">
+          <span>Educational workspace · Synthetic data only</span>
+          <Link href="/" className="inline-flex items-center gap-1 text-[var(--primary)] hover:underline">
+            <ArrowLeft className="w-3 h-3" /> Home
+          </Link>
+        </div>
       </div>
 
-      <div className="flex-1 flex items-center justify-center p-8">
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-sm"
-        >
-          <h2 className="text-2xl font-bold text-[var(--foreground)] mb-1">
-            Sign in
-          </h2>
-          <p className="text-sm text-[var(--foreground-muted)] mb-6">
-            Access your clinical workspace
-          </p>
+      {/* Right Sign-In Form */}
+      <div className="flex-1 flex flex-col justify-center items-center p-6 sm:p-10 relative">
+        <div className="w-full max-w-md flex items-center justify-between mb-6 lg:hidden">
+          <Link href="/" className="flex items-center gap-2 text-sm font-bold">
+            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[var(--primary)] to-[var(--accent)] flex items-center justify-center text-white">
+              <Activity className="w-4 h-4" />
+            </span>
+            <span>
+              CLINIQ<span className="text-[var(--primary)]">+</span>
+            </span>
+          </Link>
+          <ThemeToggle compact />
+        </div>
 
-          <div className="mb-5 p-3 rounded-lg border border-[var(--border)] bg-[var(--surface)]">
-            <p className="text-xs leading-relaxed text-[var(--foreground-muted)]">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24 }}
+          className="w-full max-w-md rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-8 shadow-[var(--shadow-lg)] space-y-5"
+        >
+          <div>
+            <h2 className="text-2xl font-bold tracking-tight text-[var(--foreground)]">
+              Sign in to workspace
+            </h2>
+            <p className="text-xs sm:text-sm text-[var(--foreground-muted)] mt-1">
               {googleEnabled
-                ? "Sign in with Google for instant Patient Portal onboarding, or use a workspace email & password (or synthetic demo role below)."
-                : "Use an explicitly provisioned workspace account or open Quick Synthetic Demo Sign-In below."}
+                ? "Continue with Google for patient portal access or choose a workspace role below."
+                : "Sign in with workspace credentials or launch a seeded synthetic role below."}
             </p>
           </div>
 
@@ -145,12 +203,12 @@ export default function LoginPage() {
             <div>
               <label
                 htmlFor="email"
-                className="text-xs font-medium text-[var(--foreground-muted)] block mb-1.5"
+                className="text-xs font-semibold text-[var(--foreground-muted)] block mb-1.5"
               >
-                Email
+                Workspace Email
               </label>
               <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--foreground-subtle)]" />
+                <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--foreground-subtle)]" />
                 <input
                   id="email"
                   autoComplete="username"
@@ -158,20 +216,21 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
-                  placeholder="doctor@hospital.com"
-                  className="w-full pl-10 pr-4 py-2.5 text-base bg-[var(--surface)] border border-[var(--border)] rounded-lg text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30 transition-colors"
+                  placeholder="dr.arjun@cliniq.demo"
+                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-[var(--background)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20 transition-all"
                 />
               </div>
             </div>
+
             <div>
               <label
                 htmlFor="password"
-                className="text-xs font-medium text-[var(--foreground-muted)] block mb-1.5"
+                className="text-xs font-semibold text-[var(--foreground-muted)] block mb-1.5"
               >
                 Password
               </label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--foreground-subtle)]" />
+                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--foreground-subtle)]" />
                 <input
                   id="password"
                   autoComplete="current-password"
@@ -180,38 +239,36 @@ export default function LoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   required
                   placeholder="••••••••"
-                  className="w-full pl-10 pr-10 py-2.5 text-base bg-[var(--surface)] border border-[var(--border)] rounded-lg text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30 transition-colors"
+                  className="w-full pl-10 pr-11 py-2.5 text-sm bg-[var(--background)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20 transition-all"
                 />
                 <button
                   type="button"
                   aria-label={showPw ? "Hide password" : "Show password"}
                   aria-pressed={showPw}
                   onClick={() => setShowPw(!showPw)}
-                  className="absolute right-0 top-1/2 -translate-y-1/2 min-w-11 min-h-11 flex items-center justify-center text-[var(--foreground-muted)]"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 min-w-10 min-h-10 flex items-center justify-center text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
                 >
-                  {showPw ? (
-                    <EyeOff className="w-4 h-4" />
-                  ) : (
-                    <Eye className="w-4 h-4" />
-                  )}
+                  {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>
+
             {error && (
               <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
                 role="alert"
-                className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-red-500/10 border border-red-500/20"
+                className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[var(--critical-bg)] border border-[var(--critical-border)]"
               >
                 <AlertCircle className="w-4 h-4 text-[var(--critical)] shrink-0" />
                 <p className="text-xs text-[var(--critical)]">{error}</p>
               </motion.div>
             )}
+
             <button
               type="submit"
               disabled={loading}
-              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-[var(--primary-foreground)] text-base font-medium transition-colors disabled:opacity-50"
+              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-[var(--primary-foreground)] text-sm font-semibold transition-all active:scale-[0.98] disabled:opacity-50 shadow-[var(--shadow-sm)]"
             >
               {loading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -223,15 +280,16 @@ export default function LoginPage() {
               )}
             </button>
           </form>
+
           {googleEnabled && (
-            <>
-              <div className="relative my-5">
+            <div className="space-y-2.5">
+              <div className="relative">
                 <div className="absolute inset-0 flex items-center">
-                  <span className="w-full border-t border-[var(--border)]" />
+                  <span className="w-full border-t border-[var(--border-subtle)]" />
                 </div>
-                <div className="relative flex justify-center text-[10px] uppercase tracking-wider">
-                  <span className="bg-[var(--background)] px-2 text-[var(--foreground-subtle)]">
-                    Or continue with
+                <div className="relative flex justify-center text-[10px] font-mono uppercase tracking-wider">
+                  <span className="bg-[var(--surface)] px-2 text-[var(--foreground-subtle)]">
+                    Or instant portal access
                   </span>
                 </div>
               </div>
@@ -239,7 +297,7 @@ export default function LoginPage() {
                 type="button"
                 disabled={loading}
                 onClick={() => void startGoogle()}
-                className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-[var(--foreground)] text-sm font-medium transition-colors disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--surface-elevated)] text-[var(--foreground)] text-sm font-medium transition-colors disabled:opacity-50"
               >
                 <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -261,45 +319,50 @@ export default function LoginPage() {
                 </svg>
                 <span>Continue with Google</span>
               </button>
-              <p className="mt-2 text-center text-[11px] text-[var(--foreground-subtle)]">
-                New Google accounts automatically receive a patient profile.{" "}
-                <Link href="/" className="text-[var(--primary)] hover:underline">
-                  Back to home
-                </Link>
-              </p>
-            </>
+            </div>
           )}
 
-          <div className="mt-6 border-t border-[var(--border)] pt-4">
+          {/* Synthetic Demo Switcher */}
+          <div className="border-t border-[var(--border-subtle)] pt-4">
             <button
               type="button"
               onClick={() => setShowDemo((v) => !v)}
-              className="w-full flex items-center justify-between text-xs font-medium text-[var(--foreground-muted)] hover:text-[var(--foreground)] transition-colors"
+              className="w-full flex items-center justify-between text-xs font-semibold text-[var(--foreground-muted)] hover:text-[var(--foreground)] transition-colors"
             >
-              <span>Quick Synthetic Demo Sign-In</span>
+              <span>Quick Synthetic Demo Roles</span>
               {showDemo ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
+
             {showDemo && (
-              <div className="mt-3 space-y-1.5">
-                <p className="text-[11px] text-[var(--foreground-subtle)] mb-2">
-                  Synthetic seeded accounts (requires <code className="font-mono">npm run seed:demo</code>):
-                </p>
-                {DEMO_ACCOUNTS.map((acct) => (
-                  <button
-                    key={acct.email}
-                    type="button"
-                    disabled={loading}
-                    onClick={() => {
-                      setEmail(acct.email);
-                      setPassword("DemoCliniq!2026");
-                      void doLogin(acct.email, "DemoCliniq!2026");
-                    }}
-                    className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-left text-xs transition-colors"
-                  >
-                    <span className="font-medium text-[var(--foreground)]">{acct.label}</span>
-                    <span className="text-[10px] font-mono text-[var(--foreground-subtle)]">{acct.role}</span>
-                  </button>
-                ))}
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {DEMO_ACCOUNTS.map((acct) => {
+                  const Icon = acct.icon;
+                  return (
+                    <button
+                      key={acct.email}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setEmail(acct.email);
+                        setPassword("DemoCliniq!2026");
+                        void doLogin(acct.email, "DemoCliniq!2026");
+                      }}
+                      className="flex items-center gap-2.5 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)]/50 hover:bg-[var(--surface-elevated)] text-left transition-all"
+                    >
+                      <span className="flex items-center justify-center w-7 h-7 rounded-lg bg-[var(--primary-soft)] text-[var(--primary)] shrink-0">
+                        <Icon className="w-3.5 h-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[var(--foreground)] truncate">
+                          {acct.label}
+                        </p>
+                        <p className="text-[10px] font-mono text-[var(--foreground-subtle)]">
+                          {acct.role}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

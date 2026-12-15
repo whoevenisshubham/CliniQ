@@ -9,6 +9,10 @@ import {
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { EmptyState, ErrorState, LoadingSkeletonGrid } from "@/components/ui/state-panels";
 import { cn, formatDate } from "@/lib/utils";
 import type { SafetyAlert, AlertSeverity, AlertType } from "@/lib/types";
 
@@ -400,68 +404,58 @@ export function SafetyAlertsClient({ user, initialId }: SafetyAlertsClientProps)
   const stats = getStats(alerts);
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--foreground)] flex items-center gap-2">
-            <Shield className="w-5 h-5 text-red-400" />
-            Safety Alerts
-          </h1>
-          <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            Drug interactions, allergies &amp; contraindication monitoring
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-1.5 text-xs"
-            onClick={() => setShowAcknowledged(!showAcknowledged)}
-          >
-            {showAcknowledged ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
-            {showAcknowledged ? "Hide Resolved" : "Show Resolved"}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="gap-1.5 text-xs"
-            onClick={() => void loadAlerts()}
-          >
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh
-          </Button>
-        </div>
-      </div>
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+      <PageHeader
+        eyebrow="Clinical Decision Support"
+        title="Safety Alerts"
+        description="Real-time drug interaction, allergy cross-reactivity, and pediatric dosage verification"
+        actions={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 h-9 text-xs"
+              onClick={() => setShowAcknowledged(!showAcknowledged)}
+            >
+              {showAcknowledged ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
+              {showAcknowledged ? "Hide Resolved" : "Show Resolved"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 h-9 text-xs"
+              onClick={() => void loadAlerts()}
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Refresh
+            </Button>
+          </>
+        }
+      />
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 flex items-center justify-between text-xs text-red-300">
-          <span>{error}</span>
-          <Button size="sm" variant="outline" onClick={() => void loadAlerts()}>
-            Retry
-          </Button>
-        </div>
-      )}
+      {error && <ErrorState message={error} onRetry={() => void loadAlerts()} />}
 
       {alerts.some((a) => a.severity === "critical" && !a.acknowledged) && (
         <motion.div
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex flex-wrap items-center gap-3 p-4 rounded-xl border-2 border-red-500/50 bg-red-500/10 shadow-[0_0_30px_rgba(239,68,68,0.15)]"
+          className="flex flex-wrap items-center gap-3 p-4 rounded-2xl border border-[var(--critical-border)] bg-[var(--critical-bg)] shadow-[var(--shadow-sm)]"
         >
-          <div className="w-10 h-10 rounded-full bg-red-500/20 flex items-center justify-center animate-pulse">
-            <ShieldAlert className="w-5 h-5 text-red-400" />
+          <div className="w-10 h-10 rounded-xl bg-red-500/15 flex items-center justify-center">
+            <ShieldAlert className="w-5 h-5 text-[var(--critical)]" />
           </div>
-          <div className="flex-1">
-            <p className="text-xs font-bold text-red-400 uppercase tracking-wider">
+          <div className="flex-1 min-w-[200px]">
+            <p className="text-[11px] font-bold text-[var(--critical)] uppercase tracking-wider">
               Critical Alerts Require Immediate Attention
             </p>
-            <p className="text-sm text-red-300 mt-0.5">
+            <p className="text-xs text-[var(--foreground-muted)] mt-0.5">
               {alerts.filter((a) => a.severity === "critical" && !a.acknowledged).length} critical alert(s)
-              must be reviewed and documented before proceeding
+              must be reviewed and documented before sign-off
             </p>
           </div>
           <Button
             size="sm"
-            className="bg-red-600 hover:bg-red-700 text-white gap-1.5"
+            variant="destructive"
+            className="gap-1.5"
             onClick={() => {
               const firstCritical = alerts.find((a) => a.severity === "critical" && !a.acknowledged);
               if (firstCritical) setSelectedAlert(firstCritical);
@@ -474,79 +468,77 @@ export function SafetyAlertsClient({ user, initialId }: SafetyAlertsClientProps)
       )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {stats.map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <motion.div
-              key={stat.label}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05 }}
-            >
-              <Card className="border-[var(--border)]">
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs text-[var(--foreground-subtle)]">{stat.label}</p>
-                      <p className="text-2xl font-bold text-[var(--foreground)] mt-0.5">
-                        {isLoading ? "—" : stat.value}
-                      </p>
-                    </div>
-                    <div className={cn("flex items-center justify-center w-9 h-9 rounded-lg", stat.bg)}>
-                      <Icon className={cn("w-4 h-4", stat.color)} />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          );
-        })}
+        <StatCard
+          index={0}
+          label="Active Alerts"
+          value={Number(stats[0]?.value ?? 0)}
+          loading={isLoading}
+          icon={ShieldAlert}
+          tone="critical"
+          sublabel="Unacknowledged"
+        />
+        <StatCard
+          index={1}
+          label="Critical"
+          value={Number(stats[1]?.value ?? 0)}
+          loading={isLoading}
+          icon={XCircle}
+          tone="critical"
+          sublabel="Immediate action"
+        />
+        <StatCard
+          index={2}
+          label="Acknowledged"
+          value={Number(stats[2]?.value ?? 0)}
+          loading={isLoading}
+          icon={CheckCircle2}
+          tone="safe"
+          sublabel="Override logged"
+        />
+        <StatCard
+          index={3}
+          label="Patients Affected"
+          value={Number(stats[3]?.value ?? 0)}
+          loading={isLoading}
+          icon={User}
+          tone="primary"
+          sublabel="Scoped cohort"
+        />
       </div>
 
-      <div className="flex items-center gap-3 flex-wrap">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--foreground-subtle)]" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[220px] max-w-md">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--foreground-subtle)]" />
           <input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by alert, patient, or drug name..."
-            className="w-full pl-9 pr-4 py-2 text-sm bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:border-blue-500/50 transition-colors"
+            className="w-full h-9 pl-8 pr-3 text-xs bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/30"
           />
         </div>
-        <div className="flex items-center gap-1.5">
-          {(["all", "critical", "high", "medium", "low"] as const).map((sev) => {
-            const sevCfg = sev !== "all" ? SEVERITY_CONFIG[sev] : null;
-            return (
-              <button
-                key={sev}
-                onClick={() => setSeverityFilter(sev)}
-                className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border",
-                  severityFilter === sev
-                    ? sev === "all"
-                      ? "bg-blue-500/15 border-blue-500/30 text-blue-400"
-                      : cn(sevCfg!.bg, sevCfg!.borderColor, sevCfg!.color)
-                    : "bg-[var(--surface)] border-[var(--border)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
-                )}
-              >
-                {sev === "all" ? "All" : sevCfg!.label}
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedControl
+          size="sm"
+          value={severityFilter}
+          onChange={setSeverityFilter}
+          options={[
+            { key: "all", label: "All" },
+            { key: "critical", label: "Critical" },
+            { key: "high", label: "High" },
+            { key: "medium", label: "Medium" },
+            { key: "low", label: "Low" },
+          ]}
+        />
       </div>
 
       <div className="space-y-2">
         {isLoading ? (
-          <div className="flex items-center justify-center py-16 text-xs text-[var(--foreground-subtle)] gap-2">
-            <Loader2 className="w-4 h-4 animate-spin" /> Loading safety alerts...
-          </div>
+          <LoadingSkeletonGrid cards={0} rows={4} />
         ) : filteredAlerts.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-[var(--foreground-subtle)]">
-            <Shield className="w-10 h-10 mb-3 opacity-30" />
-            <p className="text-sm">No alerts match your criteria</p>
-            <p className="text-xs mt-1">All clear — no active safety concerns</p>
-          </div>
+          <EmptyState
+            icon={Shield}
+            title="No safety alerts match your filter"
+            description="All documented prescriptions pass drug-drug and cross-reactivity checks."
+          />
         ) : (
           filteredAlerts.map((alert, i) => (
             <AlertRow

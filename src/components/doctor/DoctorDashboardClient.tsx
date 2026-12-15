@@ -12,12 +12,15 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { StatCard } from "@/components/ui/stat-card";
+import { PageHeader } from "@/components/ui/page-header";
+import { EmptyState, ErrorState, LoadingSkeletonGrid } from "@/components/ui/state-panels";
 import { TriagePanel } from "@/components/doctor/TriagePanel";
 import { PatientDigitalTwin } from "@/components/shared/PatientDigitalTwin";
 import { FlashbackCard, type FlashbackVisit } from "@/components/doctor/FlashbackCard";
 import { ProtocolCreditBadge, GlobalRepositoryModal, useProtocolCredits } from "@/components/doctor/ProtocolCreditBadge";
 import { useClinicRealtime } from "@/hooks/useClinicRealtime";
-import { formatDate, cn } from "@/lib/utils";
+import { formatCurrency, formatDate, cn } from "@/lib/utils";
 
 interface OverviewQueueItem {
   id: string;
@@ -278,7 +281,7 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
   }, []);
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
       <GlobalRepositoryModal
         isOpen={showRepoModal}
         onClose={() => setShowRepoModal(false)}
@@ -288,211 +291,211 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
         }}
       />
 
-      {/* ─── Header ──────────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-[var(--foreground)]">
-              {clockLabel.greeting}, Dr. {user.name.replace(/^Dr\.\s*/i, "").split(" ")[0]}
-            </h1>
-            {realtimeMode !== "idle" && (
-              <Badge variant="outline" className="text-[10px] gap-1 text-emerald-400 border-emerald-500/30">
-                <Radio className="w-2.5 h-2.5 animate-pulse" />
-                Live ({realtimeMode})
-              </Badge>
-            )}
-          </div>
-          <p className="text-sm text-[var(--foreground-muted)] mt-0.5 flex items-center gap-1.5">
-            <CalendarDays className="w-3.5 h-3.5" />
-            {clockLabel.dateStr ? `${clockLabel.dateStr} · ` : ""}
-            {queueItems.filter((q) => q.status === "waiting").length} patients waiting
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div title="Synthetic demo protocol credits">
-            <ProtocolCreditBadge credits={credits} compact />
-          </div>
+      <PageHeader
+        eyebrow="Physician Command Center"
+        title={`${clockLabel.greeting}, Dr. ${user.name.replace(/^Dr\.\s*/i, "").split(" ")[0]}`}
+        description={`${clockLabel.dateStr ? `${clockLabel.dateStr} · ` : ""}${queueItems.filter((q) => q.status === "waiting").length} patients waiting in clinic queue`}
+        liveBadge={
+          realtimeMode !== "idle" ? (
+            <Badge variant="success" className="text-[10px] gap-1">
+              <Radio className="w-2.5 h-2.5 animate-pulse" />
+              Live ({realtimeMode})
+            </Badge>
+          ) : undefined
+        }
+        actions={
+          <>
+            <div title="Synthetic demo protocol credits">
+              <ProtocolCreditBadge credits={credits} compact />
+            </div>
 
-          <button
-            onClick={() => setShowRepoModal(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/20 transition-colors text-xs font-medium text-purple-300"
-          >
-            <Globe className="w-3.5 h-3.5" />
-            Repository (Synthetic)
-          </button>
+            <button
+              type="button"
+              onClick={() => setShowRepoModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 h-9 rounded-lg border border-violet-500/30 bg-violet-500/10 hover:bg-violet-500/15 transition-colors text-xs font-medium text-violet-700 dark:text-violet-300"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              Repository (Synthetic)
+            </button>
 
-          <Link href="/doctor/emr">
-            <Button variant="outline" size="sm" className="gap-1.5">
-              <FileText className="w-3.5 h-3.5" />
-              All Records
-            </Button>
-          </Link>
-          <Link href="/consultations">
-            <Button size="sm" className="gap-1.5">
-              <Plus className="w-3.5 h-3.5" />
-              Open Consultation
-            </Button>
-          </Link>
-        </div>
-      </div>
+            <Link href="/doctor/emr">
+              <Button variant="outline" size="sm" className="gap-1.5 h-9">
+                <FileText className="w-3.5 h-3.5" />
+                All Records
+              </Button>
+            </Link>
+            <Link href="/consultations">
+              <Button size="sm" className="gap-1.5 h-9">
+                <Plus className="w-3.5 h-3.5" />
+                Open Consultation
+              </Button>
+            </Link>
+          </>
+        }
+      />
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 flex items-center justify-between gap-2 text-xs text-red-300">
-          <span>{error}</span>
-          <Button size="sm" variant="outline" onClick={() => void loadOverview()} className="gap-1 h-7">
-            <RefreshCw className="w-3 h-3" /> Retry
-          </Button>
-        </div>
-      )}
+      {error && <ErrorState message={error} onRetry={() => void loadOverview()} />}
 
       {/* ─── 5-Second Pre-Visit Chart Brief ─────────────────────── */}
       {overview?.morningBrief && (
-        <Card className="border-blue-500/25 bg-blue-500/5">
-          <CardContent className="p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1.5 min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-300">
-                  <Sparkles className="w-3 h-3" /> 5-Second Pre-Visit Chart Brief
-                </span>
-                <span className="text-xs font-bold text-[var(--foreground)]">
-                  {overview.morningBrief.patientName}
-                  {overview.morningBrief.patientAge ? ` (${overview.morningBrief.patientAge}y)` : ""}
-                </span>
-                {overview.morningBrief.allergies.length > 0 && (
-                  <Badge variant="destructive" className="text-[9px]">
-                    Allergy: {overview.morningBrief.allergies.join(", ")}
-                  </Badge>
-                )}
-              </div>
-              <p className="text-xs text-[var(--foreground-muted)]">
-                {[
-                  overview.morningBrief.queueReason ? `Intake: ${overview.morningBrief.queueReason}` : null,
-                  overview.morningBrief.bpDelta ? `BP trend ${overview.morningBrief.bpDelta}` : null,
-                  overview.morningBrief.hba1cDelta ? `HbA1c ${overview.morningBrief.hba1cDelta}` : null,
-                  overview.morningBrief.adherencePct !== null ? `Rx adherence ${overview.morningBrief.adherencePct}%` : null,
-                  `${overview.morningBrief.documentCount} lab doc(s) indexed`,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
+        <div className="gradient-border rounded-2xl p-4 sm:p-5 shadow-[var(--shadow-sm)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold uppercase tracking-wider text-[var(--primary)]">
+                <Sparkles className="w-3 h-3" /> 5-Second Pre-Visit Chart Brief
+              </span>
+              <span className="text-xs font-bold text-[var(--foreground)]">
+                {overview.morningBrief.patientName}
+                {overview.morningBrief.patientAge ? ` (${overview.morningBrief.patientAge}y)` : ""}
+              </span>
+              {overview.morningBrief.allergies.length > 0 && (
+                <Badge variant="destructive" className="text-[10px]">
+                  Allergy: {overview.morningBrief.allergies.join(", ")}
+                </Badge>
+              )}
             </div>
-            <Link
-              href="/consultations"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] px-3.5 py-2 text-xs font-semibold text-[var(--primary-foreground)] transition-colors shrink-0"
-            >
+            <p className="text-xs text-[var(--foreground-muted)] leading-relaxed">
+              {[
+                overview.morningBrief.queueReason ? `Intake: ${overview.morningBrief.queueReason}` : null,
+                overview.morningBrief.bpDelta ? `BP trend ${overview.morningBrief.bpDelta}` : null,
+                overview.morningBrief.hba1cDelta ? `HbA1c ${overview.morningBrief.hba1cDelta}` : null,
+                overview.morningBrief.adherencePct !== null ? `Rx adherence ${overview.morningBrief.adherencePct}%` : null,
+                `${overview.morningBrief.documentCount} lab doc(s) indexed`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </div>
+          <Link href="/consultations" className="shrink-0">
+            <Button size="sm" className="gap-1.5 h-9 w-full sm:w-auto">
               <Stethoscope className="w-3.5 h-3.5" />
               Open Next Consultation
-            </Link>
-          </CardContent>
-        </Card>
+            </Button>
+          </Link>
+        </div>
       )}
 
-      {/* ─── Stats grid ──────────────────────────────────────────── */}
+      {/* ─── Precision KPI Grid ──────────────────────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {stats.map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <motion.div
-              key={stat.label}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05 }}
-            >
-              <Card className="border-[var(--border)]">
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs text-[var(--foreground-subtle)]">{stat.label}</p>
-                      <p className="text-2xl font-bold text-[var(--foreground)] mt-0.5">
-                        {isLoading ? "—" : stat.value}
-                      </p>
-                      <p className="text-[10px] text-[var(--foreground-subtle)] mt-1">{stat.delta}</p>
-                    </div>
-                    <div className={cn("flex items-center justify-center w-9 h-9 rounded-lg", stat.bg)}>
-                      <Icon className={cn("w-4 h-4", stat.color)} />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          );
-        })}
+        <StatCard
+          index={0}
+          label="Today's Patients"
+          value={kpis.todayPatients}
+          loading={isLoading}
+          icon={Users}
+          tone="primary"
+          sublabel={`${queueItems.filter((q) => q.status === "waiting").length} waiting in queue`}
+        />
+        <StatCard
+          index={1}
+          label="Consultations Done"
+          value={kpis.consultationsDone}
+          loading={isLoading}
+          icon={CheckCircle2}
+          tone="safe"
+          sublabel={`${kpis.activeConsultations} active right now`}
+        />
+        <StatCard
+          index={2}
+          label="Open Safety Alerts"
+          value={kpis.openSafetyAlerts}
+          loading={isLoading}
+          icon={Shield}
+          tone={kpis.openSafetyAlerts > 0 ? "critical" : "safe"}
+          sublabel={kpis.openSafetyAlerts > 0 ? "Requires clinician review" : "All clear"}
+        />
+        <StatCard
+          index={3}
+          label="Revenue Today"
+          value={Math.round(kpis.revenueToday)}
+          formatNumber={formatCurrency}
+          loading={isLoading}
+          icon={CreditCard}
+          tone="warning"
+          sublabel="Synced from billing drafts"
+        />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* ─── Today's queue ─────────────────────────────────────── */}
         <div className="lg:col-span-2 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-[var(--foreground)]">Today&apos;s Live Queue</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--foreground)]">Today&apos;s Live Queue</h2>
+              <p className="text-[11px] text-[var(--foreground-muted)]">
+                Synchronized in real time with Receptionist intake &amp; triage
+              </p>
+            </div>
             <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-[var(--foreground-subtle)]" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--foreground-subtle)]" />
               <input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search queue..."
-                className="pl-7 pr-3 py-1.5 text-xs bg-[var(--surface)] border border-[var(--border)] rounded-lg text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:border-blue-500 w-48"
+                placeholder="Filter queue..."
+                aria-label="Filter today's queue"
+                className="pl-8 pr-3 py-1.5 h-9 text-xs bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/30 focus:border-[var(--primary)] w-52"
               />
             </div>
           </div>
 
           {isLoading ? (
-            <div className="flex items-center justify-center py-12 text-xs text-[var(--foreground-subtle)] gap-2">
-              <Loader2 className="w-4 h-4 animate-spin" /> Loading live queue...
-            </div>
+            <LoadingSkeletonGrid cards={0} rows={4} />
           ) : filteredQueue.length === 0 ? (
-            <Card className="border-[var(--border)] p-8 text-center space-y-2">
-              <Users className="w-6 h-6 text-[var(--foreground-subtle)] mx-auto" />
-              <p className="text-xs font-medium text-[var(--foreground)]">No patients in today&apos;s queue</p>
-              <p className="text-[11px] text-[var(--foreground-subtle)]">
-                New check-ins from Receptionist appear here automatically.
-              </p>
-              <Link href="/doctor/patients">
-                <Button size="sm" variant="outline" className="mt-2">
-                  Browse Patients
-                </Button>
-              </Link>
-            </Card>
+            <EmptyState
+              icon={Users}
+              title="No patients in today's queue"
+              description="New check-ins from Receptionist appear here automatically without page refresh."
+              action={
+                <Link href="/doctor/patients">
+                  <Button size="sm" variant="outline">
+                    Browse Patient Registry
+                  </Button>
+                </Link>
+              }
+            />
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               {filteredQueue.map((item) => {
                 const isUrgent = item.priority === "emergency" || item.priority === "urgent";
                 return (
                   <div
                     key={item.id}
                     className={cn(
-                      "flex items-center gap-4 p-3.5 rounded-lg border transition-colors group",
+                      "flex flex-wrap sm:flex-nowrap items-center gap-3.5 p-3.5 rounded-2xl border bg-[var(--surface)] shadow-[var(--shadow-xs)] transition-all duration-150",
                       item.status === "completed"
-                        ? "border-[var(--border-subtle)] opacity-60"
+                        ? "border-[var(--border-subtle)] opacity-65"
                         : isUrgent
-                        ? "border-red-500/25 bg-red-500/5 hover:bg-red-500/10"
-                        : "border-[var(--border)] hover:bg-[var(--surface-elevated)]"
+                        ? "border-[var(--critical-border)] bg-[var(--critical-bg)]/60"
+                        : "border-[var(--border)] hover:border-[var(--primary)]/40 hover:shadow-[var(--shadow-sm)]"
                     )}
                   >
                     <div
                       className={cn(
-                        "flex items-center justify-center w-9 h-9 rounded-full text-xs font-semibold shrink-0",
-                        isUrgent ? "bg-red-500/20 text-red-400" : "bg-blue-500/20 text-blue-400"
+                        "flex items-center justify-center w-10 h-10 rounded-xl text-xs font-mono font-bold shrink-0",
+                        isUrgent
+                          ? "bg-[var(--critical-bg)] text-[var(--critical)] border border-[var(--critical-border)]"
+                          : "bg-[var(--primary-soft)] text-[var(--primary)] border border-[var(--primary)]/20"
                       )}
                     >
                       {item.queue_number ? `#${item.queue_number}` : item.patient_name.charAt(0)}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="text-sm font-medium text-[var(--foreground)] truncate">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-[var(--foreground)] truncate">
                           {item.patient_name}
                         </p>
                         {item.age && (
-                          <span className="text-[10px] text-[var(--foreground-subtle)]">
+                          <span className="text-[11px] font-mono text-[var(--foreground-subtle)]">
                             {item.age}{item.gender ?? ""}
                           </span>
                         )}
                         {isUrgent && (
-                          <Badge variant="destructive" className="text-[9px] py-0 px-1.5 h-3.5">
+                          <Badge variant="destructive" className="text-[10px]">
                             {item.priority}
                           </Badge>
                         )}
                         {item.status === "completed" && (
-                          <Badge variant="success" className="text-[9px] py-0 px-1.5 h-3.5">
+                          <Badge variant="success" className="text-[10px]">
                             Done
                           </Badge>
                         )}
@@ -502,9 +505,9 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
                       </p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-[11px] font-medium text-[var(--foreground-muted)] capitalize">
-                        {item.status}
-                      </p>
+                      <Badge variant={item.status === "in-consultation" ? "default" : "secondary"} className="capitalize">
+                        {item.status.replace(/-/g, " ")}
+                      </Badge>
                     </div>
                     {item.status !== "completed" && (
                       <Button
@@ -514,9 +517,9 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
                         className="shrink-0"
                       >
                         {startingId === item.id ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
-                          <Stethoscope className="w-3 h-3" />
+                          <Stethoscope className="w-3.5 h-3.5" />
                         )}
                         {item.consultation_ref ? "Resume" : "Start"}
                       </Button>

@@ -11,6 +11,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
 
 interface AdminDashboardClientProps {
   user: { id: string; name: string; email: string; role: string };
@@ -73,56 +75,65 @@ export function AdminDashboardClient({ user }: AdminDashboardClientProps) {
   ];
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--foreground)]">Admin Overview</h1>
-          <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            Signed in as {user.name} · System health, user activity, and compliance
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={() => void loadDashboard()} className="gap-1.5">
-            <RefreshCw className="w-3.5 h-3.5" />
-            Refresh
-          </Button>
-          <Link href="/admin/settings">
-            <Button variant="outline" size="sm" className="gap-1.5">
-              <Settings className="w-3.5 h-3.5" />
-              Settings
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+      <PageHeader
+        eyebrow="Operations & Compliance"
+        title="Admin Overview"
+        description={`Signed in as ${user.name} · Workspace telemetry, user governance, and audit chain integrity`}
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => void loadDashboard()} className="gap-1.5 h-9">
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
             </Button>
-          </Link>
-        </div>
-      </div>
+            <Link href="/admin/settings">
+              <Button size="sm" className="gap-1.5 h-9">
+                <Settings className="w-3.5 h-3.5" />
+                Settings
+              </Button>
+            </Link>
+          </>
+        }
+      />
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: "Total Consultations", value: isLoading ? "—" : String(analytics?.totalConsultations ?? 0), icon: Activity, color: "text-blue-400", bg: "bg-blue-500/10", delta: "Workspace total" },
-          { label: "Active Doctors", value: isLoading ? "—" : String(analytics?.activeDoctors ?? 0), icon: Users, color: "text-green-400", bg: "bg-green-500/10", delta: "Verified clinicians" },
-          { label: "Open Safety Alerts", value: isLoading ? "—" : String(recentAlerts.length || analytics?.openSafetyAlerts || 0), icon: Shield, color: "text-red-400", bg: "bg-red-500/10", delta: "Unacknowledged" },
-          { label: "Audit Events", value: isLoading ? "—" : String(analytics?.auditEvents ?? 0), icon: Database, color: "text-purple-400", bg: "bg-purple-500/10", delta: "SHA-256 chain" },
-        ].map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <motion.div key={stat.label} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-              <Card>
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs text-[var(--foreground-subtle)]">{stat.label}</p>
-                      <p className="text-2xl font-bold text-[var(--foreground)] mt-0.5">{stat.value}</p>
-                      <p className="text-[10px] text-[var(--foreground-subtle)] mt-1">{stat.delta}</p>
-                    </div>
-                    <div className={`flex items-center justify-center w-9 h-9 rounded-lg ${stat.bg}`}>
-                      <Icon className={`w-4 h-4 ${stat.color}`} />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          );
-        })}
+        <StatCard
+          index={0}
+          label="Total Consultations"
+          value={analytics?.totalConsultations ?? 0}
+          loading={isLoading}
+          icon={Activity}
+          tone="primary"
+          sublabel="Workspace total"
+        />
+        <StatCard
+          index={1}
+          label="Active Doctors"
+          value={analytics?.activeDoctors ?? 0}
+          loading={isLoading}
+          icon={Users}
+          tone="safe"
+          sublabel="Verified clinicians"
+        />
+        <StatCard
+          index={2}
+          label="Open Safety Alerts"
+          value={recentAlerts.length || analytics?.openSafetyAlerts || 0}
+          loading={isLoading}
+          icon={Shield}
+          tone="critical"
+          sublabel="Unacknowledged"
+        />
+        <StatCard
+          index={3}
+          label="Audit Events"
+          value={analytics?.auditEvents ?? 0}
+          loading={isLoading}
+          icon={Database}
+          tone="violet"
+          sublabel="SHA-256 chain"
+        />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

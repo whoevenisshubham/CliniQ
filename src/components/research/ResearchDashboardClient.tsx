@@ -29,6 +29,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { ErrorState, LoadingSkeletonGrid } from "@/components/ui/state-panels";
+import { ClinicalChartTooltip } from "@/components/ui/chart-tooltip";
 
 interface ResearchDashboardClientProps {
   user?: { id: string; name: string; email: string; role: string };
@@ -111,80 +115,52 @@ export function ResearchDashboardClient({ user, view = "overview" }: ResearchDas
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--foreground)]">{titleByView[view] ?? "Research Insights"}</h1>
-          <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            Signed in as {user?.name ?? "Researcher"} · De-identified population health aggregates
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <a
-            href="/api/research?format=csv"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-elevated)] transition-colors"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export De-Identified CSV
-          </a>
-          <Button variant="ghost" size="sm" onClick={() => void loadResearch()} className="gap-1.5 text-xs">
-            <RefreshCw className="w-3.5 h-3.5" />
-            Refresh
-          </Button>
-        </div>
-      </div>
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+      <PageHeader
+        eyebrow="Epidemiology & Population Cohort"
+        title={titleByView[view] ?? "Research Insights"}
+        description={`Signed in as ${user?.name ?? "Researcher"} · De-identified aggregates strictly from consented records`}
+        actions={
+          <>
+            <a
+              href="/api/research?format=csv"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 h-9 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-elevated)] transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export De-Identified CSV
+            </a>
+            <Button variant="outline" size="sm" onClick={() => void loadResearch()} className="gap-1.5 h-9 text-xs">
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
+            </Button>
+          </>
+        }
+      />
 
       {/* Privacy notice */}
-      <div className="flex flex-wrap items-center gap-3 p-3 rounded-lg bg-green-500/10 border border-green-500/25">
-        <div className="w-6 h-6 flex items-center justify-center rounded-full bg-green-500/20">
-          <Database className="w-3 h-3 text-green-400" />
+      <div className="flex flex-wrap items-center gap-3 p-3.5 rounded-2xl bg-[var(--safe-bg)] border border-[var(--safe-border)]">
+        <div className="w-8 h-8 flex items-center justify-center rounded-xl bg-emerald-500/15">
+          <Database className="w-4 h-4 text-[var(--safe)]" />
         </div>
-        <div>
-          <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">De-Identified Aggregate Access</p>
-          <p className="text-[10px] text-[var(--foreground-muted)]">
-            Patient identifiers (name, phone, exact DOB, ABHA ID) are excluded; age is bucketed into brackets.
+        <div className="flex-1 min-w-[200px]">
+          <p className="text-xs font-semibold text-[var(--safe)]">De-Identified Aggregate Access</p>
+          <p className="text-[11px] text-[var(--foreground-muted)]">
+            Patient identifiers (name, phone, exact DOB, ABHA ID) are excluded; ages are bucketed into cohort strata.
           </p>
         </div>
-        <Badge variant="success" className="ml-auto text-[9px] shrink-0">
+        <Badge variant="success" className="text-[10px] shrink-0">
           {data?.consentedPatients ?? 0} Synthetic Cohort Profiles
         </Badge>
       </div>
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 flex items-center justify-between text-xs text-red-700 dark:text-red-300">
-          <span>{error}</span>
-          <Button size="sm" variant="outline" onClick={() => void loadResearch()}>Retry</Button>
-        </div>
-      )}
+      {error && <ErrorState message={error} onRetry={() => void loadResearch()} />}
 
       {/* KPI Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: "Total Cases", value: isLoading ? "—" : String(data?.totalCases ?? 0), delta: "6-month encounters", icon: Database },
-          { label: "Disease Clusters", value: isLoading ? "—" : String(data?.activeClusters ?? 0), delta: "Coded conditions", icon: Globe },
-          { label: "ICD Codes Mapped", value: isLoading ? "—" : String(data?.uniqueIcdCodes ?? 0), delta: "ICD-10-CM taxonomy", icon: FlaskConical },
-          { label: "Cohort Profiles", value: isLoading ? "—" : String(data?.consentedPatients ?? 0), delta: "Anonymized brackets", icon: Users },
-        ].map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <motion.div key={stat.label} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-              <Card>
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs text-[var(--foreground-subtle)]">{stat.label}</p>
-                      <p className="text-2xl font-bold text-[var(--foreground)] mt-0.5">{stat.value}</p>
-                      <p className="text-[10px] text-[var(--foreground-subtle)] mt-1">{stat.delta}</p>
-                    </div>
-                    <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-blue-500/10">
-                      <Icon className="w-4 h-4 text-blue-400" />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          );
-        })}
+        <StatCard index={0} label="Total Cases" value={data?.totalCases ?? 0} loading={isLoading} icon={Database} tone="primary" sublabel="6-month encounters" />
+        <StatCard index={1} label="Disease Clusters" value={data?.activeClusters ?? 0} loading={isLoading} icon={Globe} tone="info" sublabel="Coded conditions" />
+        <StatCard index={2} label="ICD Codes Mapped" value={data?.uniqueIcdCodes ?? 0} loading={isLoading} icon={FlaskConical} tone="violet" sublabel="ICD-10-CM taxonomy" />
+        <StatCard index={3} label="Cohort Profiles" value={data?.consentedPatients ?? 0} loading={isLoading} icon={Users} tone="safe" sublabel="Anonymized brackets" />
       </div>
 
       {/* Charts Row: Acute vs Chronic Wave + Age Brackets */}
@@ -199,9 +175,7 @@ export function ResearchDashboardClient({ user, view = "overview" }: ResearchDas
           <CardContent>
             <div className="h-56">
               {isLoading ? (
-                <div className="h-full flex items-center justify-center text-xs text-[var(--foreground-subtle)] gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin" /> Loading trend...
-                </div>
+                <LoadingSkeletonGrid cards={0} rows={3} />
               ) : !data?.monthlyTrend?.length ? (
                 <div className="h-full flex items-center justify-center text-xs text-[var(--foreground-subtle)]">
                   No monthly encounter trend available.
@@ -212,7 +186,7 @@ export function ResearchDashboardClient({ user, view = "overview" }: ResearchDas
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                     <XAxis dataKey="month" tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} />
                     <YAxis tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} />
-                    <Tooltip contentStyle={{ background: "var(--surface-elevated)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 11 }} />
+                    <Tooltip content={<ClinicalChartTooltip />} />
                     <Area type="monotone" dataKey="chronicCare" stackId="1" stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.25} name="Chronic Care" />
                     <Area type="monotone" dataKey="acuteInfections" stackId="1" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.3} name="Acute / Infectious" />
                   </AreaChart>
@@ -241,7 +215,7 @@ export function ResearchDashboardClient({ user, view = "overview" }: ResearchDas
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                     <XAxis dataKey="group" tick={{ fill: "var(--foreground-subtle)", fontSize: 11 }} />
                     <YAxis tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} />
-                    <Tooltip contentStyle={{ background: "var(--surface-elevated)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 11 }} />
+                    <Tooltip content={<ClinicalChartTooltip />} />
                     <Bar dataKey="count" fill="#10b981" radius={[6, 6, 0, 0]} name="Patients" />
                   </BarChart>
                 </ResponsiveContainer>

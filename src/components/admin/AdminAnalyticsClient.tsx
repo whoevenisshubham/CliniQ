@@ -15,6 +15,11 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { ErrorState } from "@/components/ui/state-panels";
+import { ClinicalChartTooltip } from "@/components/ui/chart-tooltip";
 import {
   AreaChart,
   Area,
@@ -96,98 +101,69 @@ export function AdminAnalyticsClient({ user: _user }: AdminAnalyticsClientProps)
   const doctorPerf = analytics?.doctor_performance ?? [];
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--foreground)]">Analytics</h1>
-          <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            Live hospital performance, clinical trends, and Jan Aushadhi savings
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {loading && <Loader2 className="w-4 h-4 animate-spin text-blue-400" />}
-          <div className="flex bg-[var(--surface)] rounded-lg p-0.5 border border-[var(--border)]">
-            {(["7d", "30d", "90d", "1y"] as const).map((range) => (
-              <button
-                key={range}
-                type="button"
-                onClick={() => setTimeRange(range)}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
-                  timeRange === range
-                    ? "bg-blue-600 text-white shadow"
-                    : "text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
-                }`}
-              >
-                {range.toUpperCase()}
-              </button>
-            ))}
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+      <PageHeader
+        eyebrow="Workspace Intelligence"
+        title="Clinical & Revenue Analytics"
+        description="Live clinic throughput, billing mix, safety compliance, and Jan Aushadhi generic savings"
+        actions={
+          <div className="flex items-center gap-2">
+            {loading && <Loader2 className="w-4 h-4 animate-spin text-[var(--primary)]" />}
+            <SegmentedControl
+              size="sm"
+              value={timeRange}
+              onChange={setTimeRange}
+              options={[
+                { key: "7d", label: "7D" },
+                { key: "30d", label: "30D" },
+                { key: "90d", label: "90D" },
+                { key: "1y", label: "1Y" },
+              ]}
+            />
           </div>
-        </div>
-      </div>
+        }
+      />
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-xs text-red-700 dark:text-red-300">
-          {error}
-        </div>
-      )}
+      {error && <ErrorState message={error} />}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          {
-            label: "Total Revenue",
-            value: stats ? `₹${Number(stats.total_revenue).toLocaleString("en-IN")}` : "—",
-            sub: `${timeRange.toUpperCase()} billed drafts`,
-            icon: DollarSign,
-            color: "text-green-400",
-            bg: "bg-green-500/10",
-          },
-          {
-            label: "Total Consultations",
-            value: stats ? String(stats.total_consultations) : "—",
-            sub: `${stats?.active_consultations ?? 0} active · ${stats?.today_consultations ?? 0} today`,
-            icon: Activity,
-            color: "text-blue-400",
-            bg: "bg-blue-500/10",
-          },
-          {
-            label: "Patient Monthly Savings",
-            value: stats ? `₹${Number(stats.jan_aushadhi_savings).toLocaleString("en-IN")}` : "—",
-            sub: "Jan Aushadhi generic delta",
-            icon: IndianRupee,
-            color: "text-emerald-400",
-            bg: "bg-emerald-500/10",
-          },
-          {
-            label: "Safety Compliance",
-            value: stats ? `${stats.safety_compliance_pct}%` : "—",
-            sub: `${stats?.open_safety_alerts ?? 0} open alert(s) pending`,
-            icon: Shield,
-            color: "text-purple-400",
-            bg: "bg-purple-500/10",
-          },
-        ].map((kpi, i) => {
-          const Icon = kpi.icon;
-          return (
-            <motion.div key={kpi.label} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-              <Card>
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-[10px] text-[var(--foreground-subtle)]">{kpi.label}</p>
-                      <p className="text-2xl font-bold text-[var(--foreground)] mt-0.5">{kpi.value}</p>
-                      <p className="text-[10px] text-[var(--foreground-muted)] mt-1">{kpi.sub}</p>
-                    </div>
-                    <div className={`w-9 h-9 rounded-lg ${kpi.bg} flex items-center justify-center`}>
-                      <Icon className={`w-4 h-4 ${kpi.color}`} />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          );
-        })}
+        <StatCard
+          index={0}
+          label="Total Revenue"
+          value={stats ? `₹${Number(stats.total_revenue).toLocaleString("en-IN")}` : "—"}
+          loading={loading}
+          icon={DollarSign}
+          tone="safe"
+          sublabel={`${timeRange.toUpperCase()} billed drafts`}
+        />
+        <StatCard
+          index={1}
+          label="Total Consultations"
+          value={stats?.total_consultations ?? 0}
+          loading={loading}
+          icon={Activity}
+          tone="primary"
+          sublabel={`${stats?.active_consultations ?? 0} active · ${stats?.today_consultations ?? 0} today`}
+        />
+        <StatCard
+          index={2}
+          label="Patient Monthly Savings"
+          value={stats ? `₹${Number(stats.jan_aushadhi_savings).toLocaleString("en-IN")}` : "—"}
+          loading={loading}
+          icon={IndianRupee}
+          tone="info"
+          sublabel="Jan Aushadhi generic delta"
+        />
+        <StatCard
+          index={3}
+          label="Safety Compliance"
+          value={stats ? `${stats.safety_compliance_pct}%` : "—"}
+          loading={loading}
+          icon={Shield}
+          tone="violet"
+          sublabel={`${stats?.open_safety_alerts ?? 0} open alert(s) pending`}
+        />
       </div>
 
       {/* Charts Grid */}
@@ -217,7 +193,7 @@ export function AdminAnalyticsClient({ user: _user }: AdminAnalyticsClientProps)
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                     <XAxis dataKey="month" tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} />
                     <YAxis tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} />
-                    <Tooltip contentStyle={{ background: "var(--surface-elevated)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 11 }} />
+                    <Tooltip content={<ClinicalChartTooltip />} />
                     <Area type="monotone" dataKey="consultations" stroke="#3b82f6" fill="url(#volGrad)" strokeWidth={2} name="Consultations" />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -248,7 +224,7 @@ export function AdminAnalyticsClient({ user: _user }: AdminAnalyticsClientProps)
                           <Cell key={i} fill={entry.color} />
                         ))}
                       </Pie>
-                      <Tooltip contentStyle={{ background: "var(--surface-elevated)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 11 }} />
+                      <Tooltip content={<ClinicalChartTooltip />} />
                     </PieChart>
                   </ResponsiveContainer>
                 </div>
@@ -285,7 +261,7 @@ export function AdminAnalyticsClient({ user: _user }: AdminAnalyticsClientProps)
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
                     <XAxis type="number" tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} />
                     <YAxis type="category" dataKey="name" tick={{ fill: "var(--foreground-muted)", fontSize: 10 }} width={140} />
-                    <Tooltip contentStyle={{ background: "var(--surface-elevated)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 11 }} />
+                    <Tooltip content={<ClinicalChartTooltip />} />
                     <Bar dataKey="count" fill="#8b5cf6" radius={[0, 4, 4, 0]} name="Cases" />
                   </BarChart>
                 </ResponsiveContainer>
@@ -313,7 +289,7 @@ export function AdminAnalyticsClient({ user: _user }: AdminAnalyticsClientProps)
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                     <XAxis dataKey="month" tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} />
                     <YAxis tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} />
-                    <Tooltip contentStyle={{ background: "var(--surface-elevated)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 11 }} />
+                    <Tooltip content={<ClinicalChartTooltip />} />
                     <Bar dataKey="alerts" fill="#ef4444" radius={[4, 4, 0, 0]} name="Total Alerts" />
                     <Bar dataKey="acknowledged" fill="#22c55e" radius={[4, 4, 0, 0]} name="Acknowledged" />
                   </BarChart>

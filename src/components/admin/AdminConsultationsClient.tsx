@@ -129,7 +129,7 @@ export function AdminConsultationsClient({ user }: AdminConsultationsClientProps
             </div>
 
             {/* Stats */}
-            <div className="grid grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 {[
                     { label: "Total Consultations", value: consultations.length.toString(), color: "text-blue-400", bg: "bg-blue-500/10" },
                     { label: "Today", value: totalToday.toString(), color: "text-green-400", bg: "bg-green-500/10" },
@@ -146,8 +146,8 @@ export function AdminConsultationsClient({ user }: AdminConsultationsClientProps
             </div>
 
             {/* Filters */}
-            <div className="flex items-center gap-3">
-                <div className="relative flex-1">
+            <div className="flex flex-wrap items-center gap-3">
+                <div className="relative flex-1 min-w-[200px]">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--foreground-subtle)]" />
                     <input
                         type="text"
@@ -183,7 +183,8 @@ export function AdminConsultationsClient({ user }: AdminConsultationsClientProps
 
             {/* Table */}
             <Card>
-                <CardContent className="p-0">
+                <CardContent className="p-0 overflow-x-auto">
+                    <div className="min-w-[720px]">
                     {/* Table header */}
                     <div className="grid grid-cols-[80px_1fr_1fr_100px_80px_90px_80px_100px] gap-2 px-4 py-2.5 border-b border-[var(--border)] text-[9px] text-[var(--foreground-subtle)] uppercase tracking-wider font-semibold">
                         <span>ID</span>
@@ -235,7 +236,7 @@ export function AdminConsultationsClient({ user }: AdminConsultationsClientProps
                                         animate={{ opacity: 1, height: "auto" }}
                                         className="bg-[var(--surface-elevated)] border-b border-[var(--border)] px-4 py-3"
                                     >
-                                        <div className="grid grid-cols-4 gap-4 text-xs">
+                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
                                             <div>
                                                 <p className="text-[10px] text-[var(--foreground-subtle)] uppercase mb-0.5">Duration</p>
                                                 <p className="text-[var(--foreground)] flex items-center gap-1"><Clock className="w-3 h-3" />{c.duration}</p>
@@ -262,6 +263,7 @@ export function AdminConsultationsClient({ user }: AdminConsultationsClientProps
                             </motion.div>
                         );
                     })}
+                    </div>
                 </CardContent>
             </Card>
         </div>

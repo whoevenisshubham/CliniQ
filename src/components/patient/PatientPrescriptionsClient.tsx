@@ -707,7 +707,7 @@ export function PatientPrescriptionsClient({ user }: PatientPrescriptionsClientP
                                     </div>
 
                                     {/* Price comparison */}
-                                    <div className="grid grid-cols-3 gap-2">
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                         <div className="bg-[var(--surface)] rounded-lg p-2.5 text-center border border-[var(--border)]">
                                             <p className="text-[9px] text-[var(--foreground-subtle)] uppercase">Brand</p>
                                             <p className="text-sm font-bold text-[var(--foreground-muted)] line-through mt-0.5">₹{rx.brand_price}</p>

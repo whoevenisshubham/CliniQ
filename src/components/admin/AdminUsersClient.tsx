@@ -135,7 +135,7 @@ export function AdminUsersClient({ user }: AdminUsersClientProps) {
                                 </CardTitle>
                             </CardHeader>
                             <CardContent>
-                                <div className="grid grid-cols-4 gap-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                                     <div>
                                         <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">Full Name</label>
                                         <input value={newUser.name} onChange={(e) => setNewUser({ ...newUser, name: e.target.value })} placeholder="Dr. Jane Doe" className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50" />
@@ -165,7 +165,7 @@ export function AdminUsersClient({ user }: AdminUsersClientProps) {
             </AnimatePresence>
 
             {/* Role tabs + Search */}
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
                 <div className="flex bg-[var(--surface)] rounded-lg p-0.5 border border-[var(--border)] overflow-x-auto">
                     {[
                         { key: "all", label: "All" },
@@ -195,7 +195,8 @@ export function AdminUsersClient({ user }: AdminUsersClientProps) {
 
             {/* Users Table */}
             <Card>
-                <CardContent className="p-0">
+                <CardContent className="p-0 overflow-x-auto">
+                    <div className="min-w-[680px]">
                     <div className="grid grid-cols-[1fr_1fr_100px_100px_100px_80px] gap-2 px-4 py-2.5 border-b border-[var(--border)] text-[9px] text-[var(--foreground-subtle)] uppercase tracking-wider font-semibold">
                         <span>User</span>
                         <span>Email</span>
@@ -238,6 +239,7 @@ export function AdminUsersClient({ user }: AdminUsersClientProps) {
                             </motion.div>
                         );
                     })}
+                    </div>
                 </CardContent>
             </Card>
         </div>
