@@ -73,7 +73,6 @@ export async function POST(request: Request) {
     const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, maxRetries: 0, timeout: 45000 });
     let response;
     let usedModel = "";
-    let lastError: unknown = null;
 
     for (const model of models) {
       try {
@@ -92,7 +91,7 @@ export async function POST(request: Request) {
         usedModel = model;
         break;
       } catch (err) {
-        lastError = err;
+        console.warn(`[prescription-scan] Vision model ${model} unavailable:`, err instanceof Error ? err.message : err);
       }
     }
 

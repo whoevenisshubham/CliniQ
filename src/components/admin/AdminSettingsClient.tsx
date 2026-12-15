@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
     Settings, Save, Building2, Globe, Clock, Languages,
@@ -74,7 +74,48 @@ export function AdminSettingsClient({ user }: AdminSettingsClientProps) {
         setList((prev) => prev.map((item) => item.id === id ? { ...item, enabled: !item.enabled } : item));
     };
 
+    const storageKey = `cliniq_admin_settings:${user.id}`;
+
+    useEffect(() => {
+        try {
+            const raw = localStorage.getItem(storageKey);
+            if (!raw) return;
+            const parsed = JSON.parse(raw) as {
+                hospital?: typeof hospital;
+                aiConfig?: typeof aiConfig;
+                notifications?: typeof notifications;
+                complianceStates?: Record<string, boolean>;
+                integrationStates?: Record<string, boolean>;
+            };
+            if (parsed.hospital) setHospital(parsed.hospital);
+            if (parsed.aiConfig) setAiConfig(parsed.aiConfig);
+            if (parsed.notifications) setNotifications(parsed.notifications);
+            if (parsed.complianceStates) {
+                setCompliance((prev) => prev.map((c) => ({ ...c, enabled: parsed.complianceStates?.[c.id] ?? c.enabled })));
+            }
+            if (parsed.integrationStates) {
+                setIntegrations((prev) => prev.map((it) => ({ ...it, enabled: parsed.integrationStates?.[it.id] ?? it.enabled })));
+            }
+        } catch {
+            /* ignore invalid stored admin settings */
+        }
+    }, [storageKey]);
+
     const handleSave = () => {
+        try {
+            localStorage.setItem(
+                storageKey,
+                JSON.stringify({
+                    hospital,
+                    aiConfig,
+                    notifications,
+                    complianceStates: Object.fromEntries(compliance.map((c) => [c.id, c.enabled])),
+                    integrationStates: Object.fromEntries(integrations.map((i) => [i.id, i.enabled])),
+                })
+            );
+        } catch {
+            /* storage unavailable */
+        }
         setSaved(true);
         setTimeout(() => setSaved(false), 2000);
     };

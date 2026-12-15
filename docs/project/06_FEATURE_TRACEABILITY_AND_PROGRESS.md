@@ -1,7 +1,7 @@
 # 06 — CLINIQ+ V2 Feature Traceability & Execution Progress
 
-**Last Updated:** 2026-12-14 (M5 Complete — Integration QA, Theme/Responsive Polish, `.env.example` & Portfolio README)
-**Current Branch:** `codex/v2-containment` (`5470a91` + M5 commit)
+**Last Updated:** 2026-12-15 (Live Runtime Activation, Google OAuth, Hydration/UI Hardening & Company-Grade Homepage Complete)
+**Current Branch:** `codex/v2-containment` (`e9470d8` + post-M5 runtime polish)
 **Canonical Plan:** [00_MASTER_PROJECT_PLAN.md](00_MASTER_PROJECT_PLAN.md)
 **Runbook & Prompts:** [05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md](05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md)
 
@@ -67,17 +67,14 @@
 - **M3 Condition Closures:** Verified `patient/layout.tsx` `DashboardShell` wrapping, `DoctorDashboardClient` & `FlashbackCard` stringified flashback mapping, `GET /api/patients/[id]/appointments` scoped `doctors` & `PatientAppointmentsClient` `queue_position` + `useClinicRealtime` + `res.ok` check, `PatientsClient` `/consultations` route & `latest_vitals`/`upcoming_appointment` mapping, `PatientReportsClient` `/api/documents` card, and `useClinicRealtime` `broadcastSubscribed` timer cleanup.
 - **TypeScript & Production Build:** Ran `npm run typecheck` (`exit 0`) and `npm run build` (`exit 0`, `51/51` static pages compiled with Next `16.1.6 --webpack`), verifying `PatientDigitalTwin`, `ClinicalCommandPalette`, `/api/verify/[hash]`, `/verify/[hash]`, and `DocumentJumpPreview`.
 
-### 3.5 Unverified / Credential-Gated Runtime Dependencies
-- **Live External Providers (Credential-Gated):** `.env.local` is absent locally. Live Deepgram Nova-3 WS streaming/tokens, Groq `llama-3.3-70b-versatile` extraction/translation/RAG, Groq `llama-4-scout` Vision OCR, and live Supabase RPC/DB persistence & Realtime Broadcast remain unexecuted against live endpoints until `.env.local` is configured in M5.
+### 3.5 Live Runtime Verification & Remaining Credential-Gated Flows (2026-12-15)
+- **Connected Live Services Verified:** `.env.local` configured for Supabase (`vjlbulywfkixfdsibqgc.supabase.co`), Deepgram (`nova-3`), Groq (`openai/gpt-oss-20b` / `qwen/qwen3.8-27b` via shared `src/lib/server/ai/groq-chat.ts`), and Google OAuth (`"google": true` verified on `/auth/v1/settings`, flags enabled).
+- **Live Browser & Console QA:** Verified light/dark homepage (`/` + 4 `LandingShowcase` tabs), `/login` Google OAuth entry redirect (`accounts.google.com`), Doctor workflows (`/doctor`, `/doctor/patients`, `/doctor/emr`, `/doctor/alerts`, `/doctor/billing`, `/consultations` with **0 React hydration errors** & **0 console errors**), `/verify/[hash]` QR seal verification, and Patient/Admin screens (`/patient/chat` Hybrid RAG citations, `/patient/reports`, `/patient/prescriptions`, `/patient/account` persistence, `/admin/settings`, `/admin/audit`).
+- **Remaining Credential-Gated Checks:** Interactive external Google account sign-in round-trip (`accounts.google.com` -> `/auth/callback`) requires user Google credentials, and live `POST /api/prescription-scan` requires a multimodal vision model enabled on the active Groq org (cleanly returns `503 OCR_MODEL_UNAVAILABLE` otherwise).
 
 ---
 
-## 4. Active Blockers & Technical Constraints (Entering M5)
+## 4. Current Workspace State
 
-1. **Missing `.env.local` for Live Provider / DB Runtime Tests:** Builds and typechecks pass without it, and UI/API layers degrade gracefully when keys are absent, but live DB seeding and end-to-end walkthroughs require `.env.local`.
-
----
-
-## 5. Immediate Next Action
-
-Execute **Milestone 5 (M5 — Integration QA, Theme/Responsive Polish, `.env.example` & Portfolio README)** using the `/goal` prompt in [05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md](05_EXECUTION_ROADMAP_AND_GOAL_PROMPTS.md).
+1. **Completed Milestones:** M0–M5 + live Supabase/Deepgram/Groq activation + Google OAuth onboarding + zero-hydration/QR-seal UI polish + company-grade flagship homepage (`/`).
+2. **Remaining User-Owned Actions:** Optional live interactive Google sign-in test using a personal Google account on `/login`, and explicit owner authorization before pushing/merging `codex/v2-containment` into `main`.
