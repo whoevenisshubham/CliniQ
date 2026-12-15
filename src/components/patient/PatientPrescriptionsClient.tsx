@@ -429,24 +429,33 @@ export function PatientPrescriptionsClient({ user }: PatientPrescriptionsClientP
                 if (data.prescriptions?.length > 0) {
                     const active = data.prescriptions
                         .filter((rx: Record<string, unknown>) => rx.status === 'active')
-                        .map((rx: Record<string, unknown>) => ({
-                            id: rx.id as string,
-                            name: rx.medication_name as string,
-                            generic_name: (rx.generic_name ?? '') as string,
-                            frequency: (rx.frequency ?? '') as string,
-                            duration: (rx.duration ?? 'Ongoing') as string,
-                            prescribed_by: ((rx.doctor as { name?: string })?.name ?? 'Doctor') as string,
-                            prescribed_date: new Date(rx.prescribed_at as string).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' }),
-                            brand_price: Number(rx.brand_price ?? 0),
-                            generic_price: Number(rx.generic_price ?? 0),
-                            jan_aushadhi_price: Number(rx.jan_aushadhi_price ?? 0),
-                            jan_aushadhi_available: Boolean(rx.jan_aushadhi_available),
-                            jan_aushadhi_store: 'Jan Aushadhi Kendra, Sector 15',
-                            jan_aushadhi_distance: '2.3 km',
-                            adherence: Math.floor(Math.random() * 15) + 85,
-                            refill_days: Math.floor(Math.random() * 20) + 5,
-                            instructions: (rx.instructions ?? '') as string,
-                        }));
+                        .map((rx: Record<string, unknown>) => {
+                            const durationText = String(rx.duration ?? "Ongoing");
+                            const daysMatch = durationText.match(/(\d+)\s*d/i);
+                            const totalDays = daysMatch ? Number(daysMatch[1]) : 30;
+                            const prescribedTime = rx.prescribed_at ? new Date(String(rx.prescribed_at)).getTime() : Date.now();
+                            const elapsedDays = Math.max(0, Math.floor((Date.now() - prescribedTime) / 86_400_000));
+                            const computedRefillDays = Math.max(1, totalDays - (elapsedDays % totalDays));
+
+                            return {
+                                id: rx.id as string,
+                                name: rx.medication_name as string,
+                                generic_name: (rx.generic_name ?? "") as string,
+                                frequency: (rx.frequency ?? "") as string,
+                                duration: durationText,
+                                prescribed_by: ((rx.doctor as { name?: string })?.name ?? "Doctor") as string,
+                                prescribed_date: new Date(rx.prescribed_at as string).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
+                                brand_price: Number(rx.brand_price ?? 0),
+                                generic_price: Number(rx.generic_price ?? 0),
+                                jan_aushadhi_price: Number(rx.jan_aushadhi_price ?? 0),
+                                jan_aushadhi_available: Boolean(rx.jan_aushadhi_available),
+                                jan_aushadhi_store: (rx.jan_aushadhi_store ?? "PM Janaushadhi Kendra") as string,
+                                jan_aushadhi_distance: rx.jan_aushadhi_store ? "Nearest Kendra" : "",
+                                adherence: typeof rx.adherence_percent === "number" ? rx.adherence_percent : 100,
+                                refill_days: computedRefillDays,
+                                instructions: (rx.instructions ?? "") as string,
+                            };
+                        });
                     const past = data.prescriptions
                         .filter((rx: Record<string, unknown>) => rx.status !== 'active')
                         .map((rx: Record<string, unknown>) => ({

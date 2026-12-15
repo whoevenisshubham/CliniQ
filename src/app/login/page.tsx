@@ -3,7 +3,8 @@
 import { ThemeToggle } from "@/components/shared/ThemeProvider";
 import {announceSessionChange} from '@/lib/client/session-events';
 import {verifiedGoogleStartUrl} from '@/lib/client/oauth';
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import {
   Activity,
@@ -43,6 +44,11 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [showDemo, setShowDemo] = useState(false);
   const googleEnabled=process.env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED==='true';
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oauthErr = params.get("oauth_error");
+    if (oauthErr) setError(oauthErr);
+  }, []);
   async function startGoogle(){
     if(loading)return;setLoading(true);setError(null);
     try{const response=await fetch('/api/auth/google',{method:'POST'});const body=await response.json();if(!response.ok)throw new Error(body.error?.message||'Google sign-in is unavailable.');window.location.assign(verifiedGoogleStartUrl(body.data?.url,process.env.NEXT_PUBLIC_SUPABASE_URL));}
@@ -123,7 +129,9 @@ export default function LoginPage() {
 
           <div className="mb-5 p-3 rounded-lg border border-[var(--border)] bg-[var(--surface)]">
             <p className="text-xs leading-relaxed text-[var(--foreground-muted)]">
-              {googleEnabled?'Google opens an empty patient workspace. Existing history is not linked by matching email.':'Use an explicitly provisioned workspace account. Public sign-up and shared demo credentials are unavailable.'}
+              {googleEnabled
+                ? "Sign in with Google for instant Patient Portal onboarding, or use a workspace email & password (or synthetic demo role below)."
+                : "Use an explicitly provisioned workspace account or open Quick Synthetic Demo Sign-In below."}
             </p>
           </div>
 
@@ -215,7 +223,52 @@ export default function LoginPage() {
               )}
             </button>
           </form>
-          {googleEnabled&&<button type="button" className="secondary-button w-full mt-4" disabled={loading} onClick={()=>void startGoogle()}>Continue with Google</button>}
+          {googleEnabled && (
+            <>
+              <div className="relative my-5">
+                <div className="absolute inset-0 flex items-center">
+                  <span className="w-full border-t border-[var(--border)]" />
+                </div>
+                <div className="relative flex justify-center text-[10px] uppercase tracking-wider">
+                  <span className="bg-[var(--background)] px-2 text-[var(--foreground-subtle)]">
+                    Or continue with
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void startGoogle()}
+                className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-[var(--foreground)] text-sm font-medium transition-colors disabled:opacity-50"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.48 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.13H1.03v3.14C3.06 21.2 7.21 24 12 24Z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.03 14.02A7.18 7.18 0 0 1 4.65 12c0-.7.13-1.38.38-2.02V6.84H1.03A11.99 11.99 0 0 0 0 12c0 1.94.46 3.77 1.03 5.16l4-3.14Z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.8 0 3.41.62 4.68 1.84l3.5-3.5C18.08 1.19 15.3 0 12 0 7.21 0 3.06 2.8 1.03 6.84l4 3.14c.98-2.94 3.73-5.23 6.97-5.23Z"
+                  />
+                </svg>
+                <span>Continue with Google</span>
+              </button>
+              <p className="mt-2 text-center text-[11px] text-[var(--foreground-subtle)]">
+                New Google accounts automatically receive a patient profile.{" "}
+                <Link href="/" className="text-[var(--primary)] hover:underline">
+                  Back to home
+                </Link>
+              </p>
+            </>
+          )}
 
           <div className="mt-6 border-t border-[var(--border)] pt-4">
             <button

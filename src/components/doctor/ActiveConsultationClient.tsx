@@ -977,24 +977,30 @@ function EMRSection({
     >
       <div className="flex items-center">
         <button
+          type="button"
           onClick={onToggle}
-          className="flex-1 flex items-center gap-2 px-4 py-2.5 hover:bg-[var(--surface-elevated)] transition-colors"
+          className="flex-1 flex items-center gap-2 px-4 py-2.5 hover:bg-[var(--surface-elevated)] transition-colors min-w-0"
         >
           {icon}
-          <span className="text-xs font-semibold text-[var(--foreground)] flex-1 text-left">
+          <span className="text-xs font-semibold text-[var(--foreground)] flex-1 text-left truncate">
             {title}
           </span>
-          {rightMeta}
           {expanded ? (
-            <ChevronUp className="w-3.5 h-3.5 text-[var(--foreground-subtle)]" />
+            <ChevronUp className="w-3.5 h-3.5 text-[var(--foreground-subtle)] shrink-0" />
           ) : (
-            <ChevronDown className="w-3.5 h-3.5 text-[var(--foreground-subtle)]" />
+            <ChevronDown className="w-3.5 h-3.5 text-[var(--foreground-subtle)] shrink-0" />
           )}
         </button>
+        {rightMeta && (
+          <div className="flex items-center gap-1 pr-2 shrink-0">
+            {rightMeta}
+          </div>
+        )}
         {onAdd && (
           <button
+            type="button"
             onClick={onAdd}
-            className="px-2.5 py-2.5 hover:bg-green-500/10 transition-colors border-l border-[var(--border)]"
+            className="px-2.5 py-2.5 hover:bg-green-500/10 transition-colors border-l border-[var(--border)] shrink-0"
             title="Add new item"
           >
             <Plus className="w-3.5 h-3.5 text-green-400" />
@@ -1253,6 +1259,7 @@ export function ActiveConsultationClient({
   const [isApproving, setIsApproving] = useState(false);
   const [isFinalized, setIsFinalized] = useState(false);
   const [approvedHash, setApprovedHash] = useState<string | null>(null);
+  const [approvedVersionId, setApprovedVersionId] = useState<string | null>(null);
   const [gapToasts, setGapToasts] = useState<Array<{ id: string; message: string }>>([]);
   const [epiInfo, setEpiInfo] = useState<{ season: string; location: string; alert_note: string } | null>(null);
 
@@ -1309,6 +1316,7 @@ export function ActiveConsultationClient({
         const json = (await res.json()) as {
           data?: {
             visit?: { status?: string; revision?: number };
+            approved?: Array<{ id: string; version_no?: number; verification_hash?: string | null }>;
             draft?: {
               snapshot?: ClinicalSnapshot;
               icd_codes?: IcdCode[];
@@ -1336,6 +1344,11 @@ export function ActiveConsultationClient({
         if (d.patient?.name) setPatientName(d.patient.name);
         setPatientAllergies(d.patient?.allergies ?? []);
         setIsFinalized(d.visit?.status === "completed");
+        const latestApproved = Array.isArray(d.approved) && d.approved.length > 0
+          ? d.approved[d.approved.length - 1]
+          : null;
+        setApprovedHash(latestApproved?.verification_hash ?? null);
+        setApprovedVersionId(latestApproved?.id ?? null);
 
         const segs: TranscriptSegment[] = (d.segments ?? []).map((s, idx) => ({
           id: s.id,
@@ -1748,7 +1761,7 @@ export function ActiveConsultationClient({
 
       const json = (await res.json()) as {
         error?: { message?: string };
-        data?: { auditHash?: string };
+        data?: { auditHash?: string; emrVersionId?: string; verificationHash?: string };
       };
       if (!res.ok) {
         setActionError(json.error?.message || `Approval failed (HTTP ${res.status})`);
@@ -1756,7 +1769,12 @@ export function ActiveConsultationClient({
         return;
       }
 
-      if (json.data?.auditHash) setApprovedHash(json.data.auditHash);
+      if (json.data?.verificationHash || json.data?.auditHash) {
+        setApprovedHash(json.data.verificationHash ?? json.data.auditHash ?? null);
+      }
+      if (json.data?.emrVersionId) {
+        setApprovedVersionId(json.data.emrVersionId);
+      }
 
       const prevHash =
         audit_entries.length > 0 ? audit_entries[audit_entries.length - 1].hash : GENESIS_HASH;
@@ -1812,16 +1830,18 @@ export function ActiveConsultationClient({
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <Link href="/doctor">
-            <Button size="sm" className="gap-1.5">
-              Go to Doctor Queue
-            </Button>
+          <Link
+            href="/doctor"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-xs font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] transition-colors"
+          >
+            Go to Doctor Queue
           </Link>
-          <Link href="/consultations?view=history">
-            <Button size="sm" variant="outline" className="gap-1.5">
-              <History className="w-3.5 h-3.5" />
-              Reviewed History
-            </Button>
+          <Link
+            href="/consultations?view=history"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-elevated)] transition-colors"
+          >
+            <History className="w-3.5 h-3.5" />
+            Reviewed History
           </Link>
         </div>
       </div>
@@ -1916,11 +1936,12 @@ export function ActiveConsultationClient({
             Diffs ({diffLog.length})
           </Button>
 
-          <Link href="/consultations?view=history">
-            <Button type="button" variant="ghost" size="sm" className="gap-1.5">
-              <History className="w-3.5 h-3.5" />
-              History
-            </Button>
+          <Link
+            href="/consultations?view=history"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 h-8 text-xs font-medium text-[var(--foreground-muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-elevated)] transition-colors"
+          >
+            <History className="w-3.5 h-3.5" />
+            History
           </Link>
 
           {unacknowledgedCritical > 0 && (
@@ -1965,50 +1986,72 @@ export function ActiveConsultationClient({
               End &amp; Seal EMR
             </Button>
           ) : (
-            <div className="flex items-center gap-2">
-              <Badge variant="success" className="text-[10px] py-1 px-2.5">
-                <CheckCircle2 className="w-3 h-3 mr-1" /> Sealed
-                {approvedHash ? ` · ${approvedHash.slice(0, 8)}` : ""}
-              </Badge>
-              <Button
-                size="sm"
-                className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white"
-                onClick={() => {
-                  const { billing_draft, safety_alerts: alerts } = useConsultationStore.getState();
-                  generateMedicalReport({
-                    patientName,
-                    consultationId: activeConsultationId,
-                    doctorName,
-                    durationMs,
-                    chiefComplaint: emr_entry.chief_complaint,
-                    symptoms: emr_entry.symptoms,
-                    vitals: emr_entry.vitals as Record<string, string | number> | undefined,
-                    physicalExamination: emr_entry.physical_examination,
-                    diagnosis: emr_entry.diagnosis,
-                    icdCodes: emr_entry.icd_codes,
-                    medications: emr_entry.medications,
-                    labTestsOrdered: emr_entry.lab_tests_ordered,
-                    clinicalSummary: emr_entry.clinical_summary,
-                    patientSummary: vernacularSummary?.headline ?? emr_entry.patient_summary,
-                    safetyAlerts: alerts.map((a) => ({
-                      title: a.title,
-                      severity: a.severity,
-                      acknowledged: a.acknowledged,
-                    })),
-                    billing: billing_draft as
-                      | {
-                          items: { description: string; fee: number }[];
-                          subtotal: number;
-                          gst: number;
-                          total: number;
-                        }
-                      | undefined,
-                  });
-                }}
-              >
-                <FileText className="w-3.5 h-3.5" />
-                Generate Report
-              </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {approvedHash ? (
+                <Link
+                  href={`/verify/${approvedHash}`}
+                  target="_blank"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 transition-colors"
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>Sealed · Verify QR ({approvedHash.slice(0, 8)})</span>
+                </Link>
+              ) : (
+                <Badge variant="success" className="text-[10px] py-1 px-2.5">
+                  <CheckCircle2 className="w-3 h-3 mr-1" /> Sealed
+                </Badge>
+              )}
+              {approvedVersionId ? (
+                <a
+                  href={`/api/clinical/approved/${approvedVersionId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  QR Report / Print
+                </a>
+              ) : (
+                <Button
+                  size="sm"
+                  className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white"
+                  onClick={() => {
+                    const { billing_draft, safety_alerts: alerts } = useConsultationStore.getState();
+                    generateMedicalReport({
+                      patientName,
+                      consultationId: activeConsultationId,
+                      doctorName,
+                      durationMs,
+                      chiefComplaint: emr_entry.chief_complaint,
+                      symptoms: emr_entry.symptoms,
+                      vitals: emr_entry.vitals as Record<string, string | number> | undefined,
+                      physicalExamination: emr_entry.physical_examination,
+                      diagnosis: emr_entry.diagnosis,
+                      icdCodes: emr_entry.icd_codes,
+                      medications: emr_entry.medications,
+                      labTestsOrdered: emr_entry.lab_tests_ordered,
+                      clinicalSummary: emr_entry.clinical_summary,
+                      patientSummary: vernacularSummary?.headline ?? emr_entry.patient_summary,
+                      safetyAlerts: alerts.map((a) => ({
+                        title: a.title,
+                        severity: a.severity,
+                        acknowledged: a.acknowledged,
+                      })),
+                      billing: billing_draft as
+                        | {
+                            items: { description: string; fee: number }[];
+                            subtotal: number;
+                            gst: number;
+                            total: number;
+                          }
+                        | undefined,
+                    });
+                  }}
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Generate Report
+                </Button>
+              )}
             </div>
           )}
         </div>

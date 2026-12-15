@@ -1,4 +1,4 @@
-import Groq from "groq-sdk";
+import { runGroqChatCompletion } from "@/lib/server/ai/groq-chat";
 import { z } from "zod";
 import { errorResponse, HttpError, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
 import { parseZod, requireAuthContext, requireRole, resolveAuthorizedConsultation, UUID_REGEX } from "@/lib/server/scope";
@@ -82,12 +82,11 @@ export async function POST(request: Request) {
       vitals: emr.vitals ?? {},
     };
 
-    const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, maxRetries: 0, timeout: 25000 });
-    const response = await groq.chat.completions.create({
-      model: process.env.AI_TEXT_MODEL || "llama-3.3-70b-versatile",
+    const response = await runGroqChatCompletion({
+      json: true,
       temperature: 0.3,
-      max_completion_tokens: 1024,
-      response_format: { type: "json_object" },
+      maxTokens: 1024,
+      timeoutMs: 25000,
       messages: [
         { role: "system", content: input.language === "en" ? EN_SYSTEM_PROMPT : HI_SYSTEM_PROMPT },
         {
@@ -101,7 +100,7 @@ export async function POST(request: Request) {
       ],
     });
 
-    const raw = response.choices[0]?.message?.content ?? "{}";
+    const raw = response?.content ?? "{}";
     const parsed = SummaryOutSchema.safeParse(JSON.parse(raw));
     if (!parsed.success) {
       throw new HttpError(502, "INVALID_AI_OUTPUT", "Generated summary had invalid structure.");

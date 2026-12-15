@@ -9,10 +9,26 @@ const ProfilePatchSchema = z.object({
   gender: z.enum(["M", "F", "Other"]).optional().nullable(),
   blood_group: z.string().trim().max(12).optional().nullable(),
   address: z.string().trim().max(300).optional().nullable(),
-  emergency_contact: z.string().trim().max(120).optional().nullable(),
+  emergency_contact: z
+    .union([
+      z.string().trim().max(120),
+      z.object({
+        name: z.string().trim().max(80).default(""),
+        relation: z.string().trim().max(40).default(""),
+        phone: z.string().trim().max(30).default(""),
+      }),
+    ])
+    .optional()
+    .nullable(),
   allergies: z.array(z.string().trim().min(1).max(120)).max(20).optional(),
   chronic_conditions: z.array(z.string().trim().min(1).max(120)).max(20).optional(),
   language_pref: z.enum(["en", "hi", "hinglish"]).optional(),
+  consent_update: z
+    .object({
+      id: z.string().uuid(),
+      enabled: z.boolean(),
+    })
+    .optional(),
 });
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -84,6 +100,15 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         .from("users")
         .update({ language_pref: input.language_pref, updated_at: new Date().toISOString() })
         .eq("id", patient.user_id);
+    }
+
+    if (input.consent_update) {
+      const { error: consentErr } = await admin
+        .from("data_consents")
+        .update({ enabled: input.consent_update.enabled, updated_at: new Date().toISOString() })
+        .eq("id", input.consent_update.id)
+        .eq("patient_id", patient.id);
+      if (consentErr) throw consentErr;
     }
 
     return privateJson({ profile: updated });

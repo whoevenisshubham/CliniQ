@@ -31,7 +31,7 @@ interface AdminSettingsClientProps {
 export function AdminSettingsClient({ user }: AdminSettingsClientProps) {
     const [saved, setSaved] = useState(false);
     const [hospital, setHospital] = useState({
-        name: "NexusMD City Hospital",
+        name: "CliniQ+ Clinical Workspace",
         address: "Sector 15, Gurugram, Haryana 122001",
         timezone: "Asia/Kolkata",
         language: "en",
@@ -40,10 +40,10 @@ export function AdminSettingsClient({ user }: AdminSettingsClientProps) {
     });
 
     const [aiConfig, setAiConfig] = useState({
-        groq_model: "llama-3.3-70b-versatile",
-        temperature: "0.3",
-        max_tokens: "1024",
-        deepgram_model: "nova-2-medical",
+        groq_model: "openai/gpt-oss-20b",
+        temperature: "0.2",
+        max_tokens: "2048",
+        deepgram_model: "nova-3",
         deepgram_language: "multi",
     });
 
@@ -136,17 +136,17 @@ export function AdminSettingsClient({ user }: AdminSettingsClientProps) {
                         <div>
                             <label className="text-[10px] text-[var(--foreground-subtle)] uppercase tracking-wider">LLM Model (Groq)</label>
                             <select value={aiConfig.groq_model} onChange={(e) => setAiConfig({ ...aiConfig, groq_model: e.target.value })} className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50">
-                                <option value="llama-3.3-70b-versatile">Llama 3.3 70B Versatile</option>
-                                <option value="llama-3.1-8b-instant">Llama 3.1 8B Instant</option>
-                                <option value="mixtral-8x7b-32768">Mixtral 8x7B</option>
+                                <option value="openai/gpt-oss-20b">OpenAI GPT-OSS 20B (Active Primary)</option>
+                                <option value="qwen/qwen3.8-27b">Qwen 3.8 27B (Clinical Fallback)</option>
+                                <option value="openai/gpt-oss-120b">OpenAI GPT-OSS 120B</option>
                             </select>
                         </div>
                         <div>
                             <label className="text-[10px] text-[var(--foreground-subtle)] uppercase tracking-wider">STT Model (Deepgram)</label>
                             <select value={aiConfig.deepgram_model} onChange={(e) => setAiConfig({ ...aiConfig, deepgram_model: e.target.value })} className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50">
+                                <option value="nova-3">Nova 3 (Active Multilingual)</option>
                                 <option value="nova-2-medical">Nova 2 Medical</option>
-                                <option value="nova-2-general">Nova 2 General</option>
-                                <option value="whisper-large">Whisper Large</option>
+                                <option value="whisper-large-v3-turbo">Groq Whisper Large v3 Turbo</option>
                             </select>
                         </div>
                         <SettingsInput label="Temperature" value={aiConfig.temperature} onChange={(v) => setAiConfig({ ...aiConfig, temperature: v })} />

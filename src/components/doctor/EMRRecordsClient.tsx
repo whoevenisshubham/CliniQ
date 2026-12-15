@@ -44,6 +44,7 @@ interface EMRRecord {
   clinical_summary: string;
   gap_prompts: string[];
   missing_fields: string[];
+  verification_hash?: string | null;
 }
 
 function computeAgeYears(dob?: string | null): number {
@@ -126,13 +127,31 @@ function EMRDetail({ record, onClose }: { record: EMRRecord; onClose: () => void
                 {record.patient_age}{record.patient_gender} · {formatDate(record.date)} · {record.doctor_name}
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" className="gap-1 text-xs">
-                <Printer className="w-3 h-3" /> Print
-              </Button>
-              <Button variant="outline" size="sm" className="gap-1 text-xs">
-                <Download className="w-3 h-3" /> PDF
-              </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {record.verification_hash && (
+                <a
+                  href={`/verify/${record.verification_hash}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-medium hover:bg-emerald-500/20 transition-colors"
+                >
+                  <CheckCircle2 className="w-3 h-3" /> Verify Seal
+                </a>
+              )}
+              {record.status === "completed" ? (
+                <a
+                  href={`/api/clinical/approved/${record.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-elevated)] transition-colors"
+                >
+                  <Printer className="w-3 h-3" /> Print / QR PDF
+                </a>
+              ) : (
+                <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1 text-xs">
+                  <Printer className="w-3 h-3" /> Print
+                </Button>
+              )}
               <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--surface)] text-[var(--foreground-subtle)]">
                 <X className="w-4 h-4" />
               </button>
@@ -445,6 +464,7 @@ export function EMRRecordsClient({ user }: EMRRecordsClientProps) {
           emr_versions?: Array<{
             id: string;
             version_no: number;
+            verification_hash?: string | null;
             snapshot?: Record<string, unknown>;
             icd_codes?: Array<{ code: string; description: string; confidence?: number }>;
             reviewed_at?: string;
@@ -509,6 +529,7 @@ export function EMRRecordsClient({ user }: EMRRecordsClientProps) {
           clinical_summary: snap.clinical_summary ?? "",
           gap_prompts: draft?.gap_prompts ?? [],
           missing_fields: [],
+          verification_hash: ver?.verification_hash ?? null,
         };
       });
       setRecords(mapped);

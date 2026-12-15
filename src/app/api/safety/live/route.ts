@@ -1,4 +1,4 @@
-import { Groq } from "groq-sdk";
+import { runGroqChatCompletion } from "@/lib/server/ai/groq-chat";
 import { z } from "zod";
 import { checkSafetyConsistencies } from "@/lib/safety-guard";
 import { errorResponse, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
@@ -63,12 +63,11 @@ export async function POST(request: Request) {
     }
 
     try {
-      const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, maxRetries: 0, timeout: 8000 });
-      const completion = await groq.chat.completions.create({
-        model: process.env.AI_TEXT_MODEL || "llama-3.3-70b-versatile",
+      const completion = await runGroqChatCompletion({
+        json: true,
         temperature: 0,
-        max_completion_tokens: 512,
-        response_format: { type: "json_object" },
+        maxTokens: 512,
+        timeoutMs: 8000,
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           {
@@ -77,7 +76,10 @@ export async function POST(request: Request) {
           },
         ],
       });
-      const parsed = GroqLiveSafetyResponse.safeParse(JSON.parse(completion.choices[0]?.message?.content || '{"alerts":[]}'));
+      if (!completion) {
+        return privateJson({ alerts: deterministic, mode: "deterministic_fallback", checked_at: new Date().toISOString() });
+      }
+      const parsed = GroqLiveSafetyResponse.safeParse(JSON.parse(completion.content || '{"alerts":[]}'));
       const llmAlerts = parsed.success ? parsed.data.alerts : [];
       const merged = [...deterministic, ...llmAlerts.filter((l) => !deterministic.some((d) => d.drug.toLowerCase() === l.drug.toLowerCase()))];
       return privateJson({ alerts: merged, mode: "groq+deterministic", checked_at: new Date().toISOString() });

@@ -1,4 +1,4 @@
-import Groq from "groq-sdk";
+import { runGroqChatCompletion } from "@/lib/server/ai/groq-chat";
 import { z } from "zod";
 import { buildDeltaExtractionPrompt } from "@/lib/clinical/delta-prompt";
 import { inferFollowUpFromTranscript } from "@/lib/clinical/follow-up";
@@ -191,29 +191,19 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
                 allergies,
                 latestSegmentIds: input.latestSegmentIds,
               });
-              const client = new Groq({ apiKey: groqKey, maxRetries: 0, timeout: 25000 });
-              const candidateModels = [...new Set([process.env.AI_TEXT_MODEL, "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile"].filter(Boolean) as string[])];
-              let completion = null;
-              for (const activeModel of candidateModels) {
-                try {
-                  completion = await client.chat.completions.create({
-                    model: activeModel,
-                    messages: [
-                      { role: "system", content: prompt.system },
-                      { role: "user", content: prompt.user },
-                    ],
-                    response_format: { type: "json_object" },
-                    ...(activeModel === "openai/gpt-oss-20b" ? { reasoning_effort: "low" as const, include_reasoning: false } : {}),
-                    temperature: 0.1,
-                    max_completion_tokens: 2048,
-                  });
-                  if (completion.choices[0]?.message?.content) break;
-                } catch {
-                  // Try next available Groq model
-                }
-              }
+              const completion = await runGroqChatCompletion({
+                apiKey: groqKey,
+                json: true,
+                temperature: 0.1,
+                maxTokens: 2048,
+                timeoutMs: 25000,
+                messages: [
+                  { role: "system", content: prompt.system },
+                  { role: "user", content: prompt.user },
+                ],
+              });
               if (!completion) throw new Error("No Groq model succeeded");
-              const rawText = completion.choices[0]?.message?.content ?? "{}";
+              const rawText = completion.content;
               const parsed = JSON.parse(rawText) as {
                 ops?: EmrDeltaOp[];
                 gap_prompts?: string[];
@@ -335,42 +325,29 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
               Boolean(merged.snapshot.chief_complaint))
           ) {
             try {
-              const client = new Groq({ apiKey: groqKey, maxRetries: 0, timeout: 15000 });
-              const transModels = [...new Set([process.env.AI_TEXT_MODEL, "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile"].filter(Boolean) as string[])];
-              let transRes = null;
-              for (const tm of transModels) {
-                try {
-                  transRes = await client.chat.completions.create({
-                    model: tm,
-                    messages: [
-                      {
-                        role: "system",
-                        content: `Translate this OPD consultation into warm, clear patient-friendly language (${input.targetLanguage}). Return JSON ONLY: {"headline":string,"bullets":string[],"medication_instructions":string[],"follow_up":string,"red_flags":string[]}. Never invent medicines or doses.`,
-                      },
-                      {
-                        role: "user",
-                        content: JSON.stringify({
-                          patientName: patient?.name ?? "Patient",
-                          snapshot: merged.snapshot,
-                          followUpDate: nextFollowUp,
-                        }),
-                      },
-                    ],
-                    response_format: { type: "json_object" },
-                    ...(tm === "openai/gpt-oss-20b" ? { reasoning_effort: "low" as const, include_reasoning: false } : {}),
-                    temperature: 0.2,
-                    max_completion_tokens: 1024,
-                  });
-                  if (transRes.choices[0]?.message?.content) break;
-                } catch {
-                  // Try next available Groq model
-                }
-              }
+              const transRes = await runGroqChatCompletion({
+                apiKey: groqKey,
+                json: true,
+                temperature: 0.2,
+                maxTokens: 1024,
+                timeoutMs: 15000,
+                messages: [
+                  {
+                    role: "system",
+                    content: `Translate this OPD consultation into warm, clear patient-friendly language (${input.targetLanguage}). Return JSON ONLY: {"headline":string,"bullets":string[],"medication_instructions":string[],"follow_up":string,"red_flags":string[]}. Never invent medicines or doses.`,
+                  },
+                  {
+                    role: "user",
+                    content: JSON.stringify({
+                      patientName: patient?.name ?? "Patient",
+                      snapshot: merged.snapshot,
+                      followUpDate: nextFollowUp,
+                    }),
+                  },
+                ],
+              });
               if (!transRes) throw new Error("No Groq translator model succeeded");
-              const parsedSummary = JSON.parse(transRes.choices[0]?.message?.content ?? "{}") as Record<
-                string,
-                unknown
-              >;
+              const parsedSummary = JSON.parse(transRes.content) as Record<string, unknown>;
               if (typeof parsedSummary.headline === "string" && parsedSummary.headline.trim()) {
                 vernacularSummary = {
                   language: input.targetLanguage,

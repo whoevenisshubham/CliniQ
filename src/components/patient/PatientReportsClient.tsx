@@ -32,6 +32,8 @@ interface ConsultationReport {
     lab_tests: string[];
     summary: string;
     status: "completed" | "active" | "draft";
+    emr_version_id?: string | null;
+    verification_hash?: string | null;
 }
 
 interface HealthTrendPoint {
@@ -72,11 +74,12 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                 const data = await res.json();
                 if (data.consultations?.length > 0) {
                     const mapped: ConsultationReport[] = data.consultations.map((c: Record<string, unknown>) => {
+                        const latestVer = Array.isArray(c.emr_versions) && c.emr_versions.length > 0
+                            ? (c.emr_versions[0] as { id?: string; verification_hash?: string | null; snapshot?: Record<string, unknown> })
+                            : null;
                         const emr = Array.isArray(c.emr_entries) && c.emr_entries.length > 0
                             ? c.emr_entries[0]
-                            : Array.isArray(c.emr_versions) && c.emr_versions.length > 0
-                            ? ((c.emr_versions[0] as { snapshot?: Record<string, unknown> }).snapshot ?? null)
-                            : null;
+                            : (latestVer?.snapshot ?? null);
                         const doctor = c.doctor as { name?: string; department?: string } | null;
                         const vitalsArr = Array.isArray(emr?.vitals) ? emr.vitals as Array<{ name: string; value: number }> : [];
                         const vitalsMap: Record<string, number> = !Array.isArray(emr?.vitals) && emr?.vitals
@@ -103,6 +106,8 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                             lab_tests: (emr?.lab_tests_ordered ?? []) as string[],
                             summary: (emr?.clinical_summary ?? emr?.physical_examination ?? "") as string,
                             status: (c.status ?? "completed") as "completed" | "active" | "draft",
+                            emr_version_id: latestVer?.id ?? null,
+                            verification_hash: latestVer?.verification_hash ?? null,
                         };
                     });
                     setConsultations(mapped);
@@ -352,9 +357,28 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                                                 <p className="text-xs text-[var(--foreground-muted)] leading-relaxed">{c.summary}</p>
                                             </div>
 
-                                            <Button variant="outline" size="sm" className="gap-1.5 text-xs">
-                                                <Download className="w-3 h-3" /> Download Report
-                                            </Button>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                {c.emr_version_id && (
+                                                    <a
+                                                        href={`/api/clinical/approved/${c.emr_version_id}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-xs font-medium text-[var(--foreground)] transition-colors"
+                                                    >
+                                                        <Download className="w-3 h-3" /> Download Report / QR PDF
+                                                    </a>
+                                                )}
+                                                {c.verification_hash && (
+                                                    <a
+                                                        href={`/verify/${c.verification_hash}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-medium text-emerald-700 dark:text-emerald-300 transition-colors"
+                                                    >
+                                                        Verify QR Seal
+                                                    </a>
+                                                )}
+                                            </div>
                                         </CardContent>
                                     </motion.div>
                                 )}

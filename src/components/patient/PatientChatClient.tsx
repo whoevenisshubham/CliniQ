@@ -16,7 +16,7 @@ interface Message {
     id: string;
     role: "user" | "assistant";
     content: string;
-    timestamp: Date;
+    timestamp: string | null;
     citations?: RagCitation[];
 }
 
@@ -32,19 +32,24 @@ interface PatientChatClientProps {
 }
 
 export function PatientChatClient({ user }: PatientChatClientProps) {
+    const [mounted, setMounted] = useState(false);
     const [activeCitation, setActiveCitation] = useState<RagCitation | null>(null);
     const [messages, setMessages] = useState<Message[]>([
         {
             id: "welcome",
             role: "assistant",
             content: `Hello ${user.name.split(" ")[0]}! I'm your CliniQ+ Health Assistant. I can help you understand your approved diagnoses, medications, and lab reports with clickable source citations.\n\n⚕️ This is AI-generated guidance based on your records. Always consult your doctor for medical decisions.`,
-            timestamp: new Date(),
+            timestamp: null,
         },
     ]);
     const [input, setInput] = useState("");
     const [isLoading, setIsLoading] = useState(false);
     const scrollRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLTextAreaElement>(null);
+
+    useEffect(() => {
+        setMounted(true);
+    }, []);
 
     useEffect(() => {
         if (scrollRef.current) {
@@ -59,7 +64,7 @@ export function PatientChatClient({ user }: PatientChatClientProps) {
             id: `user-${Date.now()}`,
             role: "user",
             content: text.trim(),
-            timestamp: new Date(),
+            timestamp: new Date().toISOString(),
         };
 
         setMessages((prev) => [...prev, userMsg]);
@@ -85,7 +90,7 @@ export function PatientChatClient({ user }: PatientChatClientProps) {
                 id: `assistant-${Date.now()}`,
                 role: "assistant",
                 content: data.reply || "I'm sorry, I couldn't process that. Please try again.",
-                timestamp: new Date(),
+                timestamp: new Date().toISOString(),
                 citations: Array.isArray(data.citations) ? data.citations : [],
             };
 
@@ -97,7 +102,7 @@ export function PatientChatClient({ user }: PatientChatClientProps) {
                     id: `error-${Date.now()}`,
                     role: "assistant",
                     content: "⚠️ I'm having trouble connecting right now. Please try again in a moment.",
-                    timestamp: new Date(),
+                    timestamp: new Date().toISOString(),
                 },
             ]);
         } finally {
@@ -183,7 +188,11 @@ export function PatientChatClient({ user }: PatientChatClientProps) {
                                                 </div>
                                             )}
                                             <p className={`text-[9px] mt-2 ${msg.role === "user" ? "text-blue-200" : "text-[var(--foreground-subtle)]"}`}>
-                                                {msg.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                                {mounted && msg.timestamp
+                                                    ? new Date(msg.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                                                    : mounted
+                                                        ? "Just now"
+                                                        : ""}
                                             </p>
                                         </div>
                                         {msg.role === "user" && (

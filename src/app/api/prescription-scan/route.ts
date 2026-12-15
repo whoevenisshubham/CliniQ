@@ -62,7 +62,9 @@ export async function POST(request: Request) {
     }
 
     const configuredModel = process.env.OCR_VISION_MODEL;
-    const models = [...new Set(["meta-llama/llama-4-scout-17b-16e-instruct", ...(configuredModel ? [configuredModel] : [])])];
+    const models = [
+      ...new Set([configuredModel, "meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct"].filter((m): m is string => Boolean(m))),
+    ];
 
     const imageContent = input.image_base64
       ? { type: "image_url" as const, image_url: { url: `data:image/jpeg;base64,${input.image_base64}` } }
@@ -95,7 +97,11 @@ export async function POST(request: Request) {
     }
 
     if (!response) {
-      throw new HttpError(502, "OCR_PROVIDER_ERROR", lastError instanceof Error ? lastError.message : "Vision models failed.");
+      throw new HttpError(
+        503,
+        "OCR_MODEL_UNAVAILABLE",
+        "Prescription vision OCR is unavailable on the current Groq API key/org. Enable a multimodal vision model (such as OCR_VISION_MODEL) or use Document Upload under Records."
+      );
     }
 
     const rawContent = response.choices[0]?.message?.content ?? "{}";

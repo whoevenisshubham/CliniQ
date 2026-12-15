@@ -1,4 +1,4 @@
-import Groq from "groq-sdk";
+import { runGroqChatCompletion } from "@/lib/server/ai/groq-chat";
 import { z } from "zod";
 import { buildEpidemiologyContext } from "@/lib/epidemiology";
 import { EXTRACTION_SYSTEM_PROMPT } from "@/lib/server/ai/prompts";
@@ -27,9 +27,7 @@ export async function POST(request: Request) {
       throw new HttpError(503, "AI_UNCONFIGURED", "GROQ_API_KEY is not configured. Continue with manual clinical entry.");
     }
 
-    const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, maxRetries: 0, timeout: 30000 });
     const epiCtx = buildEpidemiologyContext(input.location ?? "pune");
-    const model = process.env.AI_TEXT_MODEL || "llama-3.3-70b-versatile";
 
     const differentialsPrompt = `You are a clinical differential diagnosis engine for Indian healthcare.
 Based on the patient's symptoms and transcript, generate a ranked differential diagnosis list.
@@ -43,11 +41,11 @@ INSTRUCTIONS:
 - The "reasoning" field MUST explain if seasonal weighting was applied`;
 
     const [extractionResponse, differentialsResponse] = await Promise.all([
-      groq.chat.completions.create({
-        model,
+      runGroqChatCompletion({
+        json: true,
         temperature: 0.1,
-        max_completion_tokens: 2500,
-        response_format: { type: "json_object" },
+        maxTokens: 2500,
+        timeoutMs: 30000,
         messages: [
           { role: "system", content: EXTRACTION_SYSTEM_PROMPT },
           {
@@ -58,11 +56,11 @@ INSTRUCTIONS:
           },
         ],
       }),
-      groq.chat.completions.create({
-        model,
+      runGroqChatCompletion({
+        json: true,
         temperature: 0.2,
-        max_completion_tokens: 1500,
-        response_format: { type: "json_object" },
+        maxTokens: 1500,
+        timeoutMs: 30000,
         messages: [
           { role: "system", content: differentialsPrompt },
           { role: "user", content: `Consultation transcript:\n${input.transcript}` },
@@ -72,14 +70,14 @@ INSTRUCTIONS:
 
     let emr: Record<string, unknown> = {};
     try {
-      emr = JSON.parse(extractionResponse.choices[0]?.message?.content ?? "{}") as Record<string, unknown>;
+      emr = JSON.parse(extractionResponse?.content ?? "{}") as Record<string, unknown>;
     } catch {
       throw new HttpError(502, "INVALID_AI_OUTPUT", "AI returned malformed extraction JSON.");
     }
 
     let differentials: unknown[] = [];
     try {
-      const diffRaw = JSON.parse(differentialsResponse.choices[0]?.message?.content ?? "{}");
+      const diffRaw = JSON.parse(differentialsResponse?.content ?? "{}");
       differentials = Array.isArray(diffRaw)
         ? diffRaw
         : Array.isArray(diffRaw.differentials)

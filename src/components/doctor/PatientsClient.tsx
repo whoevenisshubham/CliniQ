@@ -553,7 +553,12 @@ export function PatientsClient({ user }: PatientsClientProps) {
 
       {/* Patient List */}
       <div className="space-y-2">
-        {filteredPatients.length === 0 ? (
+        {isLoading ? (
+          <div className="flex flex-col items-center justify-center py-16 text-[var(--foreground-subtle)]">
+            <Loader2 className="w-8 h-8 mb-3 animate-spin text-blue-400" />
+            <p className="text-sm">Loading patient registry…</p>
+          </div>
+        ) : filteredPatients.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-[var(--foreground-subtle)]">
             <Users className="w-10 h-10 mb-3 opacity-30" />
             <p className="text-sm">No patients match your search</p>

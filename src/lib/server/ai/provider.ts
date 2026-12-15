@@ -4,7 +4,7 @@ import type { ProviderReply } from "@/lib/contracts/ai";
 import { ProviderFailure } from "./failure";
 import { providerResponseFormat, providerInputBound } from "./format";
 
-export const HISTORICAL_TEXT_MODEL = "llama-3.3-70b-versatile";
+export const HISTORICAL_TEXT_MODEL = "openai/gpt-oss-20b";
 
 export function classifyProviderFailure(status?: number) {
   if (status === 401 || status === 403) return new ProviderFailure("PROVIDER_AUTHENTICATION", true);

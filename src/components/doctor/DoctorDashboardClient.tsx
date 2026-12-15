@@ -249,9 +249,19 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
   const primaryPatientId =
     queueItems[0]?.patient_ref ?? overview?.recentConsultations?.[0]?.patient_id ?? undefined;
 
-  const now = new Date();
-  const greeting =
-    now.getHours() < 12 ? "Good morning" : now.getHours() < 17 ? "Good afternoon" : "Good evening";
+  const [clockLabel, setClockLabel] = useState<{ greeting: string; dateStr: string }>({
+    greeting: "Welcome",
+    dateStr: "",
+  });
+
+  useEffect(() => {
+    const now = new Date();
+    const hour = now.getHours();
+    setClockLabel({
+      greeting: hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening",
+      dateStr: formatDate(now),
+    });
+  }, []);
 
   return (
     <div className="p-6 space-y-6 max-w-6xl mx-auto">
@@ -269,7 +279,7 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-bold text-[var(--foreground)]">
-              {greeting}, Dr. {user.name.replace(/^Dr\.\s*/i, "").split(" ")[0]}
+              {clockLabel.greeting}, Dr. {user.name.replace(/^Dr\.\s*/i, "").split(" ")[0]}
             </h1>
             {realtimeMode !== "idle" && (
               <Badge variant="outline" className="text-[10px] gap-1 text-emerald-400 border-emerald-500/30">
@@ -280,7 +290,8 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
           </div>
           <p className="text-sm text-[var(--foreground-muted)] mt-0.5 flex items-center gap-1.5">
             <CalendarDays className="w-3.5 h-3.5" />
-            {formatDate(new Date())} · {queueItems.filter((q) => q.status === "waiting").length} patients waiting
+            {clockLabel.dateStr ? `${clockLabel.dateStr} · ` : ""}
+            {queueItems.filter((q) => q.status === "waiting").length} patients waiting
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

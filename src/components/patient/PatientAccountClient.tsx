@@ -18,6 +18,8 @@ interface PatientAccountClientProps {
 
 export function PatientAccountClient({ user }: PatientAccountClientProps) {
     const [isEditing, setIsEditing] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [saveMessage, setSaveMessage] = useState<string | null>(null);
     const [profile, setProfile] = useState({
         name: user.name,
         email: user.email,
@@ -42,18 +44,22 @@ export function PatientAccountClient({ user }: PatientAccountClientProps) {
                 const data = await res.json();
                 if (data.profile) {
                     const p = data.profile;
+                    const ec =
+                        typeof p.emergency_contact === "string"
+                            ? { name: p.emergency_contact, relation: "Emergency Contact", phone: "" }
+                            : (p.emergency_contact ?? { name: "", relation: "", phone: "" });
                     setProfile({
                         name: p.name ?? user.name,
-                        email: user.email ?? "",
+                        email: p.email ?? user.email ?? "",
                         phone: p.phone ?? "",
                         dob: p.dob ?? "",
                         gender: p.gender === 'F' ? 'Female' : p.gender === 'M' ? 'Male' : (p.gender ?? 'Other'),
                         blood_group: p.blood_group ?? "",
                         abha_id: p.abha_id ?? "",
                         address: p.address ?? "",
-                        allergies: p.allergies ?? [],
-                        chronic_conditions: p.chronic_conditions ?? [],
-                        emergency_contact: p.emergency_contact ?? { name: "", relation: "", phone: "" },
+                        allergies: Array.isArray(p.allergies) ? p.allergies : [],
+                        chronic_conditions: Array.isArray(p.chronic_conditions) ? p.chronic_conditions : [],
+                        emergency_contact: ec,
                         language_pref: (p.language_pref ?? 'en') as 'en' | 'hi' | 'hinglish',
                     });
                     if (p.family_history && Array.isArray(p.family_history)) {
@@ -73,10 +79,76 @@ export function PatientAccountClient({ user }: PatientAccountClientProps) {
         fetchData();
     }, [user.id, user.email]);
 
-    const toggleConsent = (id: string) => {
+    const handleSaveProfile = async () => {
+        if (!isEditing) {
+            setSaveMessage(null);
+            setIsEditing(true);
+            return;
+        }
+        setSaving(true);
+        setSaveMessage(null);
+        try {
+            const genderCode: "M" | "F" | "Other" =
+                profile.gender === "Male" ? "M" : profile.gender === "Female" ? "F" : "Other";
+            const res = await fetch(`/api/patients/${user.id}/profile`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    name: profile.name.trim() || user.name,
+                    phone: profile.phone.trim() || null,
+                    dob: profile.dob.trim() || null,
+                    gender: genderCode,
+                    blood_group: profile.blood_group.trim() || null,
+                    address: profile.address.trim() || null,
+                    language_pref: profile.language_pref,
+                }),
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.error?.message || "Failed to update profile");
+            }
+            setIsEditing(false);
+            setSaveMessage("Profile saved");
+            setTimeout(() => setSaveMessage(null), 2500);
+        } catch (err) {
+            setSaveMessage(err instanceof Error ? err.message : "Could not save profile");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleLanguageChange = async (lang: "en" | "hi" | "hinglish") => {
+        setProfile((prev) => ({ ...prev, language_pref: lang }));
+        try {
+            await fetch(`/api/patients/${user.id}/profile`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ language_pref: lang }),
+            });
+            setSaveMessage("Language preference updated");
+            setTimeout(() => setSaveMessage(null), 2000);
+        } catch { /* non-fatal */ }
+    };
+
+    const toggleConsent = async (id: string) => {
+        const current = consents.find((c) => c.id === id);
+        if (!current) return;
+        const nextEnabled = !current.enabled;
         setConsents((prev) =>
-            prev.map((c) => (c.id === id ? { ...c, enabled: !c.enabled } : c))
+            prev.map((c) => (c.id === id ? { ...c, enabled: nextEnabled } : c))
         );
+        try {
+            const res = await fetch(`/api/patients/${user.id}/profile`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ consent_update: { id, enabled: nextEnabled } }),
+            });
+            if (!res.ok) throw new Error("Failed");
+        } catch {
+            setConsents((prev) =>
+                prev.map((c) => (c.id === id ? { ...c, enabled: current.enabled } : c))
+            );
+        }
     };
 
     return (
@@ -89,22 +161,30 @@ export function PatientAccountClient({ user }: PatientAccountClientProps) {
                         Profile, family health, and privacy settings
                     </p>
                 </div>
-                <Button
-                    variant={isEditing ? "default" : "outline"}
-                    size="sm"
-                    className="gap-1.5"
-                    onClick={() => setIsEditing(!isEditing)}
-                >
-                    {isEditing ? (
-                        <>
-                            <Save className="w-3.5 h-3.5" /> Save Changes
-                        </>
-                    ) : (
-                        <>
-                            <Edit3 className="w-3.5 h-3.5" /> Edit Profile
-                        </>
+                <div className="flex items-center gap-2">
+                    {saveMessage && (
+                        <Badge variant="secondary" className="text-[10px]">
+                            {saveMessage}
+                        </Badge>
                     )}
-                </Button>
+                    <Button
+                        variant={isEditing ? "default" : "outline"}
+                        size="sm"
+                        disabled={saving}
+                        className="gap-1.5"
+                        onClick={() => void handleSaveProfile()}
+                    >
+                        {isEditing ? (
+                            <>
+                                <Save className="w-3.5 h-3.5" /> {saving ? "Saving..." : "Save Changes"}
+                            </>
+                        ) : (
+                            <>
+                                <Edit3 className="w-3.5 h-3.5" /> Edit Profile
+                            </>
+                        )}
+                    </Button>
+                </div>
             </div>
 
             {/* Profile Card */}
@@ -160,15 +240,47 @@ export function PatientAccountClient({ user }: PatientAccountClientProps) {
                             <div className="grid grid-cols-3 gap-3">
                                 <div>
                                     <label className="text-[10px] text-[var(--foreground-subtle)] uppercase tracking-wider">Date of Birth</label>
-                                    <p className="text-xs text-[var(--foreground)] mt-0.5">{new Date(profile.dob).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</p>
+                                    {isEditing ? (
+                                        <input
+                                            type="date"
+                                            value={profile.dob}
+                                            onChange={(e) => setProfile({ ...profile, dob: e.target.value })}
+                                            className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-lg px-2 py-1 text-xs text-[var(--foreground)] mt-0.5"
+                                        />
+                                    ) : (
+                                        <p className="text-xs text-[var(--foreground)] mt-0.5">
+                                            {profile.dob ? new Date(profile.dob).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "Not set"}
+                                        </p>
+                                    )}
                                 </div>
                                 <div>
                                     <label className="text-[10px] text-[var(--foreground-subtle)] uppercase tracking-wider">Gender</label>
-                                    <p className="text-xs text-[var(--foreground)] mt-0.5">{profile.gender}</p>
+                                    {isEditing ? (
+                                        <select
+                                            value={profile.gender}
+                                            onChange={(e) => setProfile({ ...profile, gender: e.target.value })}
+                                            className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-lg px-2 py-1 text-xs text-[var(--foreground)] mt-0.5"
+                                        >
+                                            <option value="Male">Male</option>
+                                            <option value="Female">Female</option>
+                                            <option value="Other">Other</option>
+                                        </select>
+                                    ) : (
+                                        <p className="text-xs text-[var(--foreground)] mt-0.5">{profile.gender}</p>
+                                    )}
                                 </div>
                                 <div>
                                     <label className="text-[10px] text-[var(--foreground-subtle)] uppercase tracking-wider">Blood Group</label>
-                                    <p className="text-xs font-bold text-red-400 mt-0.5">{profile.blood_group}</p>
+                                    {isEditing ? (
+                                        <input
+                                            value={profile.blood_group}
+                                            onChange={(e) => setProfile({ ...profile, blood_group: e.target.value })}
+                                            placeholder="e.g. O+"
+                                            className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-lg px-2 py-1 text-xs text-[var(--foreground)] mt-0.5"
+                                        />
+                                    ) : (
+                                        <p className="text-xs font-bold text-red-400 mt-0.5">{profile.blood_group || "Not set"}</p>
+                                    )}
                                 </div>
                             </div>
 
@@ -176,7 +288,16 @@ export function PatientAccountClient({ user }: PatientAccountClientProps) {
                                 <label className="text-[10px] text-[var(--foreground-subtle)] uppercase tracking-wider flex items-center gap-1">
                                     <MapPin className="w-3 h-3" /> Address
                                 </label>
-                                <p className="text-xs text-[var(--foreground-muted)] mt-0.5">{profile.address}</p>
+                                {isEditing ? (
+                                    <input
+                                        value={profile.address}
+                                        onChange={(e) => setProfile({ ...profile, address: e.target.value })}
+                                        placeholder="Residential address"
+                                        className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-1.5 text-xs text-[var(--foreground)] mt-0.5"
+                                    />
+                                ) : (
+                                    <p className="text-xs text-[var(--foreground-muted)] mt-0.5">{profile.address || "Not provided"}</p>
+                                )}
                             </div>
                         </div>
                     </div>
@@ -243,7 +364,8 @@ export function PatientAccountClient({ user }: PatientAccountClientProps) {
                                 {(["en", "hi", "hinglish"] as const).map((lang) => (
                                     <button
                                         key={lang}
-                                        onClick={() => setProfile({ ...profile, language_pref: lang })}
+                                        type="button"
+                                        onClick={() => void handleLanguageChange(lang)}
                                         className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-all ${profile.language_pref === lang
                                             ? "border-blue-500/50 bg-blue-500/10 text-blue-400"
                                             : "border-[var(--border)] text-[var(--foreground-muted)]"

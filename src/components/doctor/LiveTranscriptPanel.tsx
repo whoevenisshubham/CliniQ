@@ -328,7 +328,7 @@ export function LiveTranscriptPanel({
             size="sm"
             className="flex-1 bg-red-600 hover:bg-red-700 text-white gap-2"
           >
-            <div className="w-2 h-2 rounded-full bg-white animate-pulse-record" />
+            <span className="w-2 h-2 rounded-full bg-white animate-pulse-record" />
             Start Recording
           </Button>
         ) : (
