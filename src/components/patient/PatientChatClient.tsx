@@ -10,7 +10,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { DocumentJumpPreview, type RagCitation } from "@/components/patient/DocumentJumpPreview";
+import dynamic from "next/dynamic";
+import type { RagCitation } from "@/components/patient/DocumentJumpPreview";
+
+const DocumentJumpPreview = dynamic(
+    () => import("@/components/patient/DocumentJumpPreview").then((m) => m.DocumentJumpPreview),
+    { ssr: false }
+);
 
 interface Message {
     id: string;

@@ -24,7 +24,7 @@ export async function resolvePrincipal(client: SupabaseClient): Promise<Principa
   const { data: { user }, error: authError } = await client.auth.getUser();
   if (authError || !user) throw new HttpError(401, "AUTH_REQUIRED", "Sign in to continue.");
   const { data: account, error } = await client.from("users")
-    .select("id,auth_user_id,email,name,role,is_active,avatar_url")
+    .select("id,auth_user_id,email,name,role,is_active,avatar_url,workspace_memberships(workspace_id,role,status)")
     .eq("auth_user_id", user.id).maybeSingle();
   if (error) throw new HttpError(503, "IDENTITY_SETUP_REQUIRED", "Account configuration needs attention.");
   if (!account || account.is_active !== true || account.auth_user_id !== user.id ||
@@ -32,10 +32,16 @@ export async function resolvePrincipal(client: SupabaseClient): Promise<Principa
       typeof account.name !== "string" || typeof account.email !== "string") {
     throw new HttpError(403, "ACCOUNT_UNAVAILABLE", "This account is inactive or has not been linked. Contact the workspace owner.");
   }
-  const { data: memberships, error: membershipError } = await client.from("workspace_memberships")
-    .select("workspace_id,role,status").eq("user_id",account.id).eq("status","active");
-  if(membershipError) throw new HttpError(503,"IDENTITY_SETUP_REQUIRED","Workspace configuration needs attention.");
-  const active = (memberships ?? []).filter(m=>m.role===account.role && m.status==="active");
+  let memberships = Array.isArray((account as { workspace_memberships?: unknown }).workspace_memberships)
+    ? ((account as unknown as { workspace_memberships: { workspace_id: string; role: string; status: string }[] }).workspace_memberships)
+    : undefined;
+  if (memberships === undefined) {
+    const { data: fallbackMemberships, error: membershipError } = await client.from("workspace_memberships")
+      .select("workspace_id,role,status").eq("user_id",account.id).eq("status","active");
+    if(membershipError) throw new HttpError(503,"IDENTITY_SETUP_REQUIRED","Workspace configuration needs attention.");
+    memberships = fallbackMemberships ?? [];
+  }
+  const active = memberships.filter(m=>m.role===account.role && m.status==="active");
   if(account.role!=="patient" && !active.length) throw new HttpError(403,"MEMBERSHIP_REQUIRED","An active workspace assignment is required.");
   return { id: account.id, authUserId: user.id, email: account.email,
     name: account.name, role: account.role, avatar_url: account.avatar_url ?? undefined, memberships:active };

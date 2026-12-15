@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "prebuild": "node scripts/write-build-identity.mjs",
-    "dev": "next dev --webpack",
+    "dev": "next dev",
+    "dev:webpack": "next dev --webpack",
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",

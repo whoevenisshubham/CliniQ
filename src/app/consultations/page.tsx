@@ -60,10 +60,23 @@ export default async function Page({
   }
 
   if (p.role === "doctor" && view !== "history") {
+    let resolvedConsultationId = id && id !== "new" ? id : undefined;
+    if (!resolvedConsultationId) {
+      const client = await getSupabaseServerClient();
+      const { data: activeVisit } = await client
+        .from("consultations")
+        .select("id")
+        .eq("doctor_id", p.id)
+        .eq("status", "active")
+        .order("started_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (activeVisit?.id) resolvedConsultationId = activeVisit.id;
+    }
     return (
       <WorkspaceFrame principal={p}>
         <ActiveConsultationClient
-          consultationId={id && id !== "new" ? id : undefined}
+          consultationId={resolvedConsultationId}
           patientName={patient}
           doctorName={p.name}
         />
