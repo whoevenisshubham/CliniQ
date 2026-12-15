@@ -75,7 +75,7 @@ export async function GET(request: Request) {
     for (const c of allConsultations) {
       const d = new Date(c.started_at);
       const sortKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-      const label = d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
+      const label = d.toLocaleDateString("en-US", { month: "short", year: "2-digit", timeZone: "UTC" });
       if (!monthlyMap.has(sortKey)) {
         monthlyMap.set(sortKey, { month: label, consultations: 0, revenue: 0, sortKey });
       }
@@ -146,7 +146,7 @@ export async function GET(request: Request) {
 
         const d = new Date(al.created_at);
         const sortKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-        const label = d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
+        const label = d.toLocaleDateString("en-US", { month: "short", year: "2-digit", timeZone: "UTC" });
         if (!safetyMonthly.has(sortKey)) {
           safetyMonthly.set(sortKey, { month: label, alerts: 0, acknowledged: 0, sortKey });
         }

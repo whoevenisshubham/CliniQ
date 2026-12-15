@@ -96,7 +96,7 @@ export async function GET(request: Request) {
     for (const c of consultRows) {
       const d = new Date(c.started_at);
       const sortKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-      const monthLabel = d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
+      const monthLabel = d.toLocaleDateString("en-US", { month: "short", year: "2-digit", timeZone: "UTC" });
       if (!monthlyBuckets.has(sortKey)) {
         monthlyBuckets.set(sortKey, { month: monthLabel, encounters: 0, acuteInfections: 0, chronicCare: 0, sortKey });
       }

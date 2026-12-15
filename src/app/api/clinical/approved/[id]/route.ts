@@ -39,7 +39,7 @@ export async function GET(_req: Request, ctx: {
             throw new HttpError(503, "CLINICAL_UNAVAILABLE", "Approved record unavailable.");
         if (!recheck.data)
             throw new HttpError(404, "NOT_FOUND", "Approved record unavailable.");
-        return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Content-Disposition": 'inline; filename="approved-record.html"', "Cache-Control": "private, no-store", "Vary": "Cookie, Origin", "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", "X-Content-Type-Options": "nosniff" } });
+        return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Content-Disposition": 'inline; filename="approved-record.html"', "Cache-Control": "private, no-store", "Vary": "Cookie, Origin", "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'", "X-Content-Type-Options": "nosniff" } });
     }
     catch (e) {
         return errorResponse(e);

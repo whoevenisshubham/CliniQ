@@ -177,6 +177,7 @@ export function PrescriptionStudioModal({
               <iframe
                 ref={iframeRef}
                 src={approvedDocUrl}
+                sandbox="allow-same-origin allow-modals"
                 title={`Approved A4 Prescription for ${patientName}`}
                 className="w-full flex-1 min-h-[520px] rounded-xl border border-[var(--border)] bg-white shadow-md"
               />
