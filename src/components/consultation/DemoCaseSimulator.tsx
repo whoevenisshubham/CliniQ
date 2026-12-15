@@ -67,7 +67,7 @@ export const DEMO_CLINICAL_SCENARIOS: DemoClinicalScenario[] = [
 
 interface DemoCaseSimulatorProps {
   disabled?: boolean;
-  onInjectTurn: (text: string, speaker: "doctor" | "patient") => Promise<void> | void;
+  onInjectTurn: (text: string, speaker: "doctor" | "patient") => Promise<unknown> | unknown;
 }
 
 export function DemoCaseSimulator({ disabled = false, onInjectTurn }: DemoCaseSimulatorProps) {
