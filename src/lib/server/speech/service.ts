@@ -73,6 +73,15 @@ export async function speechAvailability(client: SupabaseClient, admin: () => Su
     };
   }
 
+  if (!(await optionalSchema(client, "speech"))) {
+    return {
+      available: false,
+      mode,
+      streaming: false,
+      reason: "Optional speech schema is unavailable.",
+    };
+  }
+
   // Honor explicit allowance rows if LIVE_SPEECH_AUTHORIZATION_REF is explicitly set; otherwise
   // allow bounded speech directly for authenticated treating clinicians without 1-shot lockouts.
   const explicitRef = process.env.LIVE_SPEECH_AUTHORIZATION_REF;
@@ -107,6 +116,12 @@ export async function speechAvailability(client: SupabaseClient, admin: () => Su
         reason: "Live Deepgram speech configured.",
       };
     }
+    return {
+      available: false,
+      mode,
+      streaming: false,
+      reason: "Speech allowance is not configured or expired for this session.",
+    };
   }
 
   return {
