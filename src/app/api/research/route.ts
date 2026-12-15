@@ -41,42 +41,128 @@ export async function GET(request: Request) {
 
     const { data: consults, error: cErr } = await admin
       .from("consultations")
-      .select("id")
+      .select("id,started_at,consultation_type,mode,patient_id,patients(dob,gender)")
       .in("workspace_id", workspaces)
+      .order("started_at", { ascending: false })
       .limit(1000);
     if (cErr) throw cErr;
 
-    const cIds = (consults ?? []).map((c) => c.id);
+    const consultRows = consults ?? [];
+    const cIds = consultRows.map((c) => c.id);
     const condCounts = new Map<string, number>();
     const icdSet = new Set<string>();
+    const monthlyBuckets = new Map<string, { month: string; encounters: number; acuteInfections: number; chronicCare: number; sortKey: string }>();
+    const ageBuckets: Record<string, number> = { "<18": 0, "18-35": 0, "36-55": 0, "56+": 0 };
+    const deidentifiedCases: Array<{
+      caseRef: string;
+      ageBracket: string;
+      gender: string;
+      visitType: string;
+      mode: string;
+      icdCodes: string[];
+      diagnosis: string[];
+      month: string;
+    }> = [];
 
+    const versionByConsult = new Map<string, { diagnosis: string[]; icds: string[] }>();
     if (cIds.length > 0) {
       const { data: versions, error: vErr } = await admin
         .from("emr_versions")
-        .select("snapshot,icd_codes")
+        .select("consultation_id,snapshot,icd_codes")
         .in("consultation_id", cIds);
       if (vErr) throw vErr;
 
       for (const v of versions ?? []) {
         const snap = v.snapshot as { diagnosis?: unknown } | null;
-        if (Array.isArray(snap?.diagnosis)) {
-          for (const d of snap.diagnosis) {
-            if (typeof d === "string" && d.trim()) {
-              condCounts.set(d.trim(), (condCounts.get(d.trim()) ?? 0) + 1);
-            }
-          }
+        const diags = Array.isArray(snap?.diagnosis)
+          ? snap.diagnosis.filter((d): d is string => typeof d === "string" && d.trim().length > 0)
+          : [];
+        const icds = Array.isArray(v.icd_codes)
+          ? (v.icd_codes as Array<{ code?: string }>).map((ic) => ic?.code).filter((c): c is string => Boolean(c))
+          : [];
+
+        for (const d of diags) {
+          condCounts.set(d.trim(), (condCounts.get(d.trim()) ?? 0) + 1);
         }
-        if (Array.isArray(v.icd_codes)) {
-          for (const ic of v.icd_codes as Array<{ code?: string }>) {
-            if (ic?.code) icdSet.add(ic.code);
-          }
+        for (const code of icds) {
+          icdSet.add(code);
         }
+        versionByConsult.set(v.consultation_id, { diagnosis: diags, icds });
       }
+    }
+
+    const nowYear = new Date().getUTCFullYear();
+    const seenPatients = new Set<string>();
+    for (const c of consultRows) {
+      const d = new Date(c.started_at);
+      const sortKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+      const monthLabel = d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
+      if (!monthlyBuckets.has(sortKey)) {
+        monthlyBuckets.set(sortKey, { month: monthLabel, encounters: 0, acuteInfections: 0, chronicCare: 0, sortKey });
+      }
+      const b = monthlyBuckets.get(sortKey)!;
+      b.encounters += 1;
+
+      const info = versionByConsult.get(c.id);
+      const joinedDiag = (info?.diagnosis ?? []).join(" ").toLowerCase();
+      if (/dengue|bronchitis|uti|sinusitis|viral|fever|otitis/.test(joinedDiag)) {
+        b.acuteInfections += 1;
+      } else {
+        b.chronicCare += 1;
+      }
+
+      const pt = Array.isArray(c.patients) ? c.patients[0] : (c.patients as { dob?: string | null; gender?: string | null } | null);
+      let bracket = "36-55";
+      if (pt?.dob) {
+        const age = Math.max(0, nowYear - new Date(pt.dob).getUTCFullYear());
+        bracket = age < 18 ? "<18" : age <= 35 ? "18-35" : age <= 55 ? "36-55" : "56+";
+      }
+      if (!seenPatients.has(c.patient_id)) {
+        seenPatients.add(c.patient_id);
+        ageBuckets[bracket] += 1;
+      }
+
+      if (info && info.diagnosis.length > 0 && deidentifiedCases.length < 25) {
+        deidentifiedCases.push({
+          caseRef: `CASE-${c.id.slice(-4).toUpperCase()}`,
+          ageBracket: bracket,
+          gender: pt?.gender === "F" ? "Female" : pt?.gender === "M" ? "Male" : "Other",
+          visitType: c.consultation_type ?? "general",
+          mode: c.mode ?? "in-person",
+          icdCodes: info.icds,
+          diagnosis: info.diagnosis,
+          month: monthLabel,
+        });
+      }
+    }
+
+    if (u.searchParams.get("format") === "csv") {
+      const header = "case_ref,age_bracket,gender,visit_type,mode,icd_codes,diagnosis,month";
+      const rows = deidentifiedCases.map((r) =>
+        [
+          r.caseRef,
+          r.ageBracket,
+          r.gender,
+          r.visitType,
+          r.mode,
+          `"${r.icdCodes.join(";")}"`,
+          `"${r.diagnosis.join(";").replace(/"/g, '""')}"`,
+          r.month,
+        ].join(",")
+      );
+      return new Response([header, ...rows].join("\n"), {
+        headers: {
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": 'attachment; filename="cliniq-deidentified-cohort.csv"',
+          "cache-control": "private, no-store",
+          vary: "Cookie",
+        },
+      });
     }
 
     const sorted = [...condCounts.entries()].sort((a, b) => b[1] - a[1]);
     const topMax = sorted[0]?.[1] ?? 1;
-    const topConditions = sorted.slice(0, 8).map(([condition, count]) => ({
+    const topConditions = sorted.slice(0, 10).map(([condition, count]) => ({
       condition,
       count,
       pct: Math.round((count / topMax) * 100),
@@ -93,9 +179,13 @@ export async function GET(request: Request) {
         totalCases: cIds.length,
         uniqueIcdCodes: icdSet.size,
         activeClusters: sorted.length,
+        consentedPatients: seenPatients.size,
       },
       topConditions,
       epidemiologyFactors,
+      monthlyTrend: [...monthlyBuckets.values()].sort((a, b) => a.sortKey.localeCompare(b.sortKey)),
+      ageStrata: Object.entries(ageBuckets).map(([group, count]) => ({ group, count })),
+      recentDeidentifiedCases: deidentifiedCases,
     });
   } catch (e) {
     return errorResponse(e);

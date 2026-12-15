@@ -23,6 +23,8 @@ import { ICD10Search } from "./ICD10Search";
 import { AgentPipelineStrip, type AgentStepState } from "@/components/consultation/AgentPipelineStrip";
 import { ClinicalRadar } from "@/components/consultation/ClinicalRadar";
 import { RevisionDiffDrawer } from "@/components/consultation/RevisionDiffDrawer";
+import { DemoCaseSimulator } from "@/components/consultation/DemoCaseSimulator";
+import { PrescriptionStudioModal } from "@/components/consultation/PrescriptionStudioModal";
 import { RuralModeIndicator } from "@/components/shared/RuralModeIndicator";
 import { useScribeStream } from "@/hooks/useScribeStream";
 import { useConsultationStore } from "@/store/consultationStore";
@@ -1253,6 +1255,7 @@ export function ActiveConsultationClient({
   const [followUpEvidence, setFollowUpEvidence] = useState<string | null>(null);
   const [draftRevision, setDraftRevision] = useState<number>(0);
   const [diffDrawerOpen, setDiffDrawerOpen] = useState<boolean>(false);
+  const [studioOpen, setStudioOpen] = useState<boolean>(false);
 
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved">("idle");
@@ -1864,6 +1867,43 @@ export function ActiveConsultationClient({
         onUnlockField={handleUnlockField}
       />
 
+      <PrescriptionStudioModal
+        open={studioOpen}
+        onClose={() => setStudioOpen(false)}
+        emrVersionId={approvedVersionId}
+        verificationHash={approvedHash}
+        patientName={patientName}
+        vernacularHeadline={vernacularSummary?.headline ?? null}
+        vernacularText={vernacularSummary?.bullets?.join(". ") ?? null}
+        onFallbackReport={() => {
+          const { billing_draft, safety_alerts: alerts } = useConsultationStore.getState();
+          generateMedicalReport({
+            patientName,
+            consultationId: activeConsultationId,
+            doctorName,
+            durationMs,
+            chiefComplaint: emr_entry.chief_complaint,
+            symptoms: emr_entry.symptoms,
+            vitals: emr_entry.vitals as Record<string, string | number> | undefined,
+            physicalExamination: emr_entry.physical_examination,
+            diagnosis: emr_entry.diagnosis,
+            icdCodes: emr_entry.icd_codes,
+            medications: emr_entry.medications,
+            labTestsOrdered: emr_entry.lab_tests_ordered,
+            clinicalSummary: emr_entry.clinical_summary,
+            patientSummary: vernacularSummary?.headline ?? emr_entry.patient_summary,
+            safetyAlerts: alerts.map((a) => ({
+              title: a.title,
+              severity: a.severity,
+              acknowledged: a.acknowledged,
+            })),
+            billing: billing_draft as
+              | { items: { description: string; fee: number }[]; subtotal: number; gst: number; total: number }
+              | undefined,
+          });
+        }}
+      />
+
       {/* ─── Top bar ────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-[var(--border)] bg-[var(--background-secondary)] shrink-0">
         <div className="flex items-center gap-3">
@@ -2002,54 +2042,24 @@ export function ActiveConsultationClient({
                 </Badge>
               )}
               {approvedVersionId ? (
-                <a
-                  href={`/api/clinical/approved/${approvedVersionId}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors"
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setStudioOpen(true)}
+                  className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white"
                 >
                   <FileText className="w-3.5 h-3.5" />
-                  QR Report / Print
-                </a>
+                  A4 QR Studio
+                </Button>
               ) : (
                 <Button
+                  type="button"
                   size="sm"
                   className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white"
-                  onClick={() => {
-                    const { billing_draft, safety_alerts: alerts } = useConsultationStore.getState();
-                    generateMedicalReport({
-                      patientName,
-                      consultationId: activeConsultationId,
-                      doctorName,
-                      durationMs,
-                      chiefComplaint: emr_entry.chief_complaint,
-                      symptoms: emr_entry.symptoms,
-                      vitals: emr_entry.vitals as Record<string, string | number> | undefined,
-                      physicalExamination: emr_entry.physical_examination,
-                      diagnosis: emr_entry.diagnosis,
-                      icdCodes: emr_entry.icd_codes,
-                      medications: emr_entry.medications,
-                      labTestsOrdered: emr_entry.lab_tests_ordered,
-                      clinicalSummary: emr_entry.clinical_summary,
-                      patientSummary: vernacularSummary?.headline ?? emr_entry.patient_summary,
-                      safetyAlerts: alerts.map((a) => ({
-                        title: a.title,
-                        severity: a.severity,
-                        acknowledged: a.acknowledged,
-                      })),
-                      billing: billing_draft as
-                        | {
-                            items: { description: string; fee: number }[];
-                            subtotal: number;
-                            gst: number;
-                            total: number;
-                          }
-                        | undefined,
-                    });
-                  }}
+                  onClick={() => setStudioOpen(true)}
                 >
                   <FileText className="w-3.5 h-3.5" />
-                  Generate Report
+                  Preview Report
                 </Button>
               )}
             </div>
@@ -2076,6 +2086,13 @@ export function ActiveConsultationClient({
           onRunManual={() => void triggerExtractionNow()}
           disabled={isFinalized || segments.length === 0}
         />
+
+        {!isFinalized && (
+          <DemoCaseSimulator
+            disabled={isHydrating || !activeConsultationId}
+            onInjectTurn={(text, spk) => addManualSegment(text, spk)}
+          />
+        )}
 
         <ClinicalRadar
           prompts={gapPrompts}

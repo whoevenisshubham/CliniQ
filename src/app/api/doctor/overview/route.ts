@@ -102,10 +102,71 @@ export async function GET() {
     const focusPatientId = primaryQueue?.patient_ref ?? allVisits[0]?.patient_id ?? null;
 
     let flashback: Record<string, unknown> | null = null;
+    let morningBrief: {
+      patientId: string;
+      patientName: string;
+      patientAge: number | null;
+      priority: string;
+      queueReason: string | null;
+      allergies: string[];
+      chronicConditions: string[];
+      adherencePct: number | null;
+      documentCount: number;
+      bpDelta: string | null;
+      hba1cDelta: string | null;
+      priorVisitCount: number;
+    } | null = null;
+
     if (focusPatientId) {
       const priorApproved = allVisits
         .filter((v) => v.patient_id === focusPatientId && Array.isArray(v.emr_versions) && v.emr_versions.length > 0)
-        .slice(0, 3);
+        .slice(0, 4);
+
+      const [{ data: focusPt }, { data: focusAdherence }, { count: docCount }] = await Promise.all([
+        admin.from("patients").select("id,name,dob,allergies,chronic_conditions").eq("id", focusPatientId).maybeSingle(),
+        admin.from("adherence_events").select("status").eq("patient_id", focusPatientId).limit(200),
+        admin.from("documents").select("id", { count: "exact", head: true }).eq("patient_id", focusPatientId).eq("status", "ready"),
+      ]);
+
+      const loggedAdh = (focusAdherence ?? []).filter((e) => e.status === "taken" || e.status === "missed");
+      const adherencePct = loggedAdh.length > 0 ? Math.round((loggedAdh.filter((e) => e.status === "taken").length / loggedAdh.length) * 100) : null;
+
+      let bpDelta: string | null = null;
+      let hba1cDelta: string | null = null;
+      if (priorApproved.length >= 2) {
+        const readVital = (visitRow: (typeof priorApproved)[number], key: string) => {
+          const vObj = (visitRow.emr_versions[0] as { snapshot?: { vitals?: Array<{ name: string; value: number | null }> } })?.snapshot?.vitals;
+          return Array.isArray(vObj) ? vObj.find((x) => x.name === key)?.value ?? null : null;
+        };
+        const latestBp = readVital(priorApproved[0], "bp_systolic");
+        const prevBp = readVital(priorApproved[1], "bp_systolic");
+        if (typeof latestBp === "number" && typeof prevBp === "number") {
+          const diff = latestBp - prevBp;
+          bpDelta = `${diff > 0 ? "+" : ""}${diff} mmHg (now ${latestBp})`;
+        }
+        const latestA1c = readVital(priorApproved[0], "hba1c");
+        const prevA1c = readVital(priorApproved[1], "hba1c");
+        if (typeof latestA1c === "number" && typeof prevA1c === "number") {
+          const diff = Math.round((latestA1c - prevA1c) * 10) / 10;
+          hba1cDelta = `${diff > 0 ? "+" : ""}${diff}% (now ${latestA1c}%)`;
+        }
+      }
+
+      morningBrief = {
+        patientId: focusPatientId,
+        patientName: focusPt?.name ?? primaryQueue?.patient_name ?? "Patient",
+        patientAge: computeAge(focusPt?.dob ?? null),
+        priority: primaryQueue?.priority ?? "normal",
+        queueReason: primaryQueue?.reason ?? null,
+        allergies: Array.isArray(focusPt?.allergies) ? focusPt.allergies : [],
+        chronicConditions: Array.isArray(focusPt?.chronic_conditions) ? focusPt.chronic_conditions : [],
+        adherencePct,
+        documentCount: docCount ?? 0,
+        bpDelta,
+        hba1cDelta,
+        priorVisitCount: priorApproved.length,
+      };
+
       if (priorApproved.length) {
         const latest = priorApproved[0];
         const latestVer = latest.emr_versions[0] as { snapshot?: Record<string, unknown>; reviewed_at?: string };
@@ -137,6 +198,7 @@ export async function GET() {
       safetyAlerts: alerts ?? [],
       recentConsultations: allVisits.slice(0, 15),
       flashback,
+      morningBrief,
     });
   } catch (error) {
     return errorResponse(error);

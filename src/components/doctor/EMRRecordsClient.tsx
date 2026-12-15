@@ -8,6 +8,7 @@ import {
   ChevronDown, ChevronUp, AlertTriangle, CheckCircle2, Download,
   Printer, Eye, X, Heart, Thermometer, Droplets, Wind, Loader2, RefreshCw
 } from "lucide-react";
+import { PrescriptionStudioModal } from "@/components/consultation/PrescriptionStudioModal";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -82,6 +83,7 @@ const TYPE_CONFIG = {
 
 function EMRDetail({ record, onClose }: { record: EMRRecord; onClose: () => void }) {
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(["vitals", "diagnosis", "medications", "summary"]));
+  const [studioOpen, setStudioOpen] = useState(false);
 
   const toggleSection = (key: string) => {
     setExpandedSections(prev => {
@@ -139,16 +141,11 @@ function EMRDetail({ record, onClose }: { record: EMRRecord; onClose: () => void
                 </a>
               )}
               {record.status === "completed" ? (
-                <a
-                  href={`/api/clinical/approved/${record.id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-elevated)] transition-colors"
-                >
-                  <Printer className="w-3 h-3" /> Print / QR PDF
-                </a>
+                <Button type="button" variant="outline" size="sm" onClick={() => setStudioOpen(true)} className="gap-1 text-xs">
+                  <Printer className="w-3 h-3" /> A4 QR Studio
+                </Button>
               ) : (
-                <Button variant="outline" size="sm" onClick={() => window.print()} className="gap-1 text-xs">
+                <Button type="button" variant="outline" size="sm" onClick={() => window.print()} className="gap-1 text-xs">
                   <Printer className="w-3 h-3" /> Print
                 </Button>
               )}
@@ -324,6 +321,15 @@ function EMRDetail({ record, onClose }: { record: EMRRecord; onClose: () => void
           )}
         </div>
       </motion.div>
+
+      <PrescriptionStudioModal
+        open={studioOpen}
+        onClose={() => setStudioOpen(false)}
+        emrVersionId={record.status === "completed" ? record.id : null}
+        verificationHash={record.verification_hash ?? null}
+        patientName={record.patient_name}
+        vernacularText={record.clinical_summary}
+      />
     </motion.div>
   );
 }

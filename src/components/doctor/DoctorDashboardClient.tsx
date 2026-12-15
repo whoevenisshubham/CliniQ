@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import {
   Activity, Users, Shield, CreditCard, Stethoscope,
   CalendarDays, Clock, ChevronRight, TrendingUp, AlertTriangle,
-  CheckCircle2, Plus, Search, FileText, Globe, Loader2, RefreshCw, Radio
+  CheckCircle2, Plus, Search, FileText, Globe, Loader2, RefreshCw, Radio, Sparkles
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -91,6 +91,20 @@ interface OverviewResponse {
     medications?: Array<string | { name?: string; dose?: string | null; dosage?: string | null }>;
     clinicalSummary?: string | null;
     summary?: string | null;
+  } | null;
+  morningBrief?: {
+    patientId: string;
+    patientName: string;
+    patientAge: number | null;
+    priority: string;
+    queueReason: string | null;
+    allergies: string[];
+    chronicConditions: string[];
+    adherencePct: number | null;
+    documentCount: number;
+    bpDelta: string | null;
+    hba1cDelta: string | null;
+    priorVisitCount: number;
   } | null;
 }
 
@@ -329,6 +343,48 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
             <RefreshCw className="w-3 h-3" /> Retry
           </Button>
         </div>
+      )}
+
+      {/* ─── 5-Second Pre-Visit Chart Brief ─────────────────────── */}
+      {overview?.morningBrief && (
+        <Card className="border-blue-500/25 bg-blue-500/5">
+          <CardContent className="p-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1.5 min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-300">
+                  <Sparkles className="w-3 h-3" /> 5-Second Pre-Visit Chart Brief
+                </span>
+                <span className="text-xs font-bold text-[var(--foreground)]">
+                  {overview.morningBrief.patientName}
+                  {overview.morningBrief.patientAge ? ` (${overview.morningBrief.patientAge}y)` : ""}
+                </span>
+                {overview.morningBrief.allergies.length > 0 && (
+                  <Badge variant="destructive" className="text-[9px]">
+                    Allergy: {overview.morningBrief.allergies.join(", ")}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-xs text-[var(--foreground-muted)]">
+                {[
+                  overview.morningBrief.queueReason ? `Intake: ${overview.morningBrief.queueReason}` : null,
+                  overview.morningBrief.bpDelta ? `BP trend ${overview.morningBrief.bpDelta}` : null,
+                  overview.morningBrief.hba1cDelta ? `HbA1c ${overview.morningBrief.hba1cDelta}` : null,
+                  overview.morningBrief.adherencePct !== null ? `Rx adherence ${overview.morningBrief.adherencePct}%` : null,
+                  `${overview.morningBrief.documentCount} lab doc(s) indexed`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            </div>
+            <Link
+              href="/consultations"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] px-3.5 py-2 text-xs font-semibold text-[var(--primary-foreground)] transition-colors shrink-0"
+            >
+              <Stethoscope className="w-3.5 h-3.5" />
+              Open Next Consultation
+            </Link>
+          </CardContent>
+        </Card>
       )}
 
       {/* ─── Stats grid ──────────────────────────────────────────── */}

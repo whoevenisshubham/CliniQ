@@ -5,7 +5,7 @@ import { motion } from "framer-motion";
 import {
     FileText, Search, Calendar, ChevronDown, ChevronRight,
     Activity, Pill, TrendingUp, Download, Filter, Heart,
-    Thermometer, Droplets, Scale, Loader2
+    Thermometer, Droplets, Scale, Loader2, Upload, CheckCircle2, Sparkles
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -56,6 +56,10 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
     const [searchQuery, setSearchQuery] = useState("");
     const [expandedId, setExpandedId] = useState<string | null>(null);
     const [activeChart, setActiveChart] = useState<"bp" | "sugar" | "weight">("bp");
+    const [uploadTitle, setUploadTitle] = useState("");
+    const [uploadFile, setUploadFile] = useState<File | null>(null);
+    const [uploadStage, setUploadStage] = useState<"idle" | "uploading" | "parsing" | "indexed" | "error">("idle");
+    const [uploadMessage, setUploadMessage] = useState<string | null>(null);
 
     useEffect(() => {
         async function fetchData() {
@@ -388,28 +392,132 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                 })}
             </div>
 
-            {/* V2 Private Uploaded Documents & Sharing */}
+            {/* V2 Private Uploaded Documents & Live RAG Indexing */}
             <Card className="border-[var(--border)]">
                 <CardHeader className="pb-2">
-                    <CardTitle className="flex items-center justify-between text-sm">
+                    <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-sm">
                         <span className="flex items-center gap-2">
                             <FileText className="w-4 h-4 text-blue-400" />
-                            Uploaded Reports &amp; Sharing ({uploadedDocs.length})
+                            Uploaded Reports &amp; AI RAG Indexing ({uploadedDocs.length})
                         </span>
-                        <Link href="/records">
-                            <Button variant="outline" size="sm" className="text-xs h-7">
-                                Upload / Manage Grants
-                            </Button>
-                        </Link>
+                        <div className="flex items-center gap-2">
+                            <Link
+                                href="/patient/chat"
+                                className="inline-flex items-center gap-1 rounded-lg px-2.5 h-7 text-xs font-medium text-blue-600 dark:text-blue-300 hover:bg-blue-500/10 transition-colors"
+                            >
+                                <Sparkles className="w-3 h-3" /> Ask AI Assistant
+                            </Link>
+                            <Link
+                                href="/records"
+                                className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] px-2.5 h-7 text-xs font-medium text-[var(--foreground)] transition-colors"
+                            >
+                                Manage Access Grants
+                            </Link>
+                        </div>
                     </CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-2">
+                <CardContent className="space-y-4">
+                    {/* Self-service upload form */}
+                    <form
+                        onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!uploadFile || !uploadTitle.trim()) return;
+                            setUploadStage("uploading");
+                            setUploadMessage(null);
+                            try {
+                                const fd = new FormData();
+                                fd.set("title", uploadTitle.trim());
+                                fd.set("file", uploadFile);
+                                setUploadStage("parsing");
+                                const res = await fetch("/api/documents", {
+                                    method: "POST",
+                                    headers: { "idempotency-key": crypto.randomUUID() },
+                                    body: fd,
+                                });
+                                const json = (await res.json()) as { document_id?: string; error?: { message?: string } };
+                                if (!res.ok) throw new Error(json.error?.message || `Upload failed (${res.status})`);
+                                setUploadStage("indexed");
+                                setUploadMessage("Report uploaded & indexed for AI Health Chat.");
+                                setUploadTitle("");
+                                setUploadFile(null);
+                                const docsRes = await fetch("/api/documents", { cache: "no-store" });
+                                if (docsRes.ok) {
+                                    const docsJson = (await docsRes.json()) as {
+                                        data?: { documents?: Array<{ id: string; title: string; status: string; created_at: string }> };
+                                        documents?: Array<{ id: string; title: string; status: string; created_at: string }>;
+                                    };
+                                    setUploadedDocs(docsJson.data?.documents ?? docsJson.documents ?? []);
+                                }
+                            } catch (err) {
+                                setUploadStage("error");
+                                setUploadMessage(err instanceof Error ? err.message : "Could not upload document.");
+                            }
+                        }}
+                        className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--background-secondary)]/50 p-3.5 space-y-2.5"
+                    >
+                        <div className="flex flex-wrap items-center gap-2">
+                            <input
+                                type="text"
+                                value={uploadTitle}
+                                onChange={(e) => setUploadTitle(e.target.value)}
+                                placeholder="Report title (e.g., Thyroid Panel Dec 2026)"
+                                maxLength={160}
+                                required
+                                className="flex-1 min-w-[180px] rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--foreground)] placeholder:text-[var(--foreground-subtle)] focus:outline-none focus:border-blue-500"
+                            />
+                            <input
+                                type="file"
+                                accept=".pdf,.txt,.png,.jpg,.jpeg,application/pdf,text/plain,image/png,image/jpeg"
+                                onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+                                required
+                                className="text-[11px] text-[var(--foreground-muted)] file:mr-2 file:rounded-md file:border-0 file:bg-blue-500/15 file:px-2.5 file:py-1 file:text-[11px] file:font-medium file:text-blue-600 dark:file:text-blue-300"
+                            />
+                            <Button
+                                type="submit"
+                                size="sm"
+                                disabled={!uploadFile || !uploadTitle.trim() || uploadStage === "uploading" || uploadStage === "parsing"}
+                                className="gap-1.5 text-xs h-8"
+                            >
+                                {uploadStage === "uploading" || uploadStage === "parsing" ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                    <Upload className="w-3.5 h-3.5" />
+                                )}
+                                Upload &amp; Index
+                            </Button>
+                        </div>
+
+                        {uploadStage !== "idle" && (
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] pt-1">
+                                <Badge variant={uploadStage === "error" ? "destructive" : uploadStage === "indexed" ? "success" : "secondary"} className="text-[10px]">
+                                    {uploadStage === "uploading"
+                                        ? "1/3 Uploading encrypted bytes…"
+                                        : uploadStage === "parsing"
+                                        ? "2/3 Parsing & indexing chunks…"
+                                        : uploadStage === "indexed"
+                                        ? "3/3 Indexed for RAG Citations"
+                                        : "Upload Issue"}
+                                </Badge>
+                                {uploadMessage && (
+                                    <span className={uploadStage === "error" ? "text-red-400" : "text-emerald-600 dark:text-emerald-300"}>
+                                        {uploadMessage}
+                                    </span>
+                                )}
+                                {uploadStage === "indexed" && (
+                                    <Link href="/patient/chat" className="text-blue-500 dark:text-blue-300 underline font-medium inline-flex items-center gap-1">
+                                        <CheckCircle2 className="w-3 h-3" /> Query in AI Chat
+                                    </Link>
+                                )}
+                            </div>
+                        )}
+                    </form>
+
                     {uploadedDocs.length === 0 ? (
                         <p className="text-xs text-[var(--foreground-subtle)] py-2">
                             No external PDFs or lab reports uploaded yet.
                         </p>
                     ) : (
-                        uploadedDocs.slice(0, 6).map((doc) => (
+                        uploadedDocs.slice(0, 8).map((doc) => (
                             <div
                                 key={doc.id}
                                 className="flex items-center justify-between px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] text-xs"

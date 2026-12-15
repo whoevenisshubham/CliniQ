@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
+import { seedExpandedCohort } from "./seed-expanded-cohort.mjs";
 
 /**
  * Idempotent synthetic demo linker and verifier.
@@ -124,6 +125,11 @@ async function main() {
     }
   }
 
+  const cohortSummary = await seedExpandedCohort(admin, {
+    demoPassword: DEMO_PASSWORD,
+    existingAuthByEmail: byEmail,
+  });
+
   console.log(
     JSON.stringify({
       ok: true,
@@ -131,6 +137,7 @@ async function main() {
       demoUsersVerified: DEMO_USERS.length,
       authCreated: createdAuth,
       authLinked: linkedUsers,
+      expandedCohort: cohortSummary,
     })
   );
 }

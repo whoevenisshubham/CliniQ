@@ -59,6 +59,7 @@ interface ActivePrescriptionItem {
     jan_aushadhi_store: string;
     jan_aushadhi_distance: string;
     adherence: number;
+    adherence_history?: Array<{ date: string; status: "taken" | "missed" | "unlogged" }>;
     refill_days: number;
     instructions: string;
 }
@@ -418,6 +419,7 @@ export function PatientPrescriptionsClient({ user }: PatientPrescriptionsClientP
     const [searchQuery, setSearchQuery] = useState("");
     const [activePrescriptions, setActivePrescriptions] = useState<ActivePrescriptionItem[]>([]);
     const [pastPrescriptions, setPastPrescriptions] = useState<PastPrescriptionItem[]>([]);
+    const [loggingRxId, setLoggingRxId] = useState<string | null>(null);
     const [scannedPrescriptions, setScannedPrescriptions] = useLocalStorageState<ScanResult[]>(`${SCANNED_RX_KEY}:${user.id}`, EMPTY_SCANS);
 
     // Fetch from API (fallback to mock)
@@ -452,6 +454,9 @@ export function PatientPrescriptionsClient({ user }: PatientPrescriptionsClientP
                                 jan_aushadhi_store: (rx.jan_aushadhi_store ?? "PM Janaushadhi Kendra") as string,
                                 jan_aushadhi_distance: rx.jan_aushadhi_store ? "Nearest Kendra" : "",
                                 adherence: typeof rx.adherence_percent === "number" ? rx.adherence_percent : 100,
+                                adherence_history: Array.isArray(rx.adherence_history)
+                                    ? (rx.adherence_history as Array<{ date: string; status: "taken" | "missed" | "unlogged" }>)
+                                    : [],
                                 refill_days: computedRefillDays,
                                 instructions: (rx.instructions ?? "") as string,
                             };
@@ -478,6 +483,35 @@ export function PatientPrescriptionsClient({ user }: PatientPrescriptionsClientP
             } catch { /* keep mock data */ }
         }
         fetchData();
+    }, [user.id]);
+
+    const logDose = useCallback(async (prescriptionId: string, action: "taken" | "missed") => {
+        setLoggingRxId(prescriptionId);
+        try {
+            const res = await fetch(`/api/patients/${user.id}/prescriptions`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ prescriptionId, action }),
+            });
+            if (!res.ok) return;
+            const json = (await res.json()) as {
+                adherence_percent?: number;
+                adherence_history?: Array<{ date: string; status: "taken" | "missed" | "unlogged" }>;
+            };
+            setActivePrescriptions((prev) =>
+                prev.map((item) =>
+                    item.id === prescriptionId
+                        ? {
+                              ...item,
+                              adherence: typeof json.adherence_percent === "number" ? json.adherence_percent : item.adherence,
+                              adherence_history: json.adherence_history ?? item.adherence_history,
+                          }
+                        : item
+                )
+            );
+        } finally {
+            setLoggingRxId(null);
+        }
     }, [user.id]);
 
     // Scan completion handler
@@ -624,17 +658,52 @@ export function PatientPrescriptionsClient({ user }: PatientPrescriptionsClientP
                                         </div>
                                     </div>
 
-                                    {/* Adherence */}
-                                    <div className="space-y-1">
-                                        <div className="flex items-center justify-between">
-                                            <span className="text-[10px] text-[var(--foreground-subtle)]">Adherence</span>
-                                            <span className="text-xs font-semibold text-[var(--foreground)]">{rx.adherence}%</span>
+                                    {/* Adherence + 14-day Dose Heatmap & Live Check-off */}
+                                    <div className="space-y-2">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-[10px] text-[var(--foreground-subtle)]">14-Day Adherence</span>
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    disabled={loggingRxId === rx.id}
+                                                    onClick={() => void logDose(rx.id, "taken")}
+                                                    className="px-2 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-[10px] font-medium text-emerald-700 dark:text-emerald-300 transition-colors"
+                                                >
+                                                    {loggingRxId === rx.id ? "…" : "✓ Taken Today"}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={loggingRxId === rx.id}
+                                                    onClick={() => void logDose(rx.id, "missed")}
+                                                    className="px-2 py-0.5 rounded border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-[10px] font-medium text-red-700 dark:text-red-300 transition-colors"
+                                                >
+                                                    Skipped
+                                                </button>
+                                                <span className="text-xs font-semibold text-[var(--foreground)] ml-1">{rx.adherence}%</span>
+                                            </div>
                                         </div>
                                         <Progress
                                             value={rx.adherence}
                                             className="h-1.5"
                                             indicatorClassName={rx.adherence >= 90 ? "bg-green-500" : rx.adherence >= 70 ? "bg-amber-500" : "bg-red-500"}
                                         />
+                                        {rx.adherence_history && rx.adherence_history.length > 0 && (
+                                            <div className="flex items-center gap-1 pt-0.5" title="Last 14 days">
+                                                {rx.adherence_history.map((day) => (
+                                                    <span
+                                                        key={day.date}
+                                                        title={`${day.date}: ${day.status}`}
+                                                        className={`h-2 flex-1 rounded-sm ${
+                                                            day.status === "taken"
+                                                                ? "bg-emerald-500"
+                                                                : day.status === "missed"
+                                                                ? "bg-red-500"
+                                                                : "bg-[var(--surface-elevated)] border border-[var(--border)]"
+                                                        }`}
+                                                    />
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
 
                                     {/* Price comparison */}
