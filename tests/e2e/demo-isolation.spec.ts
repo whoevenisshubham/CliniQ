@@ -86,7 +86,10 @@ test.describe("M7.1 Demo Isolation & Fail-Closed Browser Acceptance", () => {
       await s1.page.getByTestId("demo-reset-confirm").click();
       const resetResp = await resetPromise;
       expect(resetResp.status()).toBe(200);
-      const resetJson = await resetResp.json();
+      await s1.page.waitForLoadState("networkidle");
+      const afterResetRes = await s1.page.request.get("/api/demo/session");
+      expect(afterResetRes.status()).toBe(200);
+      const resetJson = await afterResetRes.json();
       expect(resetJson.workspaceId).toBeTruthy();
       expect(resetJson.workspaceId).not.toBe(s1.workspaceId);
       expect(resetJson.workspaceId).not.toBe(s2.workspaceId);
