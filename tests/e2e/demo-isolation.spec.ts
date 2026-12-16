@@ -1,6 +1,6 @@
 import { test, expect, type BrowserContext } from "@playwright/test";
 
-const DEMO_PASSWORD = process.env.DEMO_ACCOUNT_PASSWORD || "CliniQDemo2026!";
+const DEMO_PASSWORD = process.env.DEMO_USER_PASSWORD || "DemoCliniq!2026";
 const BASE_ORIGIN = new URL(process.env.PLAYWRIGHT_BASE_URL || "http://127.0.0.1:3000").origin;
 
 async function signInDemo(context: BrowserContext, email: string) {
