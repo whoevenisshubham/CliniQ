@@ -3,41 +3,41 @@ import { test, expect, type BrowserContext } from "@playwright/test";
 const DEMO_PASSWORD = process.env.DEMO_USER_PASSWORD || "DemoCliniq!2026";
 const BASE_ORIGIN = new URL(process.env.PLAYWRIGHT_BASE_URL || "http://127.0.0.1:3000").origin;
 
-async function signInDemo(context: BrowserContext, email: string) {
+async function signInViaLoginForm(context: BrowserContext, email: string, expectedPathPrefix: string) {
   const page = await context.newPage();
   await page.goto("/login");
-  const res = await page.request.post("/api/auth/login", {
-    headers: { origin: BASE_ORIGIN },
-    data: { email, password: DEMO_PASSWORD },
-  });
-  expect(res.status()).toBe(200);
-  const body = await res.json();
-  expect(body.data?.demoSession?.isolated).toBe(true);
+  await page.locator("#email").fill(email);
+  await page.locator("#password").fill(DEMO_PASSWORD);
+  await Promise.all([
+    page.waitForURL((url) => url.pathname.startsWith(expectedPathPrefix), { timeout: 20_000 }),
+    page.locator('button[type="submit"]').click(),
+  ]);
+  const sessionRes = await page.request.get("/api/demo/session");
+  expect(sessionRes.status()).toBe(200);
+  const sessionJson = await sessionRes.json();
+  expect(sessionJson.isolated).toBe(true);
   return {
     page,
-    workspaceId: body.data.demoSession.workspaceId as string,
-    sessionId: body.data.demoSession.sessionId as string,
+    workspaceId: sessionJson.workspaceId as string,
+    sessionId: sessionJson.sessionId as string,
   };
 }
 
-test.describe("M7.1 Demo Isolation & Fail-Closed Browser Acceptance", () => {
-  test("A+B+C: two concurrent browsers on the same @cliniq.demo account are isolated, cookie removal fails closed, and reset rotates sandbox", async ({
+test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
+  test("A+B: same-account visible login isolation, cross-browser cookie theft rejection, and sandbox reset", async ({
     browser,
   }) => {
     const ctx1 = await browser.newContext();
     const ctx2 = await browser.newContext();
 
     try {
-      const s1 = await signInDemo(ctx1, "dr.arjun@cliniq.demo");
-      const s2 = await signInDemo(ctx2, "dr.arjun@cliniq.demo");
+      const s1 = await signInViaLoginForm(ctx1, "dr.arjun@cliniq.demo", "/doctor");
+      const s2 = await signInViaLoginForm(ctx2, "dr.arjun@cliniq.demo", "/doctor");
 
-      // Distinct isolated workspaces for the exact same demo account
       expect(s1.workspaceId).toBeTruthy();
       expect(s2.workspaceId).toBeTruthy();
       expect(s1.workspaceId).not.toBe(s2.workspaceId);
 
-      await s1.page.goto("/doctor");
-      await s2.page.goto("/doctor");
       await expect(s1.page.getByTestId("demo-sandbox-pill")).toBeVisible();
       await expect(s2.page.getByTestId("demo-sandbox-pill")).toBeVisible();
 
@@ -45,10 +45,7 @@ test.describe("M7.1 Demo Isolation & Fail-Closed Browser Acceptance", () => {
       const queueName = `Sandbox1-Patient-${Date.now()}`;
       const pCreate = await s1.page.request.post("/api/patients", {
         headers: { origin: BASE_ORIGIN },
-        data: {
-          name: queueName,
-          phone: "+919876543210",
-        },
+        data: { name: queueName, phone: "+919876543210" },
       });
       expect(pCreate.status()).toBeLessThan(300);
       const pJson = await pCreate.json();
@@ -67,17 +64,26 @@ test.describe("M7.1 Demo Isolation & Fail-Closed Browser Acceptance", () => {
       });
       expect(qCreate.status()).toBeLessThan(300);
 
-      // Context 1 sees its new entry; Context 2 (same email!) must NOT see it
+      // Context 1 sees its entry; Context 2 (same email!) must NOT see it
       const qList1 = await s1.page.request.get("/api/queue");
       const qList2 = await s2.page.request.get("/api/queue");
       expect(qList1.status()).toBe(200);
       expect(qList2.status()).toBe(200);
-      const qText1 = await qList1.text();
-      const qText2 = await qList2.text();
-      expect(qText1).toContain(queueName);
-      expect(qText2).not.toContain(queueName);
+      expect(await qList1.text()).toContain(queueName);
+      expect(await qList2.text()).not.toContain(queueName);
 
-      // Test C: Reset Sandbox in Context 1 rotates to a fresh workspace
+      // Copied cliniq_demo_sid from Context 1 into Context 2 must fail closed (auth_session_id mismatch!)
+      const ctx1Cookies = await ctx1.cookies();
+      const s1DemoCookie = ctx1Cookies.find((c) => c.name === "cliniq_demo_sid");
+      expect(s1DemoCookie).toBeTruthy();
+      const ctx2Cookies = await ctx2.cookies();
+      const ctx2NonDemo = ctx2Cookies.filter((c) => c.name !== "cliniq_demo_sid");
+      await ctx2.clearCookies();
+      await ctx2.addCookies([...ctx2NonDemo, s1DemoCookie!]);
+      const stolenRes = await s2.page.request.get("/api/demo/session");
+      expect(stolenRes.status()).toBe(401);
+
+      // Reset Sandbox in Context 1 rotates to a fresh workspace
       await s1.page.getByTestId("demo-sandbox-pill").click();
       await s1.page.getByTestId("demo-reset-trigger").click();
       const resetPromise = s1.page.waitForResponse(
@@ -94,25 +100,61 @@ test.describe("M7.1 Demo Isolation & Fail-Closed Browser Acceptance", () => {
       expect(resetJson.workspaceId).not.toBe(s1.workspaceId);
       expect(resetJson.workspaceId).not.toBe(s2.workspaceId);
 
-      // Test B: Clearing cliniq_demo_sid fails closed (401 DEMO_SESSION_EXPIRED)
-      const cookies = await ctx1.cookies();
+      // Removing cliniq_demo_sid fails closed (401)
+      const afterCookies = await ctx1.cookies();
       await ctx1.clearCookies();
-      const nonDemoCookies = cookies.filter((c) => c.name !== "cliniq_demo_sid");
-      if (nonDemoCookies.length > 0) {
-        await ctx1.addCookies(nonDemoCookies);
-      }
-      const failClosedRes = await s1.page.request.get("/api/demo/session");
-      expect(failClosedRes.status()).toBe(401);
+      const nonDemoOnly = afterCookies.filter((c) => c.name !== "cliniq_demo_sid");
+      if (nonDemoOnly.length > 0) await ctx1.addCookies(nonDemoOnly);
+      expect((await s1.page.request.get("/api/demo/session")).status()).toBe(401);
     } finally {
       await ctx1.close();
       await ctx2.close();
     }
   });
 
-  test("D+E: logout retires demo session and key role portals render cleanly", async ({ browser }) => {
+  test("C: reset is blocked with visible 409 conflict while a consultation is active", async ({ browser }) => {
     const ctx = await browser.newContext();
     try {
-      const s = await signInDemo(ctx, "priya.sharma@cliniq.demo");
+      const s = await signInViaLoginForm(ctx, "dr.arjun@cliniq.demo", "/doctor");
+      const patsRes = await s.page.request.get("/api/patients");
+      expect(patsRes.status()).toBe(200);
+      const patsJson = await patsRes.json();
+      const firstPatientId = patsJson.patients?.[0]?.id as string;
+      expect(firstPatientId).toBeTruthy();
+
+      const cRes = await s.page.request.post("/api/consultations", {
+        headers: { origin: BASE_ORIGIN },
+        data: {
+          patient_id: firstPatientId,
+          chief_complaint: "Active consultation blocking reset",
+          consultation_type: "general",
+        },
+      });
+      expect(cRes.status()).toBeLessThan(300);
+
+      await s.page.getByTestId("demo-sandbox-pill").click();
+      await s.page.getByTestId("demo-reset-trigger").click();
+      const conflictPromise = s.page.waitForResponse(
+        (r) => r.url().includes("/api/demo/session") && r.request().method() === "POST"
+      );
+      await s.page.getByTestId("demo-reset-confirm").click();
+      const conflictResp = await conflictPromise;
+      expect(conflictResp.status()).toBe(409);
+      await expect(s.page.getByTestId("demo-sandbox-popover")).toContainText(/active/i);
+
+      // Workspace remains unchanged and usable
+      const checkAfter = await s.page.request.get("/api/demo/session");
+      expect(checkAfter.status()).toBe(200);
+      expect((await checkAfter.json()).workspaceId).toBe(s.workspaceId);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test("D: patient, receptionist, and admin visible logins + logout retirement", async ({ browser }) => {
+    const patCtx = await browser.newContext();
+    try {
+      const s = await signInViaLoginForm(patCtx, "priya.sharma@cliniq.demo", "/patient");
       await s.page.goto("/patient/account");
       await expect(s.page.getByTestId("demo-session-card")).toBeVisible();
 
@@ -120,12 +162,25 @@ test.describe("M7.1 Demo Isolation & Fail-Closed Browser Acceptance", () => {
         headers: { origin: BASE_ORIGIN },
       });
       expect(logoutRes.status()).toBe(200);
-
-      // After logout, demo session endpoint must fail closed (401)
-      const afterLogout = await s.page.request.get("/api/demo/session");
-      expect(afterLogout.status()).toBe(401);
+      expect((await s.page.request.get("/api/demo/session")).status()).toBe(401);
     } finally {
-      await ctx.close();
+      await patCtx.close();
+    }
+
+    const recCtx = await browser.newContext();
+    try {
+      const rec = await signInViaLoginForm(recCtx, "reception@cliniq.demo", "/receptionist");
+      await expect(rec.page.getByTestId("demo-sandbox-pill")).toBeVisible();
+    } finally {
+      await recCtx.close();
+    }
+
+    const admCtx = await browser.newContext();
+    try {
+      const adm = await signInViaLoginForm(admCtx, "admin@cliniq.demo", "/admin");
+      await expect(adm.page.getByTestId("demo-sandbox-pill")).toBeVisible();
+    } finally {
+      await admCtx.close();
     }
   });
 });

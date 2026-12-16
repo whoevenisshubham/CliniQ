@@ -78,5 +78,5 @@
 
 ## 4. Current Workspace State
 
-1. **Completed Milestones:** M0–M7.1 (`202612160002_m7_1_demo_isolation_hardening.sql`, `auth_session_id` RLS binding, fail-closed demo identity, baseline immutability triggers, `409` active-work reset guard, `DemoSessionPanel`, expanded integration + Storage isolation tests, and Playwright E2E CI suite).
+1. **Completed Milestones:** M0–M7.2 (`202612160003_m7_2_session_binding.sql`, mandatory non-null `auth_session_id` + `getClaims()` verification, unique active index, atomic `rotate_demo_session`, `SKIP LOCKED` Storage cleanup lifecycle, role-graph integrity, and real-UI Playwright E2E acceptance).
 2. **Remaining User-Owned Actions:** Optional live interactive Google sign-in test using a personal Google account on `/login`, and explicit owner authorization before merging `codex/v2-containment` into `main` or applying additive migrations to hosted preview/production.

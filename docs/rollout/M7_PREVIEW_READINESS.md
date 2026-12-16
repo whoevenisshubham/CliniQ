@@ -16,6 +16,8 @@
 | `202612140002_rich_portfolio_seed.sql` | Deterministic synthetic demo dataset (`is_demo = true`) | **PASSED** (excluded from empty-schema check) | Pending remote verification |
 | `202612150001_atomic_consultation_create.sql` | `consultations.idempotency_key` + `create_consultation_atomic` RPC | **PASSED** | **PENDING** (New in M6) |
 | `202612160001_isolated_demo_sessions.sql` | `demo_sessions`, `provision_demo_session`, `touch_demo_session`, `cleanup_demo_session`, `cleanup_expired_demo_sessions` | **PASSED** | **PENDING** (New in M7) |
+| `202612160002_m7_1_demo_isolation_hardening.sql` | `auth_session_id` binding, baseline immutability, `demo_storage_cleanup_queue` | **PASSED** | **PENDING** (New in M7.1) |
+| `202612160003_m7_2_session_binding.sql` | Mandatory non-null `auth_session_id`, unique active index, atomic `rotate_demo_session`, `SKIP LOCKED` cleanup outbox | **PASSED** | **PENDING** (New in M7.2) |
 
 ---
 

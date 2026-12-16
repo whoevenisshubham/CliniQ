@@ -4,8 +4,22 @@ import {cookies} from "next/headers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { UserRole } from "@/lib/types";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
-import { DEMO_COOKIE_NAME, isDemoAccountEmail, validateAndTouchDemoSession } from "@/lib/server/demo/session";
+import {
+  DEMO_COOKIE_NAME,
+  getVerifiedAuthSessionId,
+  isDemoAccountEmail,
+  validateAndTouchDemoSession,
+} from "@/lib/server/demo/session";
 import { HttpError } from "../http";
+
+export interface DemoSessionContext {
+  sessionId: string;
+  workspaceId: string;
+  authSessionId: string;
+  expiresAt: string;
+  idleExpiresAt: string;
+  demoPatientId?: string | null;
+}
 
 export interface Principal {
   id: string;
@@ -15,6 +29,7 @@ export interface Principal {
   role: UserRole;
   avatar_url?: string;
   memberships?: { workspace_id: string; role: string; status: string }[];
+  demoSession?: DemoSessionContext;
 }
 
 export interface ResolvePrincipalOptions {
@@ -75,7 +90,12 @@ export async function resolvePrincipal(client: SupabaseClient, options?: Resolve
     memberships = fallbackMemberships ?? [];
   }
   let active = memberships.filter(m=>m.role===account.role && m.status==="active");
+  let demoSession: DemoSessionContext | undefined;
   if (isDemoAccountEmail(account.email) && !options?.bootstrapDemoLogin) {
+    const authSessionId = await getVerifiedAuthSessionId(client, user.id);
+    if (!authSessionId) {
+      throw new HttpError(401, "DEMO_SESSION_EXPIRED", "Your authenticated demo session is missing or expired. Sign in again.");
+    }
     let demoCookie: string | undefined;
     try {
       const jar = await cookies();
@@ -86,15 +106,27 @@ export async function resolvePrincipal(client: SupabaseClient, options?: Resolve
     if (!demoCookie) {
       throw new HttpError(401, "DEMO_SESSION_EXPIRED", "Your demo session is missing or expired. Sign in again.");
     }
-    const checked = await validateAndTouchDemoSession({ userId: account.id, cookieValue: demoCookie });
+    const checked = await validateAndTouchDemoSession({
+      userId: account.id,
+      cookieValue: demoCookie,
+      authSessionId,
+    });
     if (!checked.valid) {
       throw new HttpError(401, "DEMO_SESSION_EXPIRED", "Your demo session has expired or is invalid. Sign in again.");
     }
-    active = [{ workspace_id: checked.workspaceId, role: account.role, status: "active" }];
+    demoSession = {
+      sessionId: checked.sessionId,
+      workspaceId: checked.workspaceId,
+      authSessionId,
+      expiresAt: checked.expiresAt,
+      idleExpiresAt: checked.idleExpiresAt,
+      demoPatientId: checked.patientId,
+    };
+    active = account.role === "patient" ? [] : [{ workspace_id: checked.workspaceId, role: account.role, status: "active" }];
   }
   if(account.role!=="patient" && !options?.bootstrapDemoLogin && !active.length) throw new HttpError(403,"MEMBERSHIP_REQUIRED","An active workspace assignment is required.");
   return { id: account.id, authUserId: user.id, email: account.email,
-    name: account.name, role: account.role, avatar_url: account.avatar_url ?? undefined, memberships:active };
+    name: account.name, role: account.role, avatar_url: account.avatar_url ?? undefined, memberships:active, demoSession };
 }
 
 // Request-scoped React cache deduplicates layout/page Auth reads; never shared across requests.

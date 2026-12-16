@@ -73,6 +73,22 @@ export async function resolveAuthorizedPatient(
     throw new HttpError(400, "INVALID_ID", "Invalid patient identifier.");
   }
 
+  if (principal.role === "patient" && principal.demoSession?.demoPatientId) {
+    if (idOrUserId !== principal.id && idOrUserId !== principal.demoSession.demoPatientId) {
+      throw new HttpError(403, "FORBIDDEN", "You can only access your own patient records.");
+    }
+    const { data: demoPat } = await admin
+      .from("patients")
+      .select("*")
+      .eq("id", principal.demoSession.demoPatientId)
+      .eq("demo_workspace_id", principal.demoSession.workspaceId)
+      .maybeSingle();
+    if (!demoPat) {
+      throw new HttpError(404, "NOT_FOUND", "Demo patient record not found.");
+    }
+    return demoPat;
+  }
+
   const { data: byUser } = await admin
     .from("patients")
     .select("*")
@@ -91,6 +107,10 @@ export async function resolveAuthorizedPatient(
 
   if (!patient) {
     throw new HttpError(404, "NOT_FOUND", "Patient record not found.");
+  }
+
+  if (principal.demoSession && patient.demo_workspace_id !== principal.demoSession.workspaceId) {
+    throw new HttpError(403, "FORBIDDEN", "Patient record is outside your active demo sandbox.");
   }
 
   if (principal.role === "patient") {

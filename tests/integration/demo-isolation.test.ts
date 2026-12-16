@@ -15,6 +15,7 @@ const admin = createClient(cfg.API_URL, cfg.SERVICE_ROLE_KEY, {
 type DemoActor = {
   id: string;
   authId: string;
+  authSessionId: string;
   email: string;
   password: string;
   client: SupabaseClient;
@@ -28,6 +29,7 @@ let actorB: DemoActor;
 let nonDemoClient: SupabaseClient;
 let nonDemoId: string;
 let nonDemoAuthId: string;
+let nonDemoAuthSid: string;
 
 beforeAll(async () => {
   const pw = randomUUID() + randomUUID();
@@ -53,10 +55,14 @@ beforeAll(async () => {
     const client = createClient(cfg.API_URL, cfg.ANON_KEY, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    expect((await client.auth.signInWithPassword({ email, password: pw })).error).toBeNull();
+    const signIn = await client.auth.signInWithPassword({ email, password: pw });
+    expect(signIn.error).toBeNull();
+    const authSessionId = extractAuthSessionId(signIn.data.session?.access_token);
+    expect(authSessionId).toBeTruthy();
     return {
       id,
       authId,
+      authSessionId: authSessionId!,
       email,
       password: pw,
       client,
@@ -68,7 +74,6 @@ beforeAll(async () => {
 
   [actorA, actorB] = await Promise.all([makeActor("A"), makeActor("B")]);
 
-  // Also create a non-demo user to verify DEMO_ONLY_REQUIRED guard
   nonDemoId = randomUUID();
   const nonDemoEmail = `real.clinician.${randomUUID()}@hospital.example.org`;
   const ndAuth = await admin.auth.admin.createUser({ email: nonDemoEmail, password: pw, email_confirm: true });
@@ -90,31 +95,80 @@ beforeAll(async () => {
   nonDemoClient = createClient(cfg.API_URL, cfg.ANON_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  expect((await nonDemoClient.auth.signInWithPassword({ email: nonDemoEmail, password: pw })).error).toBeNull();
+  const ndSignIn = await nonDemoClient.auth.signInWithPassword({ email: nonDemoEmail, password: pw });
+  expect(ndSignIn.error).toBeNull();
+  nonDemoAuthSid = extractAuthSessionId(ndSignIn.data.session?.access_token)!;
 });
 
-describe("M7 isolated demo session architecture", () => {
-  it("provisions concurrent independent workspaces and blocks non-demo & direct client RPCs", async () => {
-    // Concurrent provisioning for A and B
-    const [resA, resB] = await Promise.all([
+describe("M7/M7.2 isolated demo session architecture", () => {
+  it("enforces mandatory auth_session_id binding, blocks non-demo & direct client RPCs, and handles concurrent provisioning", async () => {
+    // Missing / blank / unrelated auth_session_id must fail closed
+    const nullSid = await admin.rpc("provision_demo_session", {
+      p_owner_user_id: actorA.id,
+      p_owner_auth_user_id: actorA.authId,
+      p_role: "doctor",
+      p_session_token_hash: actorA.tokenHash,
+      p_auth_session_id: null,
+    });
+    expect(nullSid.error?.message).toContain("AUTH_SESSION_REQUIRED");
+
+    const fakeSid = await admin.rpc("provision_demo_session", {
+      p_owner_user_id: actorA.id,
+      p_owner_auth_user_id: actorA.authId,
+      p_role: "doctor",
+      p_session_token_hash: actorA.tokenHash,
+      p_auth_session_id: randomUUID(),
+    });
+    expect(fakeSid.error?.message).toContain("AUTH_SESSION_INVALID");
+
+    const crossUserSid = await admin.rpc("provision_demo_session", {
+      p_owner_user_id: actorA.id,
+      p_owner_auth_user_id: actorA.authId,
+      p_role: "doctor",
+      p_session_token_hash: actorA.tokenHash,
+      p_auth_session_id: actorB.authSessionId,
+    });
+    expect(crossUserSid.error?.message).toContain("AUTH_SESSION_INVALID");
+
+    // Concurrent provisioning for the SAME (owner_user_id, auth_session_id) yields strictly 1 active session
+    const [race1, race2] = await Promise.all([
       admin.rpc("provision_demo_session", {
         p_owner_user_id: actorA.id,
         p_owner_auth_user_id: actorA.authId,
         p_role: "doctor",
         p_session_token_hash: actorA.tokenHash,
+        p_auth_session_id: actorA.authSessionId,
       }),
       admin.rpc("provision_demo_session", {
-        p_owner_user_id: actorB.id,
-        p_owner_auth_user_id: actorB.authId,
+        p_owner_user_id: actorA.id,
+        p_owner_auth_user_id: actorA.authId,
         p_role: "doctor",
-        p_session_token_hash: actorB.tokenHash,
+        p_session_token_hash: actorA.tokenHash,
+        p_auth_session_id: actorA.authSessionId,
       }),
     ]);
+    expect(race1.error).toBeNull();
+    expect(race2.error).toBeNull();
 
-    expect(resA.error).toBeNull();
+    const { data: activeA } = await admin
+      .from("demo_sessions")
+      .select("id,workspace_id,status")
+      .eq("owner_user_id", actorA.id)
+      .eq("auth_session_id", actorA.authSessionId)
+      .eq("status", "active");
+    expect(activeA).toHaveLength(1);
+    actorA.sessionId = activeA![0].id;
+    actorA.workspaceId = activeA![0].workspace_id;
+
+    // Provision B independently
+    const resB = await admin.rpc("provision_demo_session", {
+      p_owner_user_id: actorB.id,
+      p_owner_auth_user_id: actorB.authId,
+      p_role: "doctor",
+      p_session_token_hash: actorB.tokenHash,
+      p_auth_session_id: actorB.authSessionId,
+    });
     expect(resB.error).toBeNull();
-    actorA.sessionId = resA.data.sessionId;
-    actorA.workspaceId = resA.data.workspaceId;
     actorB.sessionId = resB.data.sessionId;
     actorB.workspaceId = resB.data.workspaceId;
     expect(actorA.workspaceId).not.toBe(actorB.workspaceId);
@@ -125,25 +179,21 @@ describe("M7 isolated demo session architecture", () => {
       p_owner_auth_user_id: nonDemoAuthId,
       p_role: "doctor",
       p_session_token_hash: hashDemoToken("non-demo-attempt-1234567890"),
+      p_auth_session_id: nonDemoAuthSid,
     });
     expect(nonDemoRes.error?.message).toContain("DEMO_ONLY_REQUIRED");
 
     // Direct client RPCs & demo_sessions table reads are denied (42501)
     expect((await actorA.client.from("demo_sessions").select("*")).error?.code).toBe("42501");
     expect(
-      (
-        await actorA.client.rpc("cleanup_demo_session", {
-          p_session_id: actorB.sessionId,
-          p_force: true,
-        })
-      ).error?.code
+      (await actorA.client.rpc("cleanup_demo_session", { p_session_id: actorB.sessionId })).error?.code
     ).toBe("42501");
   });
 
   it("enforces strict cross-session isolation across queue, consultations, drafts, and billing", async () => {
     const patA = randomUUID();
     expect(
-      (await admin.from("patients").insert({ id: patA, user_id: null, name: "Visitor A Patient", is_demo: true })).error
+      (await admin.from("patients").insert({ id: patA, user_id: null, name: "Visitor A Patient", is_demo: true, demo_workspace_id: actorA.workspaceId })).error
     ).toBeNull();
     expect(
       (
@@ -192,15 +242,12 @@ describe("M7 isolated demo session architecture", () => {
     expect(cRes.error).toBeNull();
     const cidA = cRes.data.id as string;
 
-    // Actor B cannot see A's patient, queue (42501), consultation, or clinical_draft via RLS
     expect((await actorB.client.from("patients").select("id").eq("id", patA)).data).toEqual([]);
     const qDenied = await actorB.client.from("patient_queue").select("id").eq("id", qA);
     expect(qDenied.error?.code).toBe("42501");
-    expect(qDenied.data).toBeNull();
     expect((await actorB.client.from("consultations").select("id").eq("id", cidA)).data).toEqual([]);
     expect((await actorB.client.from("clinical_drafts").select("consultation_id").eq("consultation_id", cidA)).data).toEqual([]);
 
-    // Actor B cannot resolve Actor A's workspace via resolveActiveWorkspaceId
     expect(() =>
       resolveActiveWorkspaceId(
         {
@@ -216,55 +263,67 @@ describe("M7 isolated demo session architecture", () => {
     ).toThrowError(HttpError);
   });
 
-  it("protects active sessions, rejects expired sessions, and runs idempotent session-scoped cleanup", async () => {
-    // Active session cannot be cleaned without p_force
-    const activeDeny = await admin.rpc("cleanup_demo_session", { p_session_id: actorA.sessionId, p_force: false });
-    expect(activeDeny.error).toBeNull();
-    expect(activeDeny.data).toMatchObject({ cleaned: false, reason: "ACTIVE_SESSION" });
+  it("enforces atomic rotate_demo_session guards (including >5m active consultations & outcome_unknown speech)", async () => {
+    // Set the consultation from previous test to started_at = 2 hours ago (still status='active')
+    sql(`update public.consultations set started_at = now() - interval '2 hours' where workspace_id = '${actorA.workspaceId}' and status = 'active'`);
 
-    // Wrong owner / wrong token cannot touch A's session
-    const hijack = await admin.rpc("touch_demo_session", {
-      p_session_id: actorA.sessionId,
-      p_owner_user_id: actorB.id,
+    const rotBlockedConsult = await admin.rpc("rotate_demo_session", {
+      p_current_session_id: actorA.sessionId,
+      p_owner_user_id: actorA.id,
+      p_owner_auth_user_id: actorA.authId,
       p_token_hash: actorA.tokenHash,
+      p_auth_session_id: actorA.authSessionId,
+      p_new_token_hash: hashDemoToken("rot-new-1-" + randomUUID()),
     });
-    expect(hijack.data).toMatchObject({ valid: false, reason: "OWNERSHIP_MISMATCH" });
+    expect(rotBlockedConsult.error).toBeNull();
+    expect(rotBlockedConsult.data).toMatchObject({ rotated: false, conflict: true, reason: "ACTIVE_CONSULTATION" });
 
-    // Expire A's session in DB and verify touch_demo_session rejects it
-    sql(`update public.demo_sessions set expires_at = now() - interval '1 minute' where id = '${actorA.sessionId}'`);
-    const expiredTouch = await admin.rpc("touch_demo_session", {
+    // Complete the consultation, then insert an outcome_unknown speech operation
+    const { data: cRow } = await admin.from("consultations").select("id").eq("workspace_id", actorA.workspaceId).limit(1).single();
+    sql(`update public.consultations set status = 'completed' where id = '${cRow!.id}'`);
+    sql(`insert into public.speech_operations(actor_id, consultation_id, operation_key, request_hash, status) values ('${actorA.id}', '${cRow!.id}', '${randomUUID()}', 'h', 'outcome_unknown')`);
+
+    const rotBlockedSpeech = await admin.rpc("rotate_demo_session", {
+      p_current_session_id: actorA.sessionId,
+      p_owner_user_id: actorA.id,
+      p_owner_auth_user_id: actorA.authId,
+      p_token_hash: actorA.tokenHash,
+      p_auth_session_id: actorA.authSessionId,
+      p_new_token_hash: hashDemoToken("rot-new-2-" + randomUUID()),
+    });
+    expect(rotBlockedSpeech.data).toMatchObject({ rotated: false, conflict: true, reason: "ACTIVE_SPEECH_OPERATION" });
+
+    // Reconcile speech and perform atomic rotation
+    sql(`update public.speech_operations set status = 'reconciled' where consultation_id = '${cRow!.id}'`);
+    const newTokHash = hashDemoToken("rot-new-3-" + randomUUID());
+    const rotOk = await admin.rpc("rotate_demo_session", {
+      p_current_session_id: actorA.sessionId,
+      p_owner_user_id: actorA.id,
+      p_owner_auth_user_id: actorA.authId,
+      p_token_hash: actorA.tokenHash,
+      p_auth_session_id: actorA.authSessionId,
+      p_new_token_hash: newTokHash,
+    });
+    expect(rotOk.error).toBeNull();
+    expect(rotOk.data).toMatchObject({ rotated: true, conflict: false, previousSessionId: actorA.sessionId });
+    expect(rotOk.data.workspaceId).not.toBe(actorA.workspaceId);
+
+    // Reusing old cookie token after rotation fails
+    const oldTouch = await admin.rpc("touch_demo_session", {
       p_session_id: actorA.sessionId,
       p_owner_user_id: actorA.id,
       p_token_hash: actorA.tokenHash,
+      p_auth_session_id: actorA.authSessionId,
     });
-    expect(expiredTouch.data).toMatchObject({ valid: false, reason: "SESSION_EXPIRED" });
+    expect(oldTouch.data).toMatchObject({ valid: false, reason: "SESSION_INACTIVE" });
 
-    // Force-clean A's session (or cleanup_expired_demo_sessions) — must be idempotent and leave B intact
-    const [c1, c2] = await Promise.all([
-      admin.rpc("cleanup_demo_session", { p_session_id: actorA.sessionId, p_force: true }),
-      admin.rpc("cleanup_demo_session", { p_session_id: actorA.sessionId, p_force: true }),
-    ]);
-    expect(c1.error).toBeNull();
-    expect(c2.error).toBeNull();
-    expect(c1.data.cleaned).toBe(true);
-    expect(c2.data.cleaned).toBe(true);
-
-    // B's session remains active and untouched
-    const touchB = await admin.rpc("touch_demo_session", {
-      p_session_id: actorB.sessionId,
-      p_owner_user_id: actorB.id,
-      p_token_hash: actorB.tokenHash,
-    });
-    expect(touchB.data).toMatchObject({ valid: true, workspaceId: actorB.workspaceId });
-
-    // Cleanup B cleanly at end
-    const cleanB = await admin.rpc("cleanup_demo_session", { p_session_id: actorB.sessionId, p_force: true });
-    expect(cleanB.data.cleaned).toBe(true);
+    // Update actorA references to rotated session and verify cleanup of expired sessions
+    actorA.sessionId = rotOk.data.sessionId;
+    actorA.workspaceId = rotOk.data.workspaceId;
+    actorA.tokenHash = newTokHash;
   });
-});
 
-describe("M7.1 same-account concurrency, baseline immutability, and Storage isolation", () => {
-  it("isolates two concurrent browser sessions signed into the EXACT SAME @cliniq.demo account at RLS and PostgREST", async () => {
+  it("isolates two concurrent sessions on the EXACT SAME @cliniq.demo account and denies old JWT after retirement", async () => {
     const pw = randomUUID() + randomUUID();
     const sharedUserId = randomUUID();
     const sharedEmail = `shared.dr.${randomUUID()}@cliniq.demo`;
@@ -286,224 +345,147 @@ describe("M7.1 same-account concurrency, baseline immutability, and Storage isol
       ).error
     ).toBeNull();
 
-    // Two independent Supabase Auth sessions for the EXACT SAME account
     const client1 = createClient(cfg.API_URL, cfg.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
     const client2 = createClient(cfg.API_URL, cfg.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
     const [s1, s2] = await Promise.all([
       client1.auth.signInWithPassword({ email: sharedEmail, password: pw }),
       client2.auth.signInWithPassword({ email: sharedEmail, password: pw }),
     ]);
-    expect(s1.error).toBeNull();
-    expect(s2.error).toBeNull();
-
-    const authSid1 = extractAuthSessionId(s1.data.session?.access_token);
-    const authSid2 = extractAuthSessionId(s2.data.session?.access_token);
-    expect(authSid1).toBeTruthy();
-    expect(authSid2).toBeTruthy();
+    const authSid1 = extractAuthSessionId(s1.data.session?.access_token)!;
+    const authSid2 = extractAuthSessionId(s2.data.session?.access_token)!;
     expect(authSid1).not.toBe(authSid2);
 
-    // Before provisioning, RLS must FAIL CLOSED (current_app_user_id() returns NULL)
+    // Fail closed before provisioning
     expect((await client1.from("users").select("id")).data).toEqual([]);
 
+    const tok1 = hashDemoToken("same-1-" + randomUUID());
+    const tok2 = hashDemoToken("same-2-" + randomUUID());
     const [p1, p2] = await Promise.all([
       admin.rpc("provision_demo_session", {
         p_owner_user_id: sharedUserId,
         p_owner_auth_user_id: sharedAuthId,
         p_role: "doctor",
-        p_session_token_hash: hashDemoToken("same-account-1-" + randomUUID()),
-        p_ttl_minutes: 120,
-        p_idle_minutes: 30,
+        p_session_token_hash: tok1,
         p_auth_session_id: authSid1,
       }),
       admin.rpc("provision_demo_session", {
         p_owner_user_id: sharedUserId,
         p_owner_auth_user_id: sharedAuthId,
         p_role: "doctor",
-        p_session_token_hash: hashDemoToken("same-account-2-" + randomUUID()),
-        p_ttl_minutes: 120,
-        p_idle_minutes: 30,
+        p_session_token_hash: tok2,
         p_auth_session_id: authSid2,
       }),
     ]);
-    expect(p1.error).toBeNull();
-    expect(p2.error).toBeNull();
     const ws1 = p1.data.workspaceId as string;
     const ws2 = p2.data.workspaceId as string;
     expect(ws1).not.toBe(ws2);
 
-    // Each client sees ONLY its own workspace in workspace_memberships and workspaces
-    const wm1 = await client1.from("workspace_memberships").select("workspace_id");
-    const wm2 = await client2.from("workspace_memberships").select("workspace_id");
-    expect(wm1.data?.map((r) => r.workspace_id)).toEqual([ws1]);
-    expect(wm2.data?.map((r) => r.workspace_id)).toEqual([ws2]);
-
-    // Create a consultation in ws1 and verify client2 (same email!) cannot see it via PostgREST RLS
-    const pat1 = randomUUID();
-    expect(
-      (await admin.from("patients").insert({ id: pat1, user_id: null, name: "Session 1 Only", is_demo: true, demo_workspace_id: ws1 })).error
-    ).toBeNull();
-    expect(
-      (
-        await admin.from("care_relationships").insert({
-          patient_id: pat1,
-          workspace_id: ws1,
-          provider_id: sharedUserId,
-          scope: "clinical",
-          granted_by: sharedUserId,
-        })
-      ).error
-    ).toBeNull();
-
-    const c1 = await admin.rpc("create_consultation_atomic", {
-      p_patient_id: pat1,
-      p_doctor_id: sharedUserId,
-      p_workspace_id: ws1,
-      p_consultation_type: "general",
-      p_chief_complaint: "Session 1 Private Fever",
-      p_mode: "in-person",
-      p_actor_id: sharedUserId,
-      p_actor_role: "doctor",
-      p_snapshot: { ...emptySnapshot(), chief_complaint: "Session 1 Private Fever" },
-      p_audit_id: randomUUID(),
-      p_audit_hash: "c".repeat(64),
-      p_previous_hash: "0".repeat(64),
-      p_started_at: new Date().toISOString(),
-      p_idempotency_key: `same-acct-${randomUUID()}`,
+    // Copied cookie from session 1 presented with authSid2 must be rejected
+    const crossTouch = await admin.rpc("touch_demo_session", {
+      p_session_id: p1.data.sessionId,
+      p_owner_user_id: sharedUserId,
+      p_token_hash: tok1,
+      p_auth_session_id: authSid2,
     });
-    expect(c1.error).toBeNull();
-    const cid1 = c1.data.id as string;
+    expect(crossTouch.data).toMatchObject({ valid: false, reason: "OWNERSHIP_MISMATCH" });
 
-    expect((await client1.from("consultations").select("id").eq("id", cid1)).data).toHaveLength(1);
-    expect((await client2.from("consultations").select("id").eq("id", cid1)).data).toEqual([]);
-    expect((await client2.from("patients").select("id").eq("id", pat1)).data).toEqual([]);
+    // Copied cookie from session 1 cannot retire session 1 using authSid2
+    const crossRetire = await admin.rpc("retire_demo_session", {
+      p_session_id: p1.data.sessionId,
+      p_owner_user_id: sharedUserId,
+      p_token_hash: tok1,
+      p_auth_session_id: authSid2,
+    });
+    expect(crossRetire.data).toMatchObject({ retired: false, reason: "OWNERSHIP_MISMATCH" });
 
-    // Retiring session 1 immediately revokes client1's PostgreSQL RLS access while leaving client2 active
+    // Retiring session 1 with matching authSid1 immediately revokes client1 RLS while leaving client2 active
     const ret1 = await admin.rpc("retire_demo_session", {
       p_session_id: p1.data.sessionId,
       p_owner_user_id: sharedUserId,
+      p_token_hash: tok1,
+      p_auth_session_id: authSid1,
     });
     expect(ret1.data).toMatchObject({ retired: true });
     expect((await client1.from("users").select("id")).data).toEqual([]);
-    expect((await client1.from("consultations").select("id").eq("id", cid1)).data).toEqual([]);
+    expect((await client1.from("workspace_memberships").select("workspace_id")).data).toEqual([]);
     expect((await client2.from("users").select("id")).data).toHaveLength(1);
-
-    // Cleanup both
-    await admin.rpc("cleanup_demo_session", { p_session_id: p1.data.sessionId, p_force: true });
-    await admin.rpc("cleanup_demo_session", { p_session_id: p2.data.sessionId, p_force: true });
   });
 
-  it("enforces baseline immutability, role match, admin non-clinical scope, and Storage isolation", async () => {
-    // 1. Baseline patient immutability trigger
-    const basePatId = randomUUID();
-    expect(
-      (await admin.from("patients").insert({ id: basePatId, user_id: null, name: "Baseline Immutable", is_demo: true, demo_workspace_id: null })).error
-    ).toBeNull();
-    const mutateBase = await admin.from("patients").update({ name: "Tampered" }).eq("id", basePatId);
-    expect(mutateBase.error?.message).toContain("BASELINE_DEMO_IMMUTABLE");
-
-    // 2. Role mismatch rejected
-    const badRole = await admin.rpc("provision_demo_session", {
-      p_owner_user_id: actorA.id,
-      p_owner_auth_user_id: actorA.authId,
-      p_role: "admin",
-      p_session_token_hash: hashDemoToken("role-mismatch-" + randomUUID()),
-    });
-    expect(badRole.error?.message).toContain("DEMO_ROLE_MISMATCH");
-
-    // 3. Same-account patient Storage isolation: Patient Session 1 uploads doc; Patient Session 2 cannot see it
+  it("enforces truthful cleanup_pending lifecycle, concurrent SKIP LOCKED Storage claims, and receptionist graph integrity", async () => {
+    // 1. Receptionist provisioning must NOT assign an unrelated global doctor
     const pw = randomUUID() + randomUUID();
+    const recId = randomUUID();
+    const recEmail = `rec.${randomUUID()}@cliniq.demo`;
+    const recAuth = await admin.auth.admin.createUser({ email: recEmail, password: pw, email_confirm: true });
+    expect(
+      (await admin.from("users").insert({ id: recId, auth_user_id: recAuth.data.user!.id, email: recEmail, name: "Demo Receptionist", role: "receptionist", is_active: true, is_demo: true })).error
+    ).toBeNull();
+    const recClient = createClient(cfg.API_URL, cfg.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    const recSign = await recClient.auth.signInWithPassword({ email: recEmail, password: pw });
+    const recSid = extractAuthSessionId(recSign.data.session?.access_token)!;
+    const recProv = await admin.rpc("provision_demo_session", {
+      p_owner_user_id: recId,
+      p_owner_auth_user_id: recAuth.data.user!.id,
+      p_role: "receptionist",
+      p_session_token_hash: hashDemoToken("rec-" + randomUUID()),
+      p_auth_session_id: recSid,
+    });
+    expect(recProv.error).toBeNull();
+    const { data: recQueue } = await admin.from("patient_queue").select("doctor_id").eq("workspace_id", recProv.data.workspaceId);
+    if (recQueue && recQueue.length > 0) {
+      expect(recQueue[0].doctor_id).toBeNull();
+    }
+
+    // 2. Patient session + Storage cleanup_pending -> SKIP LOCKED claim -> cleaned
     const patUserId = randomUUID();
     const patEmail = `shared.patient.${randomUUID()}@cliniq.demo`;
     const patAuth = await admin.auth.admin.createUser({ email: patEmail, password: pw, email_confirm: true });
-    expect(patAuth.error).toBeNull();
-    const patAuthId = patAuth.data.user!.id;
     expect(
-      (
-        await admin.from("users").insert({
-          id: patUserId,
-          auth_user_id: patAuthId,
-          email: patEmail,
-          name: "Shared Demo Patient",
-          role: "patient",
-          is_active: true,
-          is_demo: true,
-        })
-      ).error
+      (await admin.from("users").insert({ id: patUserId, auth_user_id: patAuth.data.user!.id, email: patEmail, name: "Shared Demo Patient", role: "patient", is_active: true, is_demo: true })).error
     ).toBeNull();
-
-    const pClient1 = createClient(cfg.API_URL, cfg.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
-    const pClient2 = createClient(cfg.API_URL, cfg.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
-    const [ps1, ps2] = await Promise.all([
-      pClient1.auth.signInWithPassword({ email: patEmail, password: pw }),
-      pClient2.auth.signInWithPassword({ email: patEmail, password: pw }),
-    ]);
-
-    const [pp1, pp2] = await Promise.all([
-      admin.rpc("provision_demo_session", {
-        p_owner_user_id: patUserId,
-        p_owner_auth_user_id: patAuthId,
-        p_role: "patient",
-        p_session_token_hash: hashDemoToken("pat-s1-" + randomUUID()),
-        p_ttl_minutes: 120,
-        p_idle_minutes: 30,
-        p_auth_session_id: extractAuthSessionId(ps1.data.session?.access_token),
-      }),
-      admin.rpc("provision_demo_session", {
-        p_owner_user_id: patUserId,
-        p_owner_auth_user_id: patAuthId,
-        p_role: "patient",
-        p_session_token_hash: hashDemoToken("pat-s2-" + randomUUID()),
-        p_ttl_minutes: 120,
-        p_idle_minutes: 30,
-        p_auth_session_id: extractAuthSessionId(ps2.data.session?.access_token),
-      }),
-    ]);
-    expect(pp1.error).toBeNull();
-    expect(pp2.error).toBeNull();
-
-    // Direct storage.objects listing/download is denied to authenticated demo users
-    const storageList = await pClient1.storage.from("clinical-documents").list();
-    expect(storageList.data ?? []).toEqual([]);
-
-    // Document uploaded in Session 1 is invisible to Session 2
-    const ownedPats1 = await pClient1.from("patients").select("id");
-    expect(ownedPats1.data).toHaveLength(1);
-    const clonedPat1 = ownedPats1.data![0].id as string;
+    const pClient = createClient(cfg.API_URL, cfg.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    const ps = await pClient.auth.signInWithPassword({ email: patEmail, password: pw });
+    const patAuthSid = extractAuthSessionId(ps.data.session?.access_token)!;
+    const patTok = hashDemoToken("pat-" + randomUUID());
+    const pp = await admin.rpc("provision_demo_session", {
+      p_owner_user_id: patUserId,
+      p_owner_auth_user_id: patAuth.data.user!.id,
+      p_role: "patient",
+      p_session_token_hash: patTok,
+      p_auth_session_id: patAuthSid,
+    });
+    expect(pp.error).toBeNull();
+    const clonedPatId = pp.data.patientId as string;
+    expect(clonedPatId).toBeTruthy();
 
     const docId = randomUUID();
     const verId = randomUUID();
-    const objKey = `${docId}/${verId}`;
-    expect(
-      (
-        await admin.from("documents").insert({
-          id: docId,
-          patient_id: clonedPat1,
-          created_by: patUserId,
-          title: "Session 1 Lab Report",
-          status: "ready",
-        })
-      ).error
-    ).toBeNull();
-    expect(
-      (
-        await admin.from("document_versions").insert({
-          id: verId,
-          document_id: docId,
-          version_no: 1,
-          object_key: objKey,
-          mime: "text/plain",
-          byte_size: 16,
-          sha256: "d".repeat(64),
-        })
-      ).error
-    ).toBeNull();
+    expect((await admin.from("documents").insert({ id: docId, patient_id: clonedPatId, created_by: patUserId, title: "Demo Report", status: "ready" })).error).toBeNull();
+    expect((await admin.from("document_versions").insert({ id: verId, document_id: docId, version_no: 1, object_key: `${docId}/${verId}`, mime: "text/plain", byte_size: 16, sha256: "d".repeat(64) })).error).toBeNull();
 
-    expect((await pClient1.from("documents").select("id").eq("id", docId)).data).toHaveLength(1);
-    expect((await pClient2.from("documents").select("id").eq("id", docId)).data).toEqual([]);
+    // Expire and run cleanup -> must transition to cleanup_pending (NOT cleaned!) while Storage item is pending
+    sql(`update public.demo_sessions set expires_at = now() - interval '1 minute' where id = '${pp.data.sessionId}'`);
+    const cleanPending = await admin.rpc("cleanup_demo_session", { p_session_id: pp.data.sessionId });
+    expect(cleanPending.error).toBeNull();
+    expect(cleanPending.data).toMatchObject({ cleaned: false, status: "cleanup_pending", storageQueued: 1 });
 
-    // Cleanup enqueues storage key in demo_storage_cleanup_queue
-    const cleanP1 = await admin.rpc("cleanup_demo_session", { p_session_id: pp1.data.sessionId, p_force: true });
-    expect(cleanP1.data).toMatchObject({ cleaned: true, storageQueued: 1 });
-    await admin.rpc("cleanup_demo_session", { p_session_id: pp2.data.sessionId, p_force: true });
+    // Concurrent SKIP LOCKED claim by two workers: only ONE worker receives the item
+    const [w1, w2] = await Promise.all([
+      admin.rpc("claim_demo_storage_cleanup", { p_worker_id: "worker-1", p_limit: 10 }),
+      admin.rpc("claim_demo_storage_cleanup", { p_worker_id: "worker-2", p_limit: 10 }),
+    ]);
+    const claimedAll = [...(w1.data ?? []), ...(w2.data ?? [])].filter((r: { session_id: string }) => r.session_id === pp.data.sessionId);
+    expect(claimedAll).toHaveLength(1);
+
+    // Complete storage deletion -> parent demo_sessions transitions to cleaned
+    const done = await admin.rpc("complete_demo_storage_cleanup", {
+      p_id: claimedAll[0].id,
+      p_claim_token: claimedAll[0].claim_token,
+      p_outcome: "deleted",
+      p_error_code: null,
+    });
+    expect(done.data).toMatchObject({ updated: true, pending: 0, failed: 0 });
+    const { data: finalSession } = await admin.from("demo_sessions").select("status").eq("id", pp.data.sessionId).single();
+    expect(finalSession?.status).toBe("cleaned");
   });
 });

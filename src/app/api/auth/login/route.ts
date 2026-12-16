@@ -4,7 +4,7 @@ import { resolvePrincipal } from "@/lib/server/auth/context";
 import {
   DEMO_COOKIE_NAME,
   demoCookieOptions,
-  extractAuthSessionId,
+  getVerifiedAuthSessionId,
   isDemoAccountEmail,
   provisionIsolatedDemoSession,
 } from "@/lib/server/demo/session";
@@ -28,7 +28,18 @@ export async function POST(request: Request) {
       const user = await resolvePrincipal(client, { bootstrapDemoLogin: isDemoAccountEmail(input.email) });
       let demoSession: Awaited<ReturnType<typeof provisionIsolatedDemoSession>> = null;
       if (isDemoAccountEmail(user.email)) {
-        const authSessionId = extractAuthSessionId(signInData?.session?.access_token);
+        const authSessionId = await getVerifiedAuthSessionId(
+          client,
+          user.authUserId,
+          signInData?.session?.access_token
+        );
+        if (!authSessionId) {
+          throw new HttpError(
+            503,
+            "DEMO_PROVISION_UNAVAILABLE",
+            "Unable to verify authenticated demo session. Please try again."
+          );
+        }
         demoSession = await provisionIsolatedDemoSession({
           userId: user.id,
           authUserId: user.authUserId,
@@ -42,7 +53,7 @@ export async function POST(request: Request) {
             "Unable to start an isolated demo sandbox. Please try again."
           );
         }
-        user.memberships = [{ workspace_id: demoSession.workspaceId, role: user.role, status: "active" }];
+        user.memberships = user.role === "patient" ? [] : [{ workspace_id: demoSession.workspaceId, role: user.role, status: "active" }];
       }
       const res = privateJson({
         data: {

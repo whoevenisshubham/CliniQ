@@ -5,7 +5,7 @@ import { requireAuthContext } from "@/lib/server/scope";
 import {
   DEMO_COOKIE_NAME,
   demoCookieOptions,
-  extractAuthSessionId,
+  getVerifiedAuthSessionId,
   isDemoAccountEmail,
   resetIsolatedDemoSession,
   validateAndTouchDemoSession,
@@ -17,12 +17,18 @@ export async function GET() {
     if (!isDemoAccountEmail(principal.email)) {
       return privateJson({ isolated: false, demo: false });
     }
+    const client = await getSupabaseServerClient();
+    const authSessionId = await getVerifiedAuthSessionId(client, principal.authUserId);
     const jar = await cookies();
     const raw = jar.get(DEMO_COOKIE_NAME)?.value;
-    if (!raw) {
+    if (!raw || !authSessionId) {
       throw new HttpError(401, "DEMO_SESSION_EXPIRED", "Your demo session is missing or expired. Sign in again.");
     }
-    const checked = await validateAndTouchDemoSession({ userId: principal.id, cookieValue: raw });
+    const checked = await validateAndTouchDemoSession({
+      userId: principal.id,
+      cookieValue: raw,
+      authSessionId,
+    });
     if (!checked.valid) {
       throw new HttpError(401, "DEMO_SESSION_EXPIRED", "Your demo session has expired. Sign in again to start a fresh sandbox.");
     }
@@ -47,15 +53,16 @@ export async function POST(request: Request) {
       throw new HttpError(403, "DEMO_ONLY_REQUIRED", "Isolated demo reset is restricted to synthetic demo accounts.");
     }
     const client = await getSupabaseServerClient();
-    const { data: sessionData } = await client.auth.getSession();
-    const authSessionId = extractAuthSessionId(sessionData?.session?.access_token);
+    const authSessionId = await getVerifiedAuthSessionId(client, principal.authUserId);
+    if (!authSessionId) {
+      throw new HttpError(401, "DEMO_SESSION_EXPIRED", "Your authenticated demo session is missing or expired. Sign in again.");
+    }
 
     const jar = await cookies();
     const currentCookieValue = jar.get(DEMO_COOKIE_NAME)?.value;
     const result = await resetIsolatedDemoSession({
       userId: principal.id,
       authUserId: principal.authUserId,
-      role: principal.role,
       authSessionId,
       currentCookieValue,
     });
@@ -65,6 +72,9 @@ export async function POST(request: Request) {
         "DEMO_RESET_BLOCKED",
         "Cannot reset your demo sandbox while a consultation, live dictation, or document job is still active."
       );
+    }
+    if (result.status === "unauthorized") {
+      throw new HttpError(401, "DEMO_SESSION_EXPIRED", "Your demo session has expired or is invalid. Sign in again.");
     }
     if (result.status !== "ok") {
       throw new HttpError(503, "DEMO_PROVISION_UNAVAILABLE", "Unable to provision isolated demo sandbox.");
