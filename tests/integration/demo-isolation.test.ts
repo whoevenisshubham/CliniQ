@@ -281,7 +281,7 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     // Complete the consultation, then insert an outcome_unknown speech operation
     const { data: cRow } = await admin.from("consultations").select("id").eq("workspace_id", actorA.workspaceId).limit(1).single();
     sql(`update public.consultations set status = 'completed' where id = '${cRow!.id}'`);
-    sql(`insert into public.speech_operations(actor_id, consultation_id, operation_key, request_hash, status) values ('${actorA.id}', '${cRow!.id}', '${randomUUID()}', 'h', 'outcome_unknown')`);
+    sql(`insert into public.speech_operations(actor_id, consultation_id, operation_key, request, segment_id, sequence, expected_revision, audio_sha256, duration_ms, byte_count, status) values ('${actorA.id}', '${cRow!.id}', '${randomUUID()}', '{}'::jsonb, '${randomUUID()}', 0, 0, '${"a".repeat(64)}', 1000, 128, 'outcome_unknown')`);
 
     const rotBlockedSpeech = await admin.rpc("rotate_demo_session", {
       p_current_session_id: actorA.sessionId,
@@ -293,8 +293,8 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     });
     expect(rotBlockedSpeech.data).toMatchObject({ rotated: false, conflict: true, reason: "ACTIVE_SPEECH_OPERATION" });
 
-    // Reconcile speech and perform atomic rotation
-    sql(`update public.speech_operations set status = 'reconciled' where consultation_id = '${cRow!.id}'`);
+    // Reconcile speech to 'saved' and perform atomic rotation
+    sql(`update public.speech_operations set status = 'saved' where consultation_id = '${cRow!.id}'`);
     const newTokHash = hashDemoToken("rot-new-3-" + randomUUID());
     const rotOk = await admin.rpc("rotate_demo_session", {
       p_current_session_id: actorA.sessionId,

@@ -523,7 +523,7 @@ BEGIN
     SELECT 1 FROM public.speech_operations so
      JOIN public.consultations c ON c.id = so.consultation_id
      WHERE c.workspace_id = v_s.workspace_id
-       AND so.status IN ('reserved', 'transmitting', 'outcome_unknown')
+       AND so.status IN ('admitted', 'transmitting', 'responded', 'outcome_unknown')
   ) THEN
     RETURN jsonb_build_object('rotated', false, 'conflict', true, 'reason', 'ACTIVE_SPEECH_OPERATION');
   END IF;
@@ -701,7 +701,7 @@ BEGIN
     SELECT 1 FROM public.speech_operations so
      JOIN public.consultations c ON c.id = so.consultation_id
      WHERE c.workspace_id = v_s.workspace_id
-       AND so.status IN ('reserved', 'transmitting', 'outcome_unknown')
+       AND so.status IN ('admitted', 'transmitting', 'responded', 'outcome_unknown')
   ) THEN
     RETURN jsonb_build_object('cleaned', false, 'reason', 'ACTIVE_SPEECH_OPERATION');
   END IF;
