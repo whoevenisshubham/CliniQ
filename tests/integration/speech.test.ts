@@ -143,32 +143,59 @@ it('checkpoints real provider finals through caller Auth, preserves corrections 
 });
 
 it('enforces pre-admission care revocation, oversized audio bounds, invalid receipt hashes, and allowance exhaustion',async()=>{
- const enc=await clients.doctorB.rpc('clinical_mutate',{k:randomUUID(),command:{action:'create',patientId:fixture.ids.patientB,workspaceId:fixture.ids.workspaceB}});expect(enc.error).toBeNull();
+ // Use a dedicated synthetic doctor/patient/workspace so doctorA's 20/day limit and doctorB's fixture counts stay untouched.
+ const docId=randomUUID(),patUserId=randomUUID(),patId=randomUUID(),wsId=randomUUID();
+ const docEmail=`speech-reg-doc.${randomUUID()}@synthetic.example.test`,patEmail=`speech-reg-pat.${randomUUID()}@synthetic.example.test`,pw=randomUUID()+randomUUID();
+ const [du,pu]=await Promise.all([
+  admin.auth.admin.createUser({email:docEmail,password:pw,email_confirm:true}),
+  admin.auth.admin.createUser({email:patEmail,password:pw,email_confirm:true}),
+ ]);
+ expect(du.error).toBeNull();expect(pu.error).toBeNull();
+ expect((await admin.from('users').insert([
+  {id:docId,auth_user_id:du.data.user!.id,email:docEmail,name:'Synthetic Reg Doc',role:'doctor',is_active:true},
+  {id:patUserId,auth_user_id:pu.data.user!.id,email:patEmail,name:'Synthetic Reg Pat',role:'patient',is_active:true},
+ ])).error).toBeNull();
+ expect((await admin.from('workspaces').insert({id:wsId,name:'Synthetic Speech Reg',is_demo:true})).error).toBeNull();
+ expect((await admin.from('patients').insert({id:patId,user_id:patUserId,name:'Synthetic Reg Pat'})).error).toBeNull();
+ expect((await admin.from('workspace_memberships').insert({workspace_id:wsId,user_id:docId,role:'doctor'})).error).toBeNull();
+ expect((await admin.from('care_relationships').insert({patient_id:patId,provider_id:docId,workspace_id:wsId,scope:'clinical',granted_by:patUserId})).error).toBeNull();
+
+ const reg=make();
+ expect((await reg.client.auth.signInWithPassword({email:docEmail,password:pw})).error).toBeNull();
+ clients.regDoc=reg.client;jars.regDoc=reg.jar;
+
+ const enc=await clients.regDoc.rpc('clinical_mutate',{k:randomUUID(),command:{action:'create',patientId:patId,workspaceId:wsId}});expect(enc.error).toBeNull();
  const cid=enc.data.consultationId as string,c=command(cid);
- const oversized=encodeWav(new Float32Array(16000*61),16000);
- expect((await call(c,oversized,'doctorB')).status).toBe(422);
+
+ // Construct a raw 61-second WAV (bypassing encodeWav's 60s client cap) to verify HTTP server rejection
+ const oversized=new Uint8Array(44+16000*61*2);
+ oversized.set(bytes.slice(0,44),0);
+ const dv=new DataView(oversized.buffer);
+ dv.setUint32(4,oversized.length-8,true);
+ dv.setUint32(40,oversized.length-44,true);
+ expect((await call(c,oversized,'regDoc')).status).toBe(422);
  expect((await admin.from('speech_operations').select('id').eq('consultation_id',cid)).data).toEqual([]);
 
- await admin.from('care_relationships').update({revoked_at:new Date().toISOString()}).eq('patient_id',fixture.ids.patientB).eq('provider_id',fixture.actors.doctorB.appId).eq('scope','clinical');
+ await admin.from('care_relationships').update({revoked_at:new Date().toISOString()}).eq('patient_id',patId).eq('provider_id',docId).eq('scope','clinical');
  try{
-  expect((await call(c,bytes,'doctorB')).status).toBe(404);
+  expect((await call(c,bytes,'regDoc')).status).toBe(404);
   expect((await admin.from('speech_operations').select('id').eq('consultation_id',cid)).data).toEqual([]);
  }finally{
-  await admin.from('care_relationships').update({revoked_at:null}).eq('patient_id',fixture.ids.patientB).eq('provider_id',fixture.actors.doctorB.appId).eq('scope','clinical');
+  await admin.from('care_relationships').update({revoked_at:null}).eq('patient_id',patId).eq('provider_id',docId).eq('scope','clinical');
  }
 
  const ref='bounds-'+randomUUID(),sha='e'.repeat(64);
- expect((await admin.from('speech_allowances').insert({authorization_ref:ref,actor_id:fixture.actors.doctorB.appId,consultation_id:cid,mode:'live',model:'nova-3-medical',requested_language:'multi',enabled:true,ends_at:new Date(Date.now()+3600000).toISOString(),max_requests:1,max_audio_ms:60000})).error).toBeNull();
- const a1=await clients.doctorB.rpc('speech_admit',{k:c.key,cid,sid:c.segment,seq:0,expected:0,sha,duration:60000,bytes:1920044});expect(a1.error).toBeNull();
+ expect((await admin.from('speech_allowances').insert({authorization_ref:ref,actor_id:docId,consultation_id:cid,mode:'live',model:'nova-3-medical',requested_language:'multi',enabled:true,ends_at:new Date(Date.now()+3600000).toISOString(),max_requests:1,max_audio_ms:60000})).error).toBeNull();
+ const a1=await clients.regDoc.rpc('speech_admit',{k:c.key,cid,sid:c.segment,seq:0,expected:0,sha,duration:60000,bytes:1920044});expect(a1.error).toBeNull();
  expect((await admin.rpc('speech_bind_target',{oid:a1.data,budget_ref:ref})).data).toBe(true);
  expect((await admin.rpc('speech_reserve',{oid:a1.data,budget_ref:ref,sha,duration:60000,execution_mode:'live'})).data).toBe(true);
  expect((await admin.rpc('speech_stream_mark',{oid:a1.data})).data).toBe(true);
  expect((await admin.rpc('speech_stream_receipt',{oid:a1.data,sha:'not-a-sha',pcm_bytes:32000,transcript:text,request_id:'bad-sha',raw:{transport:'streaming'}})).error?.message).toBe('INVALID_AUDIO');
  expect((await admin.rpc('speech_stream_receipt',{oid:a1.data,sha:'f'.repeat(64),pcm_bytes:32001,transcript:text,request_id:'odd-bytes',raw:{transport:'streaming'}})).error?.message).toBe('INVALID_AUDIO');
  expect((await admin.rpc('speech_stream_receipt',{oid:a1.data,sha:'f'.repeat(64),pcm_bytes:32000,transcript:text,request_id:'ok-receipt',raw:{transport:'streaming'}})).data).toBe(true);
- expect((await clients.doctorB.rpc('speech_commit',{oid:a1.data})).data.state).toBe('saved');
+ expect((await clients.regDoc.rpc('speech_commit',{oid:a1.data})).data.state).toBe('saved');
  const c2={...command(cid),sequence:1,revision:1};
- const a2=await clients.doctorB.rpc('speech_admit',{k:c2.key,cid,sid:c2.segment,seq:1,expected:1,sha,duration:1000,bytes:32044});expect(a2.error).toBeNull();
+ const a2=await clients.regDoc.rpc('speech_admit',{k:c2.key,cid,sid:c2.segment,seq:1,expected:1,sha,duration:1000,bytes:32044});expect(a2.error).toBeNull();
  expect((await admin.rpc('speech_bind_target',{oid:a2.data,budget_ref:ref})).data).toBe(true);
  expect((await admin.rpc('speech_reserve',{oid:a2.data,budget_ref:ref,sha,duration:1000,execution_mode:'live'})).data).toBe(false);
 });
