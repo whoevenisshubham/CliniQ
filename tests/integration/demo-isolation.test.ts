@@ -530,6 +530,8 @@ afterAll(() => {
     DELETE FROM public.workspaces
      WHERE is_demo = true
        AND name LIKE 'Demo Sandbox%'
-       AND id NOT IN (SELECT workspace_id FROM public.demo_sessions);
+       AND id NOT IN (SELECT workspace_id FROM public.demo_sessions)
+       AND id NOT IN (SELECT workspace_id FROM public.consultations WHERE workspace_id IS NOT NULL)
+       AND id NOT IN (SELECT demo_workspace_id FROM public.patients WHERE demo_workspace_id IS NOT NULL);
   `);
 });
