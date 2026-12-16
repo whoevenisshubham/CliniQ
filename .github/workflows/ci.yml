@@ -107,9 +107,6 @@ jobs:
         env:
           DO_NOT_TRACK: "1"
       - run: npm run test:integration:prepare
-      - run: npm run build
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
       - run: node scripts/run-playwright-local.mjs
       - name: Upload Playwright report on failure
         if: failure()

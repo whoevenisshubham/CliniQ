@@ -303,8 +303,10 @@ BEGIN
   INSERT INTO public.workspaces (id, name, is_demo)
   VALUES (v_ws_id, 'Demo Sandbox · ' || left(v_session_id::text, 8), true);
 
-  INSERT INTO public.workspace_memberships (workspace_id, user_id, role, status)
-  VALUES (v_ws_id, v_user.id, p_role, 'active');
+  IF p_role <> 'patient' THEN
+    INSERT INTO public.workspace_memberships (workspace_id, user_id, role, status)
+    VALUES (v_ws_id, v_user.id, p_role, 'active');
+  END IF;
 
   -- Clone deterministic baseline patients into session-owned rows so baseline remains immutable
   IF p_role = 'patient' THEN

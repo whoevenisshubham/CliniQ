@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
 import { spawn, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { localConfiguration } from "./local-supabase.mjs";
+import { localConfiguration, sql } from "./local-supabase.mjs";
+import { transactionBody } from "./migration-plan.mjs";
 
 const cfg = localConfiguration();
 const env = {
@@ -15,10 +17,22 @@ const env = {
   NEXT_TELEMETRY_DISABLED: "1",
 };
 
-// Seed synthetic @cliniq.demo accounts & baseline fixtures into isolated local Supabase
+// Apply baseline portfolio seed migration if not yet present in this isolated DB, then link demo Auth accounts
+const hasBaseline = sql("select exists(select 1 from public.workspaces where id='10000000-0000-4000-8000-000000000001')");
+if (hasBaseline !== "t") {
+  const seedSql = transactionBody(readFileSync("supabase/migrations/202612140002_rich_portfolio_seed.sql", "utf8"));
+  sql(`BEGIN;\n${seedSql}\nCOMMIT;`);
+}
+
 execFileSync(process.execPath, ["scripts/seed-rich-demo.mjs"], {
   stdio: "inherit",
   env,
+});
+
+execFileSync("npm", ["run", "build"], {
+  stdio: "inherit",
+  env,
+  shell: process.platform === "win32",
 });
 
 const server = spawn("npm", ["run", "start", "--", "-p", "3000"], {

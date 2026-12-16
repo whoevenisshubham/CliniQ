@@ -8,8 +8,13 @@ export async function POST(request: Request) {
   try {
     requireSameOrigin(request);
     const client = await getSupabaseServerClient();
-    const jar = await cookies();
-    const demoCookie = jar.get(DEMO_COOKIE_NAME)?.value;
+    let jar: Awaited<ReturnType<typeof cookies>> | null = null;
+    try {
+      jar = await cookies();
+    } catch {
+      // Outside Next.js request cookie store (e.g. direct integration test calls)
+    }
+    const demoCookie = jar?.get(DEMO_COOKIE_NAME)?.value;
 
     if (demoCookie) {
       try {
@@ -24,8 +29,8 @@ export async function POST(request: Request) {
 
     const { error } = await client.auth.signOut({ scope: "local" });
     if (error) throw new HttpError(503, "SIGNOUT_FAILED", "Sign-out could not be completed. Try again.");
-    jar.delete("nexusmd_session");
-    jar.delete(DEMO_COOKIE_NAME);
+    jar?.delete("nexusmd_session");
+    jar?.delete(DEMO_COOKIE_NAME);
     return privateJson({ data: { signedOut: true }, meta: { requestId: crypto.randomUUID() } });
   } catch (error) { return errorResponse(error); }
 }
