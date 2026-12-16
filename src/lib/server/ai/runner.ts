@@ -109,7 +109,7 @@ export async function runAIJob(
   if (!offline && !config.enabled) return evidence("PROVIDER_DISABLED");
 
   const model = offline?.model ?? config.model;
-  const messages = messagesFor(job.kind, input, model === "openai/gpt-oss-20b");
+  const messages = messagesFor(job.kind, input, !offline && model === "openai/gpt-oss-20b");
   const maxOutput = 3000;
   const inputBound = providerInputBound(messages, job.kind, model);
   if (inputBound > 50000 || (!offline && model === "openai/gpt-oss-20b" && inputBound + maxOutput > 8000)) {

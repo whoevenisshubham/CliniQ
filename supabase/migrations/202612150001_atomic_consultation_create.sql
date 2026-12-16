@@ -74,6 +74,8 @@ BEGIN
   )
   RETURNING * INTO v_consultation;
 
+  PERFORM private.validate_clinical_snapshot(p_snapshot);
+
   INSERT INTO public.clinical_drafts (
     consultation_id,
     revision,

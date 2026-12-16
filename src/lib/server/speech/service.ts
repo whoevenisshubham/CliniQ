@@ -104,7 +104,7 @@ export async function speechAvailability(client: SupabaseClient, admin: () => Su
     check(allowance.error);
     const a = allowance.data;
     const configuration = speechConfiguration();
-    if (a && configuration) {
+    if (a && (configuration || transport.mode !== "disabled")) {
       if (a.used_requests >= a.max_requests || a.max_audio_ms - a.used_audio_ms < 1000) {
         return { available: false, mode, streaming: false, reason: "Audio allowance exhausted for this session." };
       }
@@ -197,7 +197,6 @@ export async function transcribeClip(
     throw new HttpError(422, "INVALID_AUDIO", "Only a complete 16kHz mono 16-bit PCM WAV clip up to 60 seconds is supported.");
   }
   const transport = speechTransport();
-  if (transport.mode === "disabled") return { state: "unavailable" };
   if (transport.mode === "live" && !(await optionalSchema(client, "speech"))) {
     // Allow direct batch fallback if optional_capabilities is older, using same Deepgram transport
   }
@@ -241,17 +240,22 @@ export async function transcribeClip(
     await result("cancelled");
     return { state: "cancelled", operationId: oid };
   }
-  if (process.env.LIVE_SPEECH_AUTHORIZATION_REF) {
+  if (transport.mode === "disabled") {
+    await result("unavailable");
+    return { state: "unavailable", operationId: oid };
+  }
+  if (transport.authorizationRef) {
     await admin.rpc("speech_bind_target", { oid, budget_ref: transport.authorizationRef });
     const reservation = await admin.rpc("speech_reserve", {
       oid,
       budget_ref: transport.authorizationRef,
       sha,
       duration,
-      execution_mode: "live",
+      execution_mode: transport.mode,
     });
     if (reservation.error || !reservation.data) {
-      // Fallback: proceed directly with bounded Deepgram timeout if no 1-shot allowance row exists
+      await result("unavailable");
+      return { state: "unavailable", operationId: oid };
     }
   }
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(45000)]);

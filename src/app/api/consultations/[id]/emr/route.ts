@@ -114,10 +114,24 @@ function toStrictVitals(rawVitals: Record<string, unknown> | Array<Record<string
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await context.params;
-    const { admin, principal } = await requireAuthContext();
-    await resolveAuthorizedConsultation(admin, principal, id, "read");
+    if (!UUID_REGEX.test(id)) {
+      throw new HttpError(404, "NOT_FOUND", "Consultation not found.");
+    }
+    const { client, principal } = await requireAuthContext();
+    if (principal.role !== "doctor") {
+      throw new HttpError(404, "NOT_FOUND", "Consultation not found.");
+    }
 
-    const { data: draft } = await admin
+    const { data: visit } = await client
+      .from("consultations")
+      .select("id")
+      .eq("id", id)
+      .maybeSingle();
+    if (!visit) {
+      throw new HttpError(404, "NOT_FOUND", "Consultation not found.");
+    }
+
+    const { data: draft } = await client
       .from("clinical_drafts")
       .select("*")
       .eq("consultation_id", id)
@@ -148,7 +162,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       });
     }
 
-    const { data: rows, error } = await admin
+    const { data: rows, error } = await client
       .from("emr_entries")
       .select("*")
       .eq("consultation_id", id)
