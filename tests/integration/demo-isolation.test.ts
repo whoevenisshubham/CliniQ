@@ -192,9 +192,11 @@ describe("M7 isolated demo session architecture", () => {
     expect(cRes.error).toBeNull();
     const cidA = cRes.data.id as string;
 
-    // Actor B cannot see A's patient, queue, consultation, or clinical_draft via RLS
+    // Actor B cannot see A's patient, queue (42501), consultation, or clinical_draft via RLS
     expect((await actorB.client.from("patients").select("id").eq("id", patA)).data).toEqual([]);
-    expect((await actorB.client.from("patient_queue").select("id").eq("id", qA)).data).toEqual([]);
+    const qDenied = await actorB.client.from("patient_queue").select("id").eq("id", qA);
+    expect(qDenied.error?.code).toBe("42501");
+    expect(qDenied.data).toBeNull();
     expect((await actorB.client.from("consultations").select("id").eq("id", cidA)).data).toEqual([]);
     expect((await actorB.client.from("clinical_drafts").select("consultation_id").eq("consultation_id", cidA)).data).toEqual([]);
 
