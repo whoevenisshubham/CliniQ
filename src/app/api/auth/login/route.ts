@@ -1,5 +1,6 @@
 import { getSupabaseServerClient } from "@/lib/supabase-server";
 import { resolvePrincipal } from "@/lib/server/auth/context";
+import { DEMO_COOKIE_NAME, isDemoAccountEmail, provisionIsolatedDemoSession } from "@/lib/server/demo/session";
 import { errorResponse, HttpError, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
 
 export async function POST(request: Request) {
@@ -18,7 +19,41 @@ export async function POST(request: Request) {
     if (error) throw new HttpError(401, "LOGIN_FAILED", "Sign-in failed. Check your credentials and try again.");
     try {
       const user = await resolvePrincipal(client);
-      return privateJson({ data: { user }, meta: { requestId: crypto.randomUUID() } });
+      let demoSession: Awaited<ReturnType<typeof provisionIsolatedDemoSession>> = null;
+      if (isDemoAccountEmail(user.email)) {
+        demoSession = await provisionIsolatedDemoSession({
+          userId: user.id,
+          authUserId: user.authUserId,
+          role: user.role,
+        });
+        if (demoSession) {
+          user.memberships = [{ workspace_id: demoSession.workspaceId, role: user.role, status: "active" }];
+        }
+      }
+      const res = privateJson({
+        data: {
+          user,
+          demoSession: demoSession
+            ? {
+                isolated: true,
+                sessionId: demoSession.sessionId,
+                workspaceId: demoSession.workspaceId,
+                expiresAt: demoSession.expiresAt,
+              }
+            : null,
+        },
+        meta: { requestId: crypto.randomUUID() },
+      });
+      if (demoSession) {
+        res.cookies.set(DEMO_COOKIE_NAME, demoSession.cookieValue, {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: process.env.APP_ORIGIN?.startsWith("https://") ?? false,
+          path: "/",
+          maxAge: 120 * 60,
+        });
+      }
+      return res;
     } catch (error) {
       await client.auth.signOut({ scope: "local" });
       throw error;

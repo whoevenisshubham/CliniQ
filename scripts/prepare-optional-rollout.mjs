@@ -22,6 +22,7 @@ const expected=[
   'supabase/migrations/202612140001_unblock_and_upgrades.sql',
   'supabase/migrations/202612140002_rich_portfolio_seed.sql',
   'supabase/migrations/202612150001_atomic_consultation_create.sql',
+  'supabase/migrations/202612160001_isolated_demo_sessions.sql',
 ];
 if(files.join('|')!==expected.join('|')||files.some(f=>!plan.manifest[f].matchesCommitted))throw Error('UNREVIEWED_ADDITIVE_PLAN');
 const report={sourceSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),targetProjectRef:'vjlbulywfkixfdsibqgc',scope:'prepared only; no remote connection or enablement',accepted,executionOrder:files.map(file=>({file,...plan.manifest[file]})),newAllowanceRows:0,readOnlyPreflight:'scripts/optional-rollout-preflight.sql',readOnlyPostflight:'scripts/optional-rollout-postflight.sql',rollback:'Disable optional flags and use compatible app; never destructive down migration/reset/provisioning rerun'};

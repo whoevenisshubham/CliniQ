@@ -17,7 +17,17 @@ export function errorResponse(error: unknown) {
   const safe = error instanceof HttpError
     ? error
     : new HttpError(503, "DEPENDENCY_UNAVAILABLE", "This service is temporarily unavailable.");
-  return privateJson({ error: { code: safe.code, message: safe.message, requestId: crypto.randomUUID() } }, safe.status);
+  const requestId = crypto.randomUUID();
+  if (safe.status >= 500) {
+    console.error(JSON.stringify({ event: "http_error", status: safe.status, code: safe.code, requestId }));
+  }
+  return Response.json(
+    { error: { code: safe.code, message: safe.message, requestId } },
+    {
+      status: safe.status,
+      headers: { "Cache-Control": "private, no-store", "Vary": "Cookie, Origin", "X-Request-Id": requestId },
+    }
+  );
 }
 
 export function requireSameOrigin(request: Request) {

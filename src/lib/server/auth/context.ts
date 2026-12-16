@@ -1,8 +1,10 @@
 import "server-only";
 import {cache} from "react";
+import {cookies} from "next/headers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { UserRole } from "@/lib/types";
 import { getSupabaseServerClient } from "@/lib/supabase-server";
+import { DEMO_COOKIE_NAME, isDemoAccountEmail, validateAndTouchDemoSession } from "@/lib/server/demo/session";
 import { HttpError } from "../http";
 
 export interface Principal {
@@ -41,7 +43,23 @@ export async function resolvePrincipal(client: SupabaseClient): Promise<Principa
     if(membershipError) throw new HttpError(503,"IDENTITY_SETUP_REQUIRED","Workspace configuration needs attention.");
     memberships = fallbackMemberships ?? [];
   }
-  const active = memberships.filter(m=>m.role===account.role && m.status==="active");
+  let active = memberships.filter(m=>m.role===account.role && m.status==="active");
+  if (isDemoAccountEmail(account.email)) {
+    let demoCookie: string | undefined;
+    try {
+      const jar = await cookies();
+      demoCookie = jar.get(DEMO_COOKIE_NAME)?.value;
+    } catch {
+      // Outside Next.js request cookie store (e.g. direct unit tests)
+    }
+    if (demoCookie) {
+      const checked = await validateAndTouchDemoSession({ userId: account.id, cookieValue: demoCookie });
+      if (!checked.valid) {
+        throw new HttpError(401, "DEMO_SESSION_EXPIRED", "Your demo session has expired or is invalid. Sign in again.");
+      }
+      active = [{ workspace_id: checked.workspaceId, role: account.role, status: "active" }];
+    }
+  }
   if(account.role!=="patient" && !active.length) throw new HttpError(403,"MEMBERSHIP_REQUIRED","An active workspace assignment is required.");
   return { id: account.id, authUserId: user.id, email: account.email,
     name: account.name, role: account.role, avatar_url: account.avatar_url ?? undefined, memberships:active };
