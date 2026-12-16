@@ -4,7 +4,8 @@ BEGIN;
 -- 1. Bind demo_sessions to verified Supabase Auth session_id and track retirement
 ALTER TABLE public.demo_sessions
   ADD COLUMN IF NOT EXISTS auth_session_id text,
-  ADD COLUMN IF NOT EXISTS retired_at timestamptz;
+  ADD COLUMN IF NOT EXISTS retired_at timestamptz,
+  ADD COLUMN IF NOT EXISTS patient_id uuid REFERENCES public.patients(id) ON DELETE SET NULL;
 
 CREATE INDEX IF NOT EXISTS idx_demo_sessions_auth_session
   ON public.demo_sessions (owner_user_id, auth_session_id, status)
@@ -185,12 +186,24 @@ AS $$
   SELECT EXISTS (
     SELECT 1
       FROM public.patients pat
-      JOIN public.users u ON u.id = pat.user_id
+      LEFT JOIN public.users u ON u.id = pat.user_id
      WHERE pat.id = p
-       AND pat.user_id = private.current_app_user_id()
        AND (
-         NOT (u.is_demo = true OR lower(u.email) LIKE '%@cliniq.demo')
-         OR pat.demo_workspace_id = private.current_demo_session_workspace()
+         (
+           pat.user_id = private.current_app_user_id()
+           AND NOT COALESCE(u.is_demo = true OR lower(u.email) LIKE '%@cliniq.demo', false)
+         )
+         OR EXISTS (
+           SELECT 1
+             FROM public.demo_sessions ds
+            WHERE ds.owner_user_id = private.current_app_user_id()
+              AND ds.status = 'active'
+              AND ds.expires_at > now()
+              AND ds.idle_expires_at > now()
+              AND (ds.auth_session_id IS NULL OR ds.auth_session_id = auth.jwt()->>'session_id')
+              AND ds.patient_id = pat.id
+              AND pat.demo_workspace_id = ds.workspace_id
+         )
        )
   )
 $$;
@@ -314,7 +327,7 @@ BEGIN
       user_id, name, dob, gender, blood_group, allergies, chronic_conditions,
       phone, address, emergency_contact, is_demo, demo_workspace_id
     )
-    SELECT v_user.id, p.name, p.dob, p.gender, p.blood_group, p.allergies, p.chronic_conditions,
+    SELECT NULL, p.name, p.dob, p.gender, p.blood_group, p.allergies, p.chronic_conditions,
            p.phone, p.address, p.emergency_contact, true, v_ws_id
       FROM public.patients p
      WHERE p.demo_workspace_id IS NULL
@@ -325,7 +338,7 @@ BEGIN
 
     IF v_first_cloned_pat IS NULL THEN
       INSERT INTO public.patients (user_id, name, is_demo, demo_workspace_id)
-      VALUES (v_user.id, v_user.name, true, v_ws_id)
+      VALUES (NULL, v_user.name, true, v_ws_id)
       RETURNING id, name INTO v_first_cloned_pat, v_first_cloned_name;
     END IF;
   ELSIF p_role IN ('doctor', 'nurse', 'receptionist') THEN
@@ -393,11 +406,12 @@ BEGIN
 
   INSERT INTO public.demo_sessions (
     id, session_token_hash, workspace_id, owner_user_id, owner_auth_user_id,
-    role, status, created_at, last_active_at, idle_expires_at, expires_at, auth_session_id
+    role, status, created_at, last_active_at, idle_expires_at, expires_at, auth_session_id, patient_id
   )
   VALUES (
     v_session_id, p_session_token_hash, v_ws_id, v_user.id, p_owner_auth_user_id,
-    p_role, 'active', v_now, v_now, v_idle, v_expires, NULLIF(trim(p_auth_session_id), '')
+    p_role, 'active', v_now, v_now, v_idle, v_expires, NULLIF(trim(p_auth_session_id), ''),
+    CASE WHEN p_role = 'patient' THEN v_first_cloned_pat ELSE NULL END
   );
 
   RETURN jsonb_build_object(
