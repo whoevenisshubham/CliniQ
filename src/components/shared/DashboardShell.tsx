@@ -8,6 +8,7 @@ import { Activity, ChevronRight, Menu, Search } from "lucide-react";
 import { announceSessionChange } from "@/lib/client/session-events";
 import { AppSidebar, ROLE_META } from "./AppSidebar";
 import { ClinicalCommandPalette } from "./ClinicalCommandPalette";
+import { DemoSessionPanel } from "./DemoSessionPanel";
 import { ThemeToggle } from "./ThemeProvider";
 import type { UserRole } from "@/lib/types";
 import { useConsultationStore } from "@/store/consultationStore";
@@ -165,6 +166,8 @@ export function DashboardShell({ user, children }: DashboardShellProps) {
                 </kbd>
               </button>
             )}
+
+            <DemoSessionPanel email={user.email} variant="compact" />
 
             <span
               className={`hidden lg:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${roleMeta.badgeClass}`}

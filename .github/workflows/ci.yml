@@ -90,3 +90,36 @@ jobs:
         run: npx --no-install supabase stop --workdir tests/infra
         env:
           DO_NOT_TRACK: "1"
+  playwright-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Playwright Chromium browser
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Start isolated Auth/Postgres/Storage services for E2E
+        run: npx --no-install supabase start --workdir tests/infra > "$RUNNER_TEMP/cliniq-e2e-supabase-start.log" 2>&1
+        env:
+          DO_NOT_TRACK: "1"
+      - run: npm run test:integration:prepare
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      - run: node scripts/run-playwright-local.mjs
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-e2e-traces
+          path: test-results
+          if-no-files-found: ignore
+      - name: Stop E2E isolated services
+        if: always()
+        run: npx --no-install supabase stop --workdir tests/infra
+        env:
+          DO_NOT_TRACK: "1"

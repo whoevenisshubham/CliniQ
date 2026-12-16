@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { DemoSessionPanel } from "@/components/shared/DemoSessionPanel";
 
 interface PatientAccountClientProps {
     user: { id: string; name: string; email: string; role: string };
@@ -461,6 +462,8 @@ export function PatientAccountClient({ user }: PatientAccountClientProps) {
                         </div>
                     </CardContent>
                 </Card>
+
+                <DemoSessionPanel email={user.email} variant="card" />
             </div>
         </div>
     );

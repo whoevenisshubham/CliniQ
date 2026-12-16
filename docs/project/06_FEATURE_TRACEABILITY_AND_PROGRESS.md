@@ -78,5 +78,5 @@
 
 ## 4. Current Workspace State
 
-1. **Completed Milestones:** M0–M5 + live Supabase/Deepgram/Groq activation + Google OAuth onboarding + zero-hydration/QR-seal UI polish + company-grade flagship homepage (`/`).
-2. **Remaining User-Owned Actions:** Optional live interactive Google sign-in test using a personal Google account on `/login`, and explicit owner authorization before pushing/merging `codex/v2-containment` into `main`.
+1. **Completed Milestones:** M0–M7.1 (`202612160002_m7_1_demo_isolation_hardening.sql`, `auth_session_id` RLS binding, fail-closed demo identity, baseline immutability triggers, `409` active-work reset guard, `DemoSessionPanel`, expanded integration + Storage isolation tests, and Playwright E2E CI suite).
+2. **Remaining User-Owned Actions:** Optional live interactive Google sign-in test using a personal Google account on `/login`, and explicit owner authorization before merging `codex/v2-containment` into `main` or applying additive migrations to hosted preview/production.

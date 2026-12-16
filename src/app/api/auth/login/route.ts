@@ -1,7 +1,13 @@
 import { cookies } from "next/headers";
 import { getSupabaseServerClient } from "@/lib/supabase-server";
 import { resolvePrincipal } from "@/lib/server/auth/context";
-import { DEMO_COOKIE_NAME, isDemoAccountEmail, provisionIsolatedDemoSession } from "@/lib/server/demo/session";
+import {
+  DEMO_COOKIE_NAME,
+  demoCookieOptions,
+  extractAuthSessionId,
+  isDemoAccountEmail,
+  provisionIsolatedDemoSession,
+} from "@/lib/server/demo/session";
 import { errorResponse, HttpError, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
 
 export async function POST(request: Request) {
@@ -16,20 +22,27 @@ export async function POST(request: Request) {
       throw new HttpError(400, "INVALID_CREDENTIALS", "Enter your email and password.");
     }
     const client = await getSupabaseServerClient();
-    const { error } = await client.auth.signInWithPassword({ email: input.email, password: input.password });
+    const { data: signInData, error } = await client.auth.signInWithPassword({ email: input.email, password: input.password });
     if (error) throw new HttpError(401, "LOGIN_FAILED", "Sign-in failed. Check your credentials and try again.");
     try {
-      const user = await resolvePrincipal(client);
+      const user = await resolvePrincipal(client, { bootstrapDemoLogin: isDemoAccountEmail(input.email) });
       let demoSession: Awaited<ReturnType<typeof provisionIsolatedDemoSession>> = null;
       if (isDemoAccountEmail(user.email)) {
+        const authSessionId = extractAuthSessionId(signInData?.session?.access_token);
         demoSession = await provisionIsolatedDemoSession({
           userId: user.id,
           authUserId: user.authUserId,
           role: user.role,
+          authSessionId,
         });
-        if (demoSession) {
-          user.memberships = [{ workspace_id: demoSession.workspaceId, role: user.role, status: "active" }];
+        if (!demoSession) {
+          throw new HttpError(
+            503,
+            "DEMO_PROVISION_UNAVAILABLE",
+            "Unable to start an isolated demo sandbox. Please try again."
+          );
         }
+        user.memberships = [{ workspace_id: demoSession.workspaceId, role: user.role, status: "active" }];
       }
       const res = privateJson({
         data: {
@@ -40,23 +53,19 @@ export async function POST(request: Request) {
                 sessionId: demoSession.sessionId,
                 workspaceId: demoSession.workspaceId,
                 expiresAt: demoSession.expiresAt,
+                idleExpiresAt: demoSession.idleExpiresAt,
               }
             : null,
         },
         meta: { requestId: crypto.randomUUID() },
       });
       if (demoSession) {
-        (await cookies()).set(DEMO_COOKIE_NAME, demoSession.cookieValue, {
-          httpOnly: true,
-          sameSite: "lax",
-          secure: process.env.APP_ORIGIN?.startsWith("https://") ?? false,
-          path: "/",
-          maxAge: 120 * 60,
-        });
+        (await cookies()).set(DEMO_COOKIE_NAME, demoSession.cookieValue, demoCookieOptions(demoSession.expiresAt));
       }
       return res;
     } catch (error) {
       await client.auth.signOut({ scope: "local" });
+      try { (await cookies()).delete(DEMO_COOKIE_NAME); } catch {}
       throw error;
     }
   } catch (error) { return errorResponse(error); }

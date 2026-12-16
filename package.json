@@ -13,6 +13,7 @@
     "test:unit": "vitest run",
     "test:integration:prepare": "node scripts/prepare-isolated.mjs --apply-local-synthetic",
     "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:e2e": "playwright test",
     "setup:demo:local": "node scripts/setup-demo.mjs --local-synthetic",
     "seed:demo": "node scripts/seed-rich-demo.mjs",
     "jobs:local": "node --conditions=react-server --import tsx scripts/run-document-jobs.ts --local-synthetic",
@@ -64,6 +65,7 @@
     "zustand": "^5.0.11"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
