@@ -98,7 +98,7 @@ BEGIN
   -- If baseline patient 1 exists, seed 1 isolated starter queue item in this sandbox workspace
   IF EXISTS (SELECT 1 FROM public.patients WHERE id = v_pat1) THEN
     INSERT INTO public.patient_queue (
-      patient_id, patient_name, doctor_id, workspace_id, priority, reason, visit_type, status, token_number
+      patient_id, patient_name, doctor_id, workspace_id, priority, reason, visit_type, status, queue_number
     )
     SELECT p.id, p.name,
            CASE WHEN EXISTS (SELECT 1 FROM public.users WHERE id = v_doc1) THEN v_doc1 ELSE v_user.id END,

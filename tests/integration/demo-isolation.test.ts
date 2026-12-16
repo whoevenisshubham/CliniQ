@@ -168,7 +168,7 @@ describe("M7 isolated demo session architecture", () => {
           workspace_id: actorA.workspaceId,
           priority: "urgent",
           status: "waiting",
-          token_number: 7,
+          queue_number: 7,
         })
       ).error
     ).toBeNull();
