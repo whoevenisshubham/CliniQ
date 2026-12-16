@@ -41,15 +41,28 @@ test.describe("M7.1 Demo Isolation & Fail-Closed Browser Acceptance", () => {
       await expect(s1.page.getByTestId("demo-sandbox-pill")).toBeVisible();
       await expect(s2.page.getByTestId("demo-sandbox-pill")).toBeVisible();
 
-      // Context 1 creates a queue entry in its own isolated sandbox
+      // Context 1 creates a patient & queue entry in its own isolated sandbox
       const queueName = `Sandbox1-Patient-${Date.now()}`;
+      const pCreate = await s1.page.request.post("/api/patients", {
+        headers: { origin: BASE_ORIGIN },
+        data: {
+          name: queueName,
+          phone: "+919876543210",
+        },
+      });
+      expect(pCreate.status()).toBeLessThan(300);
+      const pJson = await pCreate.json();
+      const createdPatientId = pJson.patient?.id as string;
+      expect(createdPatientId).toBeTruthy();
+
       const qCreate = await s1.page.request.post("/api/queue", {
         headers: { origin: BASE_ORIGIN },
         data: {
+          patient_id: createdPatientId,
           patient_name: queueName,
           priority: "urgent",
           reason: "E2E isolation check",
-          visit_type: "walk_in",
+          visit_type: "walk-in",
         },
       });
       expect(qCreate.status()).toBeLessThan(300);
