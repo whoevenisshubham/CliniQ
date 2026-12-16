@@ -4,20 +4,25 @@ import { resolvePrincipal } from "@/lib/server/auth/context";
 import { DEMO_COOKIE_NAME, isDemoAccountEmail, retireIsolatedDemoSession } from "@/lib/server/demo/session";
 import { errorResponse, HttpError, privateJson, requireSameOrigin } from "@/lib/server/http";
 
+interface CookieJarLike {
+  get?: (name: string) => { value: string } | undefined;
+  getAll?: () => { name: string; value: string }[];
+  delete?: (name: string) => void;
+}
+
+async function readCookieJar(): Promise<CookieJarLike | null> {
+  try {
+    return (await cookies()) as unknown as CookieJarLike;
+  } catch {
+    return null;
+  }
+}
+
 export async function POST(request: Request) {
   try {
     requireSameOrigin(request);
     const client = await getSupabaseServerClient();
-    let jar: {
-      get?: (name: string) => { value: string } | undefined;
-      getAll?: () => { name: string; value: string }[];
-      delete?: (name: string) => void;
-    } | null = null;
-    try {
-      jar = (await cookies()) as unknown as typeof jar;
-    } catch {
-      // Outside Next.js request cookie store (e.g. direct integration test calls)
-    }
+    const jar = await readCookieJar();
     const demoCookie =
       typeof jar?.get === "function"
         ? jar.get(DEMO_COOKIE_NAME)?.value
