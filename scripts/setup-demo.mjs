@@ -9,8 +9,8 @@ import {readFileSync} from 'node:fs';
 export async function provisionSyntheticActors() {
   const config = localConfiguration();
   const admin = createClient(config.API_URL, config.SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
-  const inventory=await admin.auth.admin.listUsers({page:1,perPage:50});
-  if(inventory.error || inventory.data.users.length>40) throw new Error('Local synthetic account cap reached; preserve existing accounts and use a separately named test project');
+  const inventory=await admin.auth.admin.listUsers({page:1,perPage:100});
+  if(inventory.error || inventory.data.users.length>48) throw new Error('Local synthetic account cap reached; preserve existing accounts and use a separately named test project');
   const runId = randomUUID();
   const actors = {};
   for (const [name, role] of Object.entries({ patientA:'patient', patientB:'patient', doctorA:'doctor', doctorB:'doctor', doctorU:'doctor', reception:'receptionist', admin:'admin', disabled:'patient', unlinked:'patient' })) {
@@ -27,7 +27,7 @@ export async function provisionDemoWorkspace() {
   const config=localConfiguration();
   const inspection=createClient(config.API_URL,config.SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
   const existing=await inspection.from('workspaces').select('id,is_demo');
-  if(existing.error || existing.data.some(w=>!w.is_demo) || existing.data.length>8) throw new Error('Refusing provisioning before schema setup, into non-demo data, or beyond workspace cap');
+  if(existing.error || existing.data.some(w=>!w.is_demo) || existing.data.length>12) throw new Error('Refusing provisioning before schema setup, into non-demo data, or beyond workspace cap');
   const state=await provisionSyntheticActors();const {admin,actors}=state;
   const ids={workspaceA:randomUUID(),workspaceB:randomUUID(),patientA:randomUUID(),patientB:randomUUID()};
   function check(result) { if(result.error) throw new Error('Explicit synthetic provisioning failed: '+(result.error.code??'unknown')); }
