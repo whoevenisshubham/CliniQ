@@ -42,8 +42,11 @@ describe("demo session cookie signing and verification", () => {
   });
 
   it("extracts session_id from JWT payload safely and binds cookie options", () => {
-    const payload = Buffer.from(JSON.stringify({ sub: "u1", session_id: "sid-abc-123" })).toString("base64url");
-    expect(extractAuthSessionId(`hdr.${payload}.sig`)).toBe("sid-abc-123");
+    const validSid = "10000000-0000-4000-8000-000000000123";
+    const payload = Buffer.from(JSON.stringify({ sub: "u1", session_id: validSid })).toString("base64url");
+    expect(extractAuthSessionId(`hdr.${payload}.sig`)).toBe(validSid);
+    const badSidPayload = Buffer.from(JSON.stringify({ sub: "u1", session_id: "sid-abc-123" })).toString("base64url");
+    expect(extractAuthSessionId(`hdr.${badSidPayload}.sig`)).toBeNull();
     expect(extractAuthSessionId("invalid")).toBeNull();
     expect(extractAuthSessionId(undefined)).toBeNull();
 
