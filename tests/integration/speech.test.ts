@@ -141,3 +141,31 @@ it('checkpoints real provider finals through caller Auth, preserves corrections 
  expect((await clients.doctorA.rpc('speech_commit',{oid})).data).toMatchObject({state:'saved',revision:2});expect((await clients.doctorA.rpc('speech_commit',{oid})).data.state).toBe('saved');
  expect((await clients.doctorA.from('clinical_segments').select('id').eq('consultation_id',cid)).data).toHaveLength(2);
 });
+
+it('enforces pre-admission care revocation, oversized audio bounds, invalid receipt hashes, and allowance exhaustion',async()=>{
+ const cid=await encounter(),c=command(cid);
+ const oversized=encodeWav(new Float32Array(16000*61),16000);
+ expect((await call(c,oversized)).status).toBe(422);
+ expect((await admin.from('speech_operations').select('id').eq('consultation_id',cid)).data).toEqual([]);
+
+ await admin.from('care_relationships').update({revoked_at:new Date().toISOString()}).eq('patient_id',fixture.ids.patientA).eq('provider_id',fixture.actors.doctorA.appId).eq('scope','clinical');
+ try{
+  expect((await call(c)).status).toBe(404);
+  expect((await admin.from('speech_operations').select('id').eq('consultation_id',cid)).data).toEqual([]);
+ }finally{
+  await admin.from('care_relationships').update({revoked_at:null}).eq('patient_id',fixture.ids.patientA).eq('provider_id',fixture.actors.doctorA.appId).eq('scope','clinical');
+ }
+
+ const ref='bounds-'+randomUUID(),sha='e'.repeat(64);
+ expect((await admin.from('speech_allowances').insert({authorization_ref:ref,actor_id:fixture.actors.doctorA.appId,consultation_id:cid,mode:'live',model:'nova-3-medical',requested_language:'multi',enabled:true,ends_at:new Date(Date.now()+3600000).toISOString(),max_requests:1,max_audio_ms:60000})).error).toBeNull();
+ const a1=await clients.doctorA.rpc('speech_admit',{k:c.key,cid,sid:c.segment,seq:0,expected:0,sha,duration:60000,bytes:1920044});expect(a1.error).toBeNull();
+ expect((await admin.rpc('speech_reserve',{oid:a1.data,budget_ref:ref,sha,duration:60000,execution_mode:'live'})).data).toBe(true);
+ expect((await admin.rpc('speech_stream_mark',{oid:a1.data})).data).toBe(true);
+ expect((await admin.rpc('speech_stream_receipt',{oid:a1.data,sha:'not-a-sha',pcm_bytes:32000,transcript:text,request_id:'bad-sha',raw:{transport:'streaming'}})).error?.message).toBe('INVALID_AUDIO');
+ expect((await admin.rpc('speech_stream_receipt',{oid:a1.data,sha:'f'.repeat(64),pcm_bytes:32001,transcript:text,request_id:'odd-bytes',raw:{transport:'streaming'}})).error?.message).toBe('INVALID_AUDIO');
+ expect((await admin.rpc('speech_stream_receipt',{oid:a1.data,sha:'f'.repeat(64),pcm_bytes:32000,transcript:text,request_id:'ok-receipt',raw:{transport:'streaming'}})).data).toBe(true);
+ expect((await clients.doctorA.rpc('speech_commit',{oid:a1.data})).data.state).toBe('saved');
+ const c2={...command(cid),sequence:1,revision:1};
+ const a2=await clients.doctorA.rpc('speech_admit',{k:c2.key,cid,sid:c2.segment,seq:1,expected:1,sha,duration:1000,bytes:32044});expect(a2.error).toBeNull();
+ expect((await admin.rpc('speech_reserve',{oid:a2.data,budget_ref:ref,sha,duration:1000,execution_mode:'live'})).data).toBe(false);
+});

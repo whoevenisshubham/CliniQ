@@ -26,6 +26,7 @@ Browser (React 19 + Zustand + Dual-Mode STT)
 - **`BEFORE INSERT` Sealing vs Post-Insert `UPDATE`:** `emr_versions` enforces `approved_immutable` (`BEFORE UPDATE OR DELETE`). `trg_emr_version_prepare_seal` seals `verification_hash`, `audit_chain_prev`, and metadata atomically during `INSERT`.
 - **Non-PHI Realtime Broadcast + SSE Fallback:** Because `httpOnly` auth cookies prevent browser `postgres_changes` subscriptions, the server publishes PHI-free `clinic_event` notifications over Supabase Broadcast with automatic `/api/queue/stream` SSE fallback, triggering scoped API re-fetches.
 - **Clinician Lock Provenance:** Manual clinician edits set `field_provenance[field].lockedByClinician = true`; subsequent AI delta merges skip locked fields and record skipped suggestions in `revision_diff_log`.
+- **Speech Pipeline & Recovery:** Speech capture runs through `speech_admit` (caller-scoped, idempotent) -> `speech_reserve` (service-only, serialized global/allowance reservation) -> `speech_result` / `speech_result_with_raw` (service-only, revalidates active care relationship before recording results) -> `speech_commit` (caller-scoped final segment persistence). Live streaming uses `speech_stream_mark`, `speech_stream_stage`, `speech_stream_checkpoint`, and `speech_stream_receipt` (up to 180s) with `speech_reconcile` handling expired leases and `outcome_unknown` states without automatic uncertain resends.
 
 ---
 

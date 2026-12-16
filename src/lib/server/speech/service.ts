@@ -254,8 +254,8 @@ export async function transcribeClip(
       execution_mode: transport.mode,
     });
     if (reservation.error || !reservation.data) {
-      await result("unavailable");
-      return { state: "unavailable", operationId: oid };
+      const current = await view();
+      return { state: current.status, operationId: oid };
     }
   }
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(45000)]);
@@ -278,11 +278,17 @@ export async function transcribeClip(
     return { state, operationId: oid };
   }
   if (!reply.final || typeof reply.text !== "string" || !reply.text.trim() || reply.text.length > 8000) {
-    await result("rejected");
+    if (!(await result("rejected"))) {
+      const current = await view();
+      return { state: current.status, operationId: oid };
+    }
     return { state: "rejected", operationId: oid };
   }
   if (signal.aborted) {
-    await result("outcome_unknown");
+    if (!(await result("outcome_unknown"))) {
+      const current = await view();
+      return { state: current.status, operationId: oid };
+    }
     return { state: "outcome_unknown", operationId: oid };
   }
   if (!(await result("responded", reply.text, reply.providerRequestId, reply.raw))) {
