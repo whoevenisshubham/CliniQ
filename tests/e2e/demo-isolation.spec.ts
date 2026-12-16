@@ -1,11 +1,13 @@
 import { test, expect, type BrowserContext } from "@playwright/test";
 
 const DEMO_PASSWORD = process.env.DEMO_ACCOUNT_PASSWORD || "CliniQDemo2026!";
+const BASE_ORIGIN = new URL(process.env.PLAYWRIGHT_BASE_URL || "http://127.0.0.1:3000").origin;
 
 async function signInDemo(context: BrowserContext, email: string) {
   const page = await context.newPage();
   await page.goto("/login");
   const res = await page.request.post("/api/auth/login", {
+    headers: { origin: BASE_ORIGIN },
     data: { email, password: DEMO_PASSWORD },
   });
   expect(res.status()).toBe(200);
@@ -42,6 +44,7 @@ test.describe("M7.1 Demo Isolation & Fail-Closed Browser Acceptance", () => {
       // Context 1 creates a queue entry in its own isolated sandbox
       const queueName = `Sandbox1-Patient-${Date.now()}`;
       const qCreate = await s1.page.request.post("/api/queue", {
+        headers: { origin: BASE_ORIGIN },
         data: {
           patient_name: queueName,
           priority: "urgent",
@@ -97,7 +100,9 @@ test.describe("M7.1 Demo Isolation & Fail-Closed Browser Acceptance", () => {
       await s.page.goto("/patient/account");
       await expect(s.page.getByTestId("demo-session-card")).toBeVisible();
 
-      const logoutRes = await s.page.request.post("/api/auth/logout");
+      const logoutRes = await s.page.request.post("/api/auth/logout", {
+        headers: { origin: BASE_ORIGIN },
+      });
       expect(logoutRes.status()).toBe(200);
 
       // After logout, demo session endpoint must fail closed (401)

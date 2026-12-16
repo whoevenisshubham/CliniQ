@@ -322,6 +322,12 @@ BEGIN
      ORDER BY (p.user_id = v_user.id) DESC, p.created_at ASC, p.id ASC
      LIMIT 1
     RETURNING id, name INTO v_first_cloned_pat, v_first_cloned_name;
+
+    IF v_first_cloned_pat IS NULL THEN
+      INSERT INTO public.patients (user_id, name, is_demo, demo_workspace_id)
+      VALUES (v_user.id, v_user.name, true, v_ws_id)
+      RETURNING id, name INTO v_first_cloned_pat, v_first_cloned_name;
+    END IF;
   ELSIF p_role IN ('doctor', 'nurse', 'receptionist') THEN
     WITH src AS (
       SELECT p.*
