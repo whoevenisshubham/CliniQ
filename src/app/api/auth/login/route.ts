@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { getSupabaseServerClient } from "@/lib/supabase-server";
 import { resolvePrincipal } from "@/lib/server/auth/context";
 import { DEMO_COOKIE_NAME, isDemoAccountEmail, provisionIsolatedDemoSession } from "@/lib/server/demo/session";
@@ -45,7 +46,7 @@ export async function POST(request: Request) {
         meta: { requestId: crypto.randomUUID() },
       });
       if (demoSession) {
-        res.cookies.set(DEMO_COOKIE_NAME, demoSession.cookieValue, {
+        (await cookies()).set(DEMO_COOKIE_NAME, demoSession.cookieValue, {
           httpOnly: true,
           sameSite: "lax",
           secure: process.env.APP_ORIGIN?.startsWith("https://") ?? false,

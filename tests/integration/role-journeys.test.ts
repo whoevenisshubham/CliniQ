@@ -101,7 +101,7 @@ describe("M7 end-to-end role journey smoke tests (isolated DB + real Auth)", () 
 
   it("Doctor journey: loads overview, creates atomic consultation, reads EMR, and blocks cross-workspace", async () => {
     state.jar = jars.doctorA;
-    const ovRes = await doctorOverview(new Request(`${origin}/api/doctor/overview`));
+    const ovRes = await doctorOverview();
     expect(ovRes.status).toBe(200);
 
     const cRes = await consultationsPost(

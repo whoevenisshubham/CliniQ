@@ -55,21 +55,20 @@ export async function POST(request: Request) {
       throw new HttpError(503, "DEMO_PROVISION_UNAVAILABLE", "Unable to provision isolated demo sandbox.");
     }
 
-    const res = privateJson({
-      isolated: true,
-      sessionId: rotated.sessionId,
-      workspaceId: rotated.workspaceId,
-      expiresAt: rotated.expiresAt,
-      idleExpiresAt: rotated.idleExpiresAt,
-    });
-    res.cookies.set(DEMO_COOKIE_NAME, rotated.cookieValue, {
+    jar.set(DEMO_COOKIE_NAME, rotated.cookieValue, {
       httpOnly: true,
       sameSite: "lax",
       secure: process.env.APP_ORIGIN?.startsWith("https://") ?? false,
       path: "/",
       maxAge: 120 * 60,
     });
-    return res;
+    return privateJson({
+      isolated: true,
+      sessionId: rotated.sessionId,
+      workspaceId: rotated.workspaceId,
+      expiresAt: rotated.expiresAt,
+      idleExpiresAt: rotated.idleExpiresAt,
+    });
   } catch (error) {
     return errorResponse(error);
   }
