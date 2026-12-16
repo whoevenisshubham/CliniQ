@@ -173,7 +173,7 @@ it('enforces pre-admission care revocation, oversized audio bounds, invalid rece
  const dv=new DataView(oversized.buffer);
  dv.setUint32(4,oversized.length-8,true);
  dv.setUint32(40,oversized.length-44,true);
- expect((await call(c,oversized,'regDoc')).status).toBe(422);
+ expect((await call(c,oversized,'regDoc')).status).toBe(413);
  expect((await admin.from('speech_operations').select('id').eq('consultation_id',cid)).data).toEqual([]);
 
  await admin.from('care_relationships').update({revoked_at:new Date().toISOString()}).eq('patient_id',patId).eq('provider_id',docId).eq('scope','clinical');
