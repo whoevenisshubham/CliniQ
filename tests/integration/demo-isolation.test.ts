@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll } from "vitest";
+import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
 import { localConfiguration, sql } from "../../scripts/local-supabase.mjs";
@@ -488,4 +488,48 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     const { data: finalSession } = await admin.from("demo_sessions").select("status").eq("id", pp.data.sessionId).single();
     expect(finalSession?.status).toBe("cleaned");
   });
+});
+
+afterAll(() => {
+  // Remove test-local synthetic demo sandboxes so subsequent `setup:demo:local` stays within its 12-workspace cap
+  sql(`
+    WITH target_ws AS (
+      SELECT ds.workspace_id
+        FROM public.demo_sessions ds
+        JOIN public.users u ON u.id = ds.owner_user_id
+       WHERE u.email LIKE 'demo.%@cliniq.demo'
+          OR u.email LIKE 'shared.%@cliniq.demo'
+          OR u.email LIKE 'rec.%@cliniq.demo'
+    )
+    DELETE FROM public.patient_queue WHERE workspace_id IN (SELECT workspace_id FROM target_ws);
+    WITH target_ws AS (
+      SELECT ds.workspace_id
+        FROM public.demo_sessions ds
+        JOIN public.users u ON u.id = ds.owner_user_id
+       WHERE u.email LIKE 'demo.%@cliniq.demo'
+          OR u.email LIKE 'shared.%@cliniq.demo'
+          OR u.email LIKE 'rec.%@cliniq.demo'
+    )
+    DELETE FROM public.care_relationships WHERE workspace_id IN (SELECT workspace_id FROM target_ws);
+    WITH target_ws AS (
+      SELECT ds.workspace_id
+        FROM public.demo_sessions ds
+        JOIN public.users u ON u.id = ds.owner_user_id
+       WHERE u.email LIKE 'demo.%@cliniq.demo'
+          OR u.email LIKE 'shared.%@cliniq.demo'
+          OR u.email LIKE 'rec.%@cliniq.demo'
+    )
+    DELETE FROM public.workspace_memberships WHERE workspace_id IN (SELECT workspace_id FROM target_ws);
+    DELETE FROM public.demo_sessions
+     WHERE owner_user_id IN (
+       SELECT id FROM public.users
+        WHERE email LIKE 'demo.%@cliniq.demo'
+           OR email LIKE 'shared.%@cliniq.demo'
+           OR email LIKE 'rec.%@cliniq.demo'
+     );
+    DELETE FROM public.workspaces
+     WHERE is_demo = true
+       AND name LIKE 'Demo Sandbox%'
+       AND id NOT IN (SELECT workspace_id FROM public.demo_sessions);
+  `);
 });
