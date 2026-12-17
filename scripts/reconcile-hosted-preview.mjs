@@ -967,7 +967,10 @@ export async function queryObjectPresence(client) {
             ARRAY(
               SELECT r FROM unnest(ARRAY['PUBLIC', 'anon', 'authenticated', 'service_role']) AS r
               WHERE CASE
-                WHEN r = 'PUBLIC' THEN has_function_privilege('public', p.oid, 'EXECUTE')
+                WHEN r = 'PUBLIC' THEN EXISTS (
+                  SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                   WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'
+                )
                 ELSE has_function_privilege(r, p.oid, 'EXECUTE')
               END
             ) AS "executeRoles",
@@ -1017,7 +1020,10 @@ export async function queryObjectPresence(client) {
       WHERE n.nspname IN ('public', 'private')
         AND c.relkind IN ('r', 'p')
         AND CASE
-          WHEN r.role_name = 'PUBLIC' THEN has_table_privilege('public', c.oid, p.priv)
+          WHEN r.role_name = 'PUBLIC' THEN EXISTS (
+            SELECT 1 FROM aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+             WHERE a.grantee = 0 AND a.privilege_type = p.priv
+          )
           ELSE has_table_privilege(r.role_name, c.oid, p.priv)
         END
       ORDER BY 1, 2, 3`

@@ -210,7 +210,10 @@ SELECT n.nspname AS schema_name,
  WHERE n.nspname IN ('public', 'private')
    AND c.relkind IN ('r', 'p')
    AND CASE
-         WHEN r.role_name = 'PUBLIC' THEN has_table_privilege('public', c.oid, p.priv)
+         WHEN r.role_name = 'PUBLIC' THEN EXISTS (
+           SELECT 1 FROM aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+            WHERE a.grantee = 0 AND a.privilege_type = p.priv
+         )
          ELSE has_table_privilege(r.role_name, c.oid, p.priv)
        END
  GROUP BY n.nspname, c.relname, r.role_name
@@ -226,7 +229,10 @@ SELECT n.nspname AS schema_name,
  WHERE n.nspname IN ('public', 'private')
    AND p.prokind = 'f'
    AND CASE
-         WHEN r.role_name = 'PUBLIC' THEN has_function_privilege('public', p.oid, 'EXECUTE')
+         WHEN r.role_name = 'PUBLIC' THEN EXISTS (
+           SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+            WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'
+         )
          ELSE has_function_privilege(r.role_name, p.oid, 'EXECUTE')
        END
  GROUP BY n.nspname, p.proname, p.oid

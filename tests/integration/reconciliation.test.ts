@@ -7,7 +7,7 @@ import {
   inspectLocalPostgresForTest,
 } from "../../scripts/reconcile-hosted-preview.mjs";
 
-localConfiguration();
+const config = localConfiguration();
 const rolloutPlan = JSON.parse(
   readFileSync(path.join(root, "docs/rollout/generated-rollout-plan.json"), "utf8")
 );
@@ -27,9 +27,8 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
   });
 
   it("verifies all 21 applied schema migrations pass catalog/security probes (APPLIED_UNTRACKED) and unapplied seed reports NOT_APPLIED", async () => {
-    const inspected = await inspectLocalPostgresForTest(
-      "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-    );
+    const dbUrl = config.DB_URL || "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+    const inspected = await inspectLocalPostgresForTest(dbUrl);
 
     const classified = classifyForwardMigrations(
       rolloutPlan,
