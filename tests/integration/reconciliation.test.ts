@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { localConfiguration, root, sql } from "../../scripts/local-supabase.mjs";
+import {
+  classifyForwardMigrations,
+  inspectLocalPostgresForTest,
+} from "../../scripts/reconcile-hosted-preview.mjs";
+
+localConfiguration();
+const rolloutPlan = JSON.parse(
+  readFileSync(path.join(root, "docs/rollout/generated-rollout-plan.json"), "utf8")
+);
+
+describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real isolated Supabase", () => {
+  it("executes hosted-reconciliation-readonly.sql and optional-preservation-snapshot.sql cleanly under READ ONLY", () => {
+    const reconSql = readFileSync(path.join(root, "scripts/hosted-reconciliation-readonly.sql"), "utf8");
+    const reconOut = sql(reconSql);
+    expect(reconOut).toContain("postgres");
+    expect(reconOut).toContain("demo_cleanup_operator_audit");
+    expect(reconOut).toContain("clinic_queue_private_read");
+
+    const snapSql = readFileSync(path.join(root, "scripts/optional-preservation-snapshot.sql"), "utf8");
+    const snapOut = sql(snapSql);
+    expect(snapOut).toContain("INCLUDED");
+    expect(snapOut).toContain("ai_sources_current");
+  });
+
+  it("verifies all 21 applied schema migrations pass catalog/security probes (APPLIED_UNTRACKED) and unapplied seed reports NOT_APPLIED", async () => {
+    const inspected = await inspectLocalPostgresForTest(
+      "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    );
+
+    const classified = classifyForwardMigrations(
+      rolloutPlan,
+      inspected.ledgerVersions,
+      inspected.detected,
+      inspected.ledgerStatus as "PRESENT" | "ABSENT" | "UNREADABLE"
+    );
+    expect(classified).toHaveLength(22);
+
+    // Orders 1..14 and 16..22 are applied cleanly via prepare-isolated + rehearse-optional-upgrade without schema_migrations ledger
+    for (const m of classified.filter((x) => x.order !== 15)) {
+      expect(m.failedChecks, `Unexpected failures for ${m.file}: ${m.failedChecks.join(", ")}`).toEqual([]);
+      expect(m.classification).toBe("APPLIED_UNTRACKED");
+    }
+
+    // Order 15 (202612140002_rich_portfolio_seed.sql) is NOT applied in prepare-isolated
+    const seedRow = classified.find((x) => x.order === 15);
+    expect(seedRow?.classification).toBe("NOT_APPLIED");
+    expect(seedRow?.seedState).toBe("SEED_ABSENT");
+  });
+});

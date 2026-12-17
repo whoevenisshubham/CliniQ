@@ -1,8 +1,8 @@
 # M8 — Hosted Preview Release Runbook (`vjlbulywfkixfdsibqgc`)
 
-**Status:** M8.4 engineering hardening verified (`codex/v2-containment`), **hosted rollout `NO-GO` (`BLOCKED_CREDENTIALS + BLOCKED_VERCEL_SSO`)** until read-only reconciliation is completed by the owner. **No migrations, settings, or cron jobs have been applied to hosted preview `vjlbulywfkixfdsibqgc`.**
+**Status:** M8.4.1 read-only reconciliation hardening verified (`codex/v2-containment`), **hosted rollout `NO-GO` (`BLOCKED_CREDENTIALS + BLOCKED_VERCEL_SSO`)** until read-only evidence reconciliation is completed by the owner. **No migrations, settings, or cron jobs have been applied to hosted preview `vjlbulywfkixfdsibqgc`.**
 
-See [`docs/rollout/M8_4_HOSTED_RECONCILIATION.md`](M8_4_HOSTED_RECONCILIATION.md) for the full read-only reconciliation procedure and Go/No-Go checklist.
+See [`docs/rollout/M8_4_HOSTED_RECONCILIATION.md`](M8_4_HOSTED_RECONCILIATION.md) for the 6-layer verification model, 7-state migration classifications, and owner read-only inspection procedure. Note: CLI and SQL Editor outputs provide **read-only evidence only, never deployment authorization**.
 
 ---
 
@@ -26,9 +26,10 @@ See [`docs/rollout/M8_4_HOSTED_RECONCILIATION.md`](M8_4_HOSTED_RECONCILIATION.md
 
 ## 2. Preconditions, Manual Settings & Postflight
 
-1. **Read-Only Hosted Reconciliation (Mandatory Pre-Rollout Gate):**
-   - Run `npm run reconcile:preview -- --write-report` (with owner-exported `CLINIQ_PREVIEW_DATABASE_URL`) **or** run `scripts/hosted-reconciliation-readonly.sql` inside Supabase Dashboard -> SQL Editor on `vjlbulywfkixfdsibqgc`.
-   - Classify each forward migration (`1..22`) honestly before touching schema (`NOT_APPLIED` vs `PARTIAL_UNTRACKED` vs `APPLIED_MATCH`).
+1. **Read-Only Hosted Reconciliation (Mandatory Pre-Rollout Evidence Gate — Not Deployment Authorization):**
+   - Run `npm run reconcile:preview -- --write-report` (with owner-exported session-mode port `5432` `CLINIQ_PREVIEW_DATABASE_URL`) **or** run [`scripts/hosted-reconciliation-readonly.sql`](../../scripts/hosted-reconciliation-readonly.sql) (15 read-only result sets) inside Supabase Dashboard -> SQL Editor on `vjlbulywfkixfdsibqgc`.
+   - Distinguish **ledger evidence**, **object existence**, **exact definition/overload/trigger/grant match**, **5-state seed integrity**, **security invariants**, and **hosted dashboard settings** before applying anything (`APPLIED_MATCH` vs `NOT_APPLIED` vs `APPLIED_UNTRACKED` vs `PARTIAL_UNTRACKED` vs `APPLIED_DRIFT` vs `LEDGER_ONLY` vs `UNKNOWN`).
+   - Run [`scripts/optional-preservation-snapshot.sql`](../../scripts/optional-preservation-snapshot.sql) privately before/after any owner-authorized upgrade to capture canonical row digests cleanly across present and absent tables.
    - Note: `https://cliniqplus.vercel.app/api/build` currently redirects (`302`) to Vercel Deployment Protection (`vercel.com/sso-api`); verify deployed commit identity in an authenticated owner browser session before rollout.
 2. **Backup:** Take a Supabase dashboard backup / `pg_dump --schema-only` of `vjlbulywfkixfdsibqgc` before applying any migration.
 2. **Environment Variables (Names Only):**

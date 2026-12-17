@@ -1,4 +1,4 @@
-# M8.4 — Hosted Preview Read-Only Reconciliation & Release Go/No-Go
+# M8.4 / M8.4.1 — Hosted Preview Read-Only Reconciliation & Release Go/No-Go
 
 **Target Repository:** `whoevenisshubham/CliniQ` (`codex/v2-containment`)  
 **Untouched Production Branch:** `main` (`d2fadb62a87137ff0f7920803cc06563dcce282a`)  
@@ -10,96 +10,65 @@
 
 ## 1. Release Verdict: `NO-GO (BLOCKED_CREDENTIALS + BLOCKED_VERCEL_SSO)`
 
-**Code & CI Readiness:** Ready for owner inspection (`codex/v2-containment` Phase A hardening complete, local typecheck/lint/unit/build and rollout verification executed cleanly, pending final GitHub Actions run check).  
-**Hosted Rollout Readiness:** **BLOCKED** — No migrations, seeds, cron activation, or deployments may execute on `vjlbulywfkixfdsibqgc` or `https://cliniqplus.vercel.app` until the owner completes the two read-only reconciliation checks below:
-
-1. **Hosted PostgreSQL Reconciliation (`BLOCKED_CREDENTIALS`):** `CLINIQ_PREVIEW_DATABASE_URL` is not present locally (`HAS_PREVIEW_DB_ENV=False`), and no read-only database password/connection string exists in this environment. Remote table, trigger, RLS policy, `schema_migrations` ledger, and seed state are therefore **`UNKNOWN`** (unverified against live PostgreSQL).
-2. **Hosted Vercel Build Identity Check (`BLOCKED_VERCEL_SSO`):** Read-only `GET https://cliniqplus.vercel.app/api/build` and `GET https://cliniqplus.vercel.app/` both returned **`HTTP 302`** redirecting to `https://vercel.com/sso-api?...` (Vercel Deployment Protection / SSO). The currently deployed commit SHA on `cliniqplus.vercel.app` is therefore **`UNVERIFIED`**.
-
-> **Important integrity rule:** `docs/rollout/generated-rollout-plan.json` intentionally retains `"remoteSchemaState": "NOT_VERIFIED"`, and `docs/rollout/accepted-schema.json` remains untouched. Neither manifest may be marked verified without an actual completed read-only PostgreSQL inspection.
+**Code & Reconciliation Mechanism Status:** M8.4.1 complete on `codex/v2-containment` (typed 22-migration manifest in [`scripts/migration-probes-manifest.mjs`](../../scripts/migration-probes-manifest.mjs), PostgreSQL catalog inspector in [`scripts/reconcile-hosted-preview.mjs`](../../scripts/reconcile-hosted-preview.mjs), and 15-section read-only SQL Editor export in [`scripts/hosted-reconciliation-readonly.sql`](../../scripts/hosted-reconciliation-readonly.sql)).  
+**Hosted Rollout Readiness:** **BLOCKED** — M8.4.1 hardens the **inspection mechanism only**; no hosted SQL was run, no migrations/seeds/crons were executed, and the hosted database state remains **`UNKNOWN` / `NOT_VERIFIED`**. Both read-only CLI and SQL Editor outputs are **read-only inspection evidence, never deployment authorization**.
 
 ---
 
-## 2. Phase A (M8.3.1) Engineering Hardening Summary
+## 2. Six Orthogonal Verification Layers (Do Not Conflate)
 
-Before attempting any remote reconciliation, the remaining M8.3 acceptance-tooling and E2E gaps were fixed and unit-tested:
+Reconciliation separates six distinct verification layers because a green ledger row or object name alone never proves correctness:
 
-| Item | File(s) Updated | Engineering Fix |
-|---|---|---|
-| **Resilient Cleanup Finalizer** | [`scripts/realtime-acceptance.mjs`](../../scripts/realtime-acceptance.mjs) | Added `runCleanupStep(label, op)` so every channel removal, session retire/cleanup, user unlink, Auth user deletion, and post-cleanup invariant query executes even if an earlier cleanup step throws, preserving `assertions.error` cleanly. |
-| **Strict User Unlink Read-Back** | [`scripts/realtime-acceptance.mjs`](../../scripts/realtime-acceptance.mjs) | After `.update({ auth_user_id: null, is_active: false })`, performs `.select("id,auth_user_id,is_active").single()` read-back verification and fails cleanup on unlink mismatch/error. |
-| **Strict Auth Absence Check** | [`scripts/realtime-acceptance.mjs`](../../scripts/realtime-acceptance.mjs) | Audited `@supabase/auth-js@2.97.0` `GoTrueAdminApi.getUserById`: accepts `guErr.status === 404` / `user_not_found` (or empty null-error response), while HTTP `429`, `5xx`, or unknown errors mark cleanup verification failed (`VERIFY_AUTH_USER_INCONCLUSIVE`). |
-| **Strict `removeChannel` Contract** | [`scripts/realtime-acceptance.mjs`](../../scripts/realtime-acceptance.mjs) | Audited `@supabase/supabase-js@2.97.0` (`Promise<'ok' \| 'timed out' \| 'error'>`); only exact `"ok"` marks `entry.removed = true`. |
-| **Tightened Auth-Denial Classifier** | [`scripts/realtime-acceptance.mjs`](../../scripts/realtime-acceptance.mjs) | Removed overly broad bare tokens (`policy`, `permission`, `unauthorized`) and checked transport/socket and internal/5xx/policy-timeout errors (`"Policy evaluation timed out"`, `"Internal server error during policy check"`, `"Unexpected server error"`) BEFORE explicit authorization codes/phrases so server/network faults always classify as `NETWORK_ERROR` or `INCONCLUSIVE`. |
-| **Decoupled Provider vs Scheduling Preflight** | [`scripts/provider-acceptance.mjs`](../../scripts/provider-acceptance.mjs) | Separated readiness categories (`providerConnectivity`, `targetAndOrigin`, `demoSession`, `scheduledCleanup`, `googleOAuth`, `syntheticFixtures`) so missing `CRON_SECRET` surfaces as `hasSchedulingBlocker: true` without marking `--dry-run` provider connectivity failed; all `--live` safety gates remain unchanged. |
-| **Browser E2E & Audit Wording** | [`src/components/admin/AdminAuditClient.tsx`](../../src/components/admin/AdminAuditClient.tsx), [`tests/e2e/demo-isolation.spec.ts`](../../tests/e2e/demo-isolation.spec.ts) | Changed `"tamper-proof"` -> `"tamper-evident"`; strengthened Doctor (`/doctor/patients` pre/post-reset DOM checks + `/consultations` `Live Encounter` & `Diffs (` verification) and Patient Appointments (`Upcoming Appointments` & `Book Appointment`) assertions. |
-| **Read-Only Hosted Reconciliation Tool** | [`scripts/reconcile-hosted-preview.mjs`](../../scripts/reconcile-hosted-preview.mjs), [`scripts/hosted-reconciliation-readonly.sql`](../../scripts/hosted-reconciliation-readonly.sql), [`tests/unit/reconcile-hosted-preview.test.ts`](../../tests/unit/reconcile-hosted-preview.test.ts) | Added strict target-ref (`vjlbulywfkixfdsibqgc`) + verified-TLS PostgreSQL validator, `REPEATABLE READ READ ONLY; ... ROLLBACK;` object/ledger inspector, non-crashing SQL Editor script, and `/api/build` SSO probe. |
+1. **Ledger Evidence:** Whether `supabase_migrations.schema_migrations` exists and records a migration version (`PRESENT` / `ABSENT` / `UNREADABLE`). Dashboard SQL Editor applies do not write this ledger.
+2. **Object Existence:** Whether expected tables, columns, indexes, constraints, triggers, functions, or policies exist in PostgreSQL catalogs (`pg_class`, `information_schema.columns`, `pg_proc`, `pg_policies`, etc.).
+3. **Exact Definition Match:** Whether existing objects match intended overload argument type tuples (`speech_reserve` 5-arg vs dropped 4-arg, `touch_demo_session` 4-arg, `cleanup_demo_session` 1-arg, `requeue_failed_demo_storage_cleanup` 3-arg), constraint validation (`convalidated`), FK delete behavior (`ON DELETE RESTRICT` vs `CASCADE`), index validity/uniqueness (`indisvalid`, `indisunique`), trigger-to-table/event binding, and semantic invariants on overlapping signatures (`202610290005` 180s / 5.76MB limits on `speech_stream_mark` / `speech_stream_receipt`).
+4. **Data Seed Evidence:** Deterministic 5-state aggregate verification (`SEED_ABSENT`, `SEED_PARTIAL`, `SEED_COMPLETE`, `SEED_UNEXPECTED`, `INSUFFICIENT_EVIDENCE`) on `202612140002_rich_portfolio_seed.sql` using fixed synthetic UUID counts and `is_demo` checks—completely independent of `schema_migrations` and returning zero PHI/names.
+5. **Security Invariant Verification:** `relrowsecurity` / `relforcerowsecurity`, broadcast-only `realtime.messages` policy (`extension = 'broadcast'`, excluding `'presence'`), `SECURITY DEFINER` `search_path` (`proconfig`), absence of wildcard `auth_session_id IS NULL` inside RLS helpers, and exact privilege checks (`service_role` execute restrictions, `INSERT, SELECT`-only grants on `demo_cleanup_operator_audit`).
+6. **Hosted Dashboard Setting Verification:** Settings external to PostgreSQL schemas—Supabase Dashboard Realtime *Allow public access* toggle (must be OFF), Google OAuth client/redirect URI, Vercel Deployment Protection / SSO, and Vercel Preview environment variables (`DEMO_SESSION_SECRET >= 32`, `CRON_SECRET >= 16`)—remain manual owner dashboard checks.
 
 ---
 
-## 3. Observed Current Environment & Read-Only Checks
+## 3. Seven-State Migration Classification Model
 
-Executed with **0 remote writes, 0 migrations applied, 0 seed operations, and 0 external paid API calls**:
+Every migration (`1..22`) in [`scripts/reconcile-hosted-preview.mjs`](../../scripts/reconcile-hosted-preview.mjs) classifies strictly as:
 
-- **`node scripts/reconcile-hosted-preview.mjs --dry-run --write-report` (exit `0`):**
-  - `status`: `"BLOCKED_CREDENTIALS"` (`hasPreviewDatabaseUrl: false`)
-  - `httpBuildCheck`: `{ status: "BLOCKED_VERCEL_SSO", httpStatus: 302, redirectedToSso: true }`
-  - Sanitized JSON report written to gitignored `tests/infra/.runtime/hosted-reconciliation-report.json`.
-- **`node scripts/provider-acceptance.mjs --checklist` (exit `0`):**
-  - `targetPreviewRef`: `"vjlbulywfkixfdsibqgc"`
-  - `categories.providerConnectivity.ready`: `true` (`deepgram`, `groqText`, `groqOcr` configured locally)
-  - `categories.scheduledCleanup.ready`: `false` (`blocker: "CRON_SECRET_MISSING"`)
-  - `categories.googleOAuth.ready`: `true` (`CONFIGURED`)
-  - All external/E2E capabilities remain `"NOT_RUN"`.
-- **`node scripts/prepare-optional-rollout.mjs --verify` (exit `0`):**
-  - Confirmed deterministic 22-migration forward plan (`inputFingerprint: "bae5eaf7d8dc04d13c38f701f639052b9e542580e92b41df7fa2f7d3c14451eb"`, `remoteSchemaState: "NOT_VERIFIED"`).
+- `APPLIED_MATCH`: Ledger version exists AND every required material signature, security invariant, and (where applicable) semantic/seed check passed.
+- `NOT_APPLIED`: Ledger version absent AND all expected material objects/seed rows absent.
+- `APPLIED_DRIFT`: Ledger version exists, but at least one definition, grant, constraint, index, trigger, policy, semantic flag, or seed invariant fails.
+- `APPLIED_UNTRACKED`: All required material objects/invariants (or `SEED_COMPLETE`) match, but migration is absent from `schema_migrations`.
+- `PARTIAL_UNTRACKED`: Some expected objects/seed rows exist, absent from `schema_migrations`, with missing or drifted definitions/grants.
+- `LEDGER_ONLY`: Recorded in `schema_migrations`, yet zero expected schema objects (or `SEED_ABSENT`) exist in the database.
+- `UNKNOWN`: Insufficient catalog permissions (`42501`), unsupported signature, unexecuted check, or unavailable metadata (`remoteSchemaState` remains `"NOT_VERIFIED"`).
+
+Never promote `UNKNOWN`, `LEDGER_ONLY`, `PARTIAL_UNTRACKED`, or `APPLIED_UNTRACKED` to `APPLIED_MATCH` automatically.
 
 ---
 
-## 4. Migration Inventory & Current Hosted Classification (`1..22`)
+## 4. Safe Connection, Snapshot & Report Output Rules
 
-Because no read-only hosted PostgreSQL connection was available locally, all 22 forward migrations remain **`UNKNOWN`** on `vjlbulywfkixfdsibqgc` until the owner runs Section 5 below.
-
-| Order | Migration File | Key Target Objects Probed | Live Hosted Status |
-|---:|---|---|---|
-| 1–13 | `202610250001_reviewable_ocr.sql` .. `202610290005_extended_streaming.sql` | `ai_claim`, `ai_admit`, `optional_capabilities`, `speech_reserve`, `private.admin_operations`, `private.research_*`, `private.safety_*`, `private.worker_observations` | `UNKNOWN` *(Blocked: no preview DB credentials)* |
-| 14 | `202612140001_unblock_and_upgrades.sql` | `emr_versions.verification_hash`, `trg_emr_version_prepare_seal`, `match_patient_knowledge`, `clinical_drafts.field_provenance` | `UNKNOWN` |
-| 15 | `202612140002_rich_portfolio_seed.sql` | Synthetic demo baseline workspace (`10000000-0000-4000-8000-000000000001`) | `UNKNOWN` |
-| 16 | `202612150001_atomic_consultation_create.sql` | `create_consultation_atomic`, `consultations_workspace_idempotency_uq` | `UNKNOWN` |
-| 17 | `202612160001_isolated_demo_sessions.sql` | `demo_sessions`, `provision_demo_session`, `touch_demo_session`, `cleanup_demo_session` | `UNKNOWN` |
-| 18 | `202612160002_m7_1_demo_isolation_hardening.sql` | `demo_storage_cleanup_queue`, `demo_sessions.auth_session_id`, `trg_protect_baseline_patients` | `UNKNOWN` |
-| 19 | `202612160003_m7_2_session_binding.sql` | `rotate_demo_session`, `idx_demo_sessions_active_owner_auth_uniq`, `private._create_demo_sandbox` | `UNKNOWN` |
-| 20 | `202612170001_m8_realtime_auth_and_cleanup.sql` | `private.can_subscribe_clinic_queue`, `claim_demo_storage_cleanup`, `requeue_failed_demo_storage_cleanup` | `UNKNOWN` |
-| 21 | `202612170002_m8_1_release_gate_hardening.sql` | `demo_cleanup_operator_audit`, `clinic_queue_private_read` (`extension = 'broadcast'`) | `UNKNOWN` |
-| 22 | `202612170003_m8_2_immutable_cleanup_audit.sql` | `prevent_demo_cleanup_operator_audit_mutation`, `immutable_cleanup_audit` | `UNKNOWN` |
-
-**Classification Rules Once Inspected:**
-- `APPLIED_MATCH`: Signature objects exist AND version exists in `supabase_migrations.schema_migrations` -> safe to skip if verified clean.
-- `APPLIED_UNTRACKED` / `PARTIAL_UNTRACKED`: Objects exist (e.g., via SQL Editor) without ledger tracking or partially applied -> **inspect drift manually before running subsequent migrations**.
-- `APPLIED_DRIFT`: Ledger entry exists but required objects/columns/policies differ -> **STOP and reconcile manually**.
-- `NOT_APPLIED`: 0 objects and 0 ledger rows -> **queue in exact `order` after owner authorization**.
+- **Session-Mode TLS Enforced:** `CLINIQ_PREVIEW_DATABASE_URL` must target `db.vjlbulywfkixfdsibqgc.supabase.co` (`postgres`) or an explicitly copied session-pooler host (`aws-*.pooler.supabase.com` with `postgres.vjlbulywfkixfdsibqgc`) strictly on port **`5432`** with verified TLS (`ssl: { rejectUnauthorized: true }`). Transaction-pooler port **`6543`**, weak `sslmode` (`disable|allow|prefer|no-verify`), derived hostnames, and foreign refs are refused.
+- **Read-Only Transaction Boundary:** Both CLI queries and SQL Editor scripts wrap execution in `BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY; ... ROLLBACK;` with bounded timeouts (`statement_timeout = 15s`, `lock_timeout = 3s`) and `finally { ROLLBACK; end(); }`.
+- **Two Output Tiers:**
+  - Private detailed evidence report (never committed): `tests/infra/.runtime/hosted-reconciliation-report.json` + sanitized companion `tests/infra/.runtime/hosted-reconciliation-summary.json`.
+  - Sanitized summary exposes only `sourceSha`, `targetProjectRef`, `connectionMode` (never full URL/hostname/credentials), `inspectedAt`, per-migration pass/fail/unknown counts, `securitySummary`, `storageMetadata` (bucket id/public/limit only), `seedStatus`, `httpBuildCheck`, `unresolvedChecks`, and `goNoGoStatus`—never raw `prosrc` SQL bodies or patient rows.
+- **Preservation Snapshot Safety ([`scripts/optional-preservation-snapshot.sql`](../../scripts/optional-preservation-snapshot.sql)):** Read-only `REPEATABLE READ` per-row MD5 aggregation (avoids loading unbounded concatenated JSON text into memory), explicit canonical column exclusions, `INCLUDED` vs `SKIPPED_ABSENT_TABLE` vs `INCLUDED_EMPTY` reporting, and safe `pg_proc` check for `private.ai_sources_current`.
 
 ---
 
 ## 5. Exact Owner Read-Only Inspection Instructions
 
-Before authorizing any migration rollout, complete **one** of these read-only database inspections plus the Vercel build check:
+To obtain actual hosted preview evidence before authorizing any rollout:
 
-### Option A — Automated Local Read-Only CLI (Requires Owner Read-Only Postgres URI)
-1. In a private local shell (never commit or paste into chat), export a verified `vjlbulywfkixfdsibqgc` Postgres connection string (`sslmode=require`) to `CLINIQ_PREVIEW_DATABASE_URL`.
+### Option A — Automated Local Read-Only CLI (Owner Shell Only)
+1. In a private local shell (never commit or paste into chat), export your copied Supabase **Session pooler** (port `5432`) or direct **Session** URI for `vjlbulywfkixfdsibqgc` (`sslmode=require`) to `CLINIQ_PREVIEW_DATABASE_URL`.
 2. Run:
    ```powershell
    npm run reconcile:preview -- --write-report
    ```
-3. Review the private report at `tests/infra/.runtime/hosted-reconciliation-report.json` (verifies all 22 migrations, RLS flags, permissive policies, `SECURITY DEFINER` `search_path` hygiene, and buckets).
+3. Inspect `tests/infra/.runtime/hosted-reconciliation-summary.json` (and detailed `hosted-reconciliation-report.json`).
 
-### Option B — Supabase Dashboard SQL Editor (No Local DB URI Needed)
+### Option B — Supabase Dashboard SQL Editor (15 Read-Only Result Sets)
 1. Open **Supabase Dashboard -> `cliniqplus-v2-preview` (`vjlbulywfkixfdsibqgc`, `ap-south-1`) -> SQL Editor**.
-2. Copy and run [`scripts/hosted-reconciliation-readonly.sql`](../../scripts/hosted-reconciliation-readonly.sql) (runs inside `REPEATABLE READ READ ONLY; ... ROLLBACK;` with non-crashing existence checks).
-3. Inspect the returned metadata tables:
-   - Migration ledger presence (`has_migration_ledger`, `applied_migration_ledger`).
-   - Presence booleans for `m_10250002` through `m_12170003`.
-   - Security audit tables (`tablesMissingRls`, `realtime.messages` policies, `prosecdef` `search_path`, `storage.buckets`).
-4. **Conditional preservation check:** Only if `has_ai_sources_current = true` in step 3, also run [`scripts/optional-preservation-snapshot.sql`](../../scripts/optional-preservation-snapshot.sql) before any rollout and retain digests privately for post-rollout comparison.
-5. **Vercel Deployment Check:** Sign in via browser to `https://cliniqplus.vercel.app/api/build` (behind Vercel SSO) and verify whether the deployed commit matches `codex/v2-containment` before authorizing deployment/migrations.
-6. **Vercel Environment Variable Check:** Confirm `DEMO_SESSION_SECRET` (`>= 32` chars) and `CRON_SECRET` (`>= 16` chars) are configured for Preview in Vercel Project Settings before enabling scheduled cleanup.
+2. Execute [`scripts/hosted-reconciliation-readonly.sql`](../../scripts/hosted-reconciliation-readonly.sql) (produces 15 structured metadata/grant/policy/seed result sets inside `REPEATABLE READ READ ONLY; ... ROLLBACK;`).
+3. If `has_migration_ledger`, `pg_class`/`pg_proc` definitions, and `public.workspaces` checks match a pre-rollout baseline, run [`scripts/optional-preservation-snapshot.sql`](../../scripts/optional-preservation-snapshot.sql) privately before/after any future owner-authorized migration.
+4. Check `https://cliniqplus.vercel.app/api/build` in an authenticated browser session (behind Vercel SSO) plus Supabase Realtime Settings (*Allow public access* OFF) and Vercel Preview env vars (`DEMO_SESSION_SECRET`, `CRON_SECRET`).
