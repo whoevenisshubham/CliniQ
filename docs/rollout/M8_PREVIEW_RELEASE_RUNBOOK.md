@@ -1,6 +1,8 @@
 # M8 — Hosted Preview Release Runbook (`vjlbulywfkixfdsibqgc`)
 
-**Status:** M8.2 release candidate verified in isolated CI (`codex/v2-containment`). **No migrations, settings, or cron jobs have been applied to hosted preview `vjlbulywfkixfdsibqgc`.**
+**Status:** M8.4 engineering hardening verified (`codex/v2-containment`), **hosted rollout `NO-GO` (`BLOCKED_CREDENTIALS + BLOCKED_VERCEL_SSO`)** until read-only reconciliation is completed by the owner. **No migrations, settings, or cron jobs have been applied to hosted preview `vjlbulywfkixfdsibqgc`.**
+
+See [`docs/rollout/M8_4_HOSTED_RECONCILIATION.md`](M8_4_HOSTED_RECONCILIATION.md) for the full read-only reconciliation procedure and Go/No-Go checklist.
 
 ---
 
@@ -24,7 +26,11 @@
 
 ## 2. Preconditions, Manual Settings & Postflight
 
-1. **Backup:** Take a Supabase dashboard backup / `pg_dump --schema-only` of `vjlbulywfkixfdsibqgc` before applying any migration.
+1. **Read-Only Hosted Reconciliation (Mandatory Pre-Rollout Gate):**
+   - Run `npm run reconcile:preview -- --write-report` (with owner-exported `CLINIQ_PREVIEW_DATABASE_URL`) **or** run `scripts/hosted-reconciliation-readonly.sql` inside Supabase Dashboard -> SQL Editor on `vjlbulywfkixfdsibqgc`.
+   - Classify each forward migration (`1..22`) honestly before touching schema (`NOT_APPLIED` vs `PARTIAL_UNTRACKED` vs `APPLIED_MATCH`).
+   - Note: `https://cliniqplus.vercel.app/api/build` currently redirects (`302`) to Vercel Deployment Protection (`vercel.com/sso-api`); verify deployed commit identity in an authenticated owner browser session before rollout.
+2. **Backup:** Take a Supabase dashboard backup / `pg_dump --schema-only` of `vjlbulywfkixfdsibqgc` before applying any migration.
 2. **Environment Variables (Names Only):**
    - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
    - `APP_ORIGIN`, `NEXT_PUBLIC_APP_URL`, `DEMO_SESSION_SECRET` (`>= 32` chars), `CRON_SECRET` (`>= 16` chars)

@@ -93,6 +93,14 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       const stolenRes = await s2.page.request.get("/api/demo/session");
       expect(stolenRes.status()).toBe(401);
 
+      // Verify Doctor can navigate to patients chart BEFORE reset and see created synthetic patient in DOM
+      await s1.page.getByRole("link", { name: "Patients" }).first().click();
+      await expect(s1.page).toHaveURL(/\/doctor\/patients/);
+      await expect(s1.page.getByText("Total Patients")).toBeVisible({ timeout: 15_000 });
+      await expect(s1.page.getByText(queueName).first()).toBeVisible({ timeout: 15_000 });
+      await s1.page.getByRole("link", { name: "Doctor Dashboard" }).first().click();
+      await expect(s1.page).toHaveURL(/\/doctor$/);
+
       // Reset Sandbox in Context 1 rotates to a fresh workspace
       await s1.page.getByTestId("demo-sandbox-pill").click();
       await s1.page.getByTestId("demo-reset-trigger").click();
@@ -110,14 +118,15 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       expect(resetJson.workspaceId).not.toBe(s1.workspaceId);
       expect(resetJson.workspaceId).not.toBe(s2.workspaceId);
 
-      // Verify Doctor can navigate to patients chart and consultations UI via visible UI
+      // Verify Doctor chart reflects clean post-reset workspace (pre-reset patient absent, controls rendered)
       await expect(s1.page.getByText(/Physician Command Center|Today's Patients/i).first()).toBeVisible();
       await s1.page.getByRole("link", { name: "Patients" }).first().click();
       await expect(s1.page).toHaveURL(/\/doctor\/patients/);
-      await expect(s1.page.locator("main")).toBeVisible();
+      await expect(s1.page.getByText("Total Patients")).toBeVisible({ timeout: 15_000 });
+      await expect(s1.page.getByText(queueName)).toHaveCount(0);
       await s1.page.getByRole("link", { name: "Active Consult" }).first().click();
       await expect(s1.page).toHaveURL(/\/consultations/);
-      await expect(s1.page.locator("main")).toBeVisible();
+      await expect(s1.page.getByText(/No Active Consultation|Live Encounter/i).first()).toBeVisible({ timeout: 15_000 });
       // Process-local SSE is retired (410)
       expect((await s1.page.request.get("/api/queue/stream")).status()).toBe(410);
 
@@ -163,10 +172,15 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       expect(conflictResp.status()).toBe(409);
       await expect(s.page.getByTestId("demo-sandbox-popover")).toContainText(/active/i);
 
-      // Workspace remains unchanged and usable
+      // Workspace remains unchanged and usable, and Active Consultation UI renders real controls
       const checkAfter = await s.page.request.get("/api/demo/session");
       expect(checkAfter.status()).toBe(200);
       expect((await checkAfter.json()).workspaceId).toBe(s.workspaceId);
+
+      await s.page.getByRole("link", { name: "Active Consult" }).first().click();
+      await expect(s.page).toHaveURL(/\/consultations/);
+      await expect(s.page.getByText("Live Encounter")).toBeVisible({ timeout: 15_000 });
+      await expect(s.page.getByRole("button", { name: /Diffs \(/i })).toBeVisible();
     } finally {
       await ctx.close();
     }
@@ -180,6 +194,8 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       await expect(s.page).toHaveURL(/\/patient\/appointments/);
       await expect(s.page.getByRole("heading", { name: "Appointments", exact: true })).toBeVisible();
       await expect(s.page.getByText("Live Waiting Room")).toBeVisible();
+      await expect(s.page.getByText("Upcoming Appointments")).toBeVisible();
+      await expect(s.page.getByRole("button", { name: /Book Appointment/i })).toBeVisible();
 
       await s.page.getByRole("link", { name: /Prescriptions/i }).first().click();
       await expect(s.page).toHaveURL(/\/patient\/prescriptions/);
@@ -253,7 +269,7 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       await adm.page.getByRole("link", { name: "Audit Trail" }).first().click();
       await expect(adm.page).toHaveURL(/\/admin\/audit/);
       await expect(adm.page.getByRole("heading", { name: "Audit Trail" })).toBeVisible();
-      await expect(adm.page.getByText(/tamper-proof log/i)).toBeVisible();
+      await expect(adm.page.getByText(/tamper-evident log/i)).toBeVisible();
 
       // Admin cannot query a foreign workspace via query parameter and leak foreign data
       const baselineAnalytics = await adm.page.request.get("/api/admin/analytics");

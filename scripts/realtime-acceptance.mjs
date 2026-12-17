@@ -60,9 +60,20 @@ export function sanitizeRealtimeError(err) {
   };
 }
 
-const AUTH_DENIAL_RE =
-  /permission|unauthorized|forbidden|not authorized|do not have permissions|insufficient_privilege|42501|\brls\b|policy|access denied|topic denied|channel unauthorized|auth.*denied/i;
-const AUTH_DENIAL_CODES = new Set(["401", "403", "42501", "UNAUTHORIZED", "FORBIDDEN", "ACCESS_DENIED"]);
+// Explicit SDK/Supabase Realtime authorization denial phrases (never match generic "policy", "error", or 5xx/timeouts)
+const EXPLICIT_AUTH_CODES = new Set([
+  "401",
+  "403",
+  "42501",
+  "UNAUTHORIZED",
+  "FORBIDDEN",
+  "ACCESS_DENIED",
+  "INSUFFICIENT_PRIVILEGE",
+]);
+const EXPLICIT_AUTH_PHRASE_RE =
+  /\b(you do not have permissions|insufficient_privilege|access denied|access refused|topic denied|channel unauthorized|unauthorized private|unauthorized rls|private channels only|rls policy denied|rls policy violation|violates row-level security policy|new row violates row-level security|permission denied for|not authorized to subscribe|auth(?:orization)? denied|401 unauthorized|403 forbidden)\b/i;
+const SERVER_OR_INTERNAL_FAULT_RE =
+  /internal server error|unexpected server error|policy evaluation timed out|database timeout|service unavailable|bad gateway|gateway timeout|\b50[0234]\b/i;
 const NETWORK_ERR_RE =
   /econnrefused|econnreset|etimedout|enotfound|ehostunreach|network|websocket|socket|fetch failed|dns|connection closed/i;
 
@@ -109,7 +120,8 @@ export function classifyRealtimeSubscribeResult({ status, err = null, timedOut =
     const combined = [sanitizedError?.message ?? "", sanitizedError?.cause ?? ""].join(" ");
     const code = sanitizedError?.code ? sanitizedError.code.toUpperCase() : "";
 
-    if (NETWORK_ERR_RE.test(combined) && !AUTH_DENIAL_RE.test(combined) && !AUTH_DENIAL_CODES.has(code)) {
+    // Transport / socket / DNS errors never count as authorization denial.
+    if (NETWORK_ERR_RE.test(combined)) {
       return {
         status,
         outcome: "NETWORK_ERROR",
@@ -120,7 +132,19 @@ export function classifyRealtimeSubscribeResult({ status, err = null, timedOut =
       };
     }
 
-    if (AUTH_DENIAL_CODES.has(code) || AUTH_DENIAL_RE.test(combined)) {
+    // Internal/server faults (including policy evaluation timeouts or 5xx) are INCONCLUSIVE, never EXPLICIT_AUTH_DENIED.
+    if (SERVER_OR_INTERNAL_FAULT_RE.test(combined) || /^50\d$/.test(code)) {
+      return {
+        status,
+        outcome: "INCONCLUSIVE",
+        isAuthDenied: false,
+        timedOut: false,
+        durationMs,
+        error: sanitizedError,
+      };
+    }
+
+    if (EXPLICIT_AUTH_CODES.has(code) || EXPLICIT_AUTH_PHRASE_RE.test(combined)) {
       return {
         status,
         outcome: "EXPLICIT_AUTH_DENIED",
@@ -567,73 +591,101 @@ export async function runLiveRealtimeAcceptance(env, deps = {}) {
   } catch (err) {
     testError = err instanceof Error ? err.message : scrubSecrets(String(err));
   } finally {
-    // 1. Remove every tracked Realtime channel and record unresolved removals.
-    for (const entry of tracked.channels) {
+    const runCleanupStep = async (label, op) => {
       try {
-        const res = await entry.client.removeChannel(entry.channel);
-        if (res && typeof res === "object" && "error" in res && res.error) {
-          cleanupErrors.push(`CHANNEL_REMOVE_ERROR(${entry.owner}):${scrubSecrets(String(res.error.message ?? res.error))}`);
-        } else if (res === "error" || res === "timed out") {
-          cleanupErrors.push(`CHANNEL_REMOVE_${res.toUpperCase()}(${entry.owner})`);
-        } else {
-          entry.removed = true;
-        }
+        await op();
       } catch (err) {
-        cleanupErrors.push(`CHANNEL_REMOVE_EXCEPTION(${entry.owner}):${scrubSecrets(String(err))}`);
+        const msg = err instanceof Error ? err.message : String(err ?? "unknown");
+        cleanupErrors.push(`${label}:${scrubSecrets(msg)}`);
       }
+    };
+
+    // 1. Remove every tracked Realtime channel. @supabase/supabase-js removeChannel() resolves strictly to 'ok' | 'timed out' | 'error'.
+    for (const entry of tracked.channels) {
+      await runCleanupStep(`CHANNEL_REMOVE_EXCEPTION(${entry.owner})`, async () => {
+        const res = await entry.client.removeChannel(entry.channel);
+        if (res === "ok") {
+          entry.removed = true;
+        } else if (res === "error" || res === "timed out") {
+          cleanupErrors.push(`CHANNEL_REMOVE_${res.toUpperCase().replace(/\s+/g, "_")}(${entry.owner})`);
+        } else {
+          cleanupErrors.push(`CHANNEL_REMOVE_UNEXPECTED(${entry.owner}):${scrubSecrets(String(res))}`);
+        }
+      });
     }
 
     // 2. Retire and run lifecycle cleanup for every tracked demo session (even partially provisioned ones).
     for (const actor of tracked.actors) {
-      if (!actor.retired) {
-        const { data: rData, error: rErr } = await admin.rpc("retire_demo_session", {
-          p_session_id: actor.sessionId,
-          p_owner_user_id: actor.appUserId,
-          p_token_hash: actor.tokenHash,
-          p_auth_session_id: actor.authSessionId,
-        });
-        if (rErr || !rData?.retired) {
-          cleanupErrors.push(
-            `RETIRE_CLEANUP_FAILED(${actor.label}):${scrubSecrets(rErr?.message ?? rData?.reason ?? "unknown")}`
-          );
-          continue;
+      await runCleanupStep(`SESSION_LIFECYCLE_EXCEPTION(${actor.label})`, async () => {
+        if (!actor.retired) {
+          const { data: rData, error: rErr } = await admin.rpc("retire_demo_session", {
+            p_session_id: actor.sessionId,
+            p_owner_user_id: actor.appUserId,
+            p_token_hash: actor.tokenHash,
+            p_auth_session_id: actor.authSessionId,
+          });
+          if (rErr || !rData?.retired) {
+            cleanupErrors.push(
+              `RETIRE_CLEANUP_FAILED(${actor.label}):${scrubSecrets(rErr?.message ?? rData?.reason ?? "unknown")}`
+            );
+            return;
+          }
+          actor.retired = true;
         }
-        actor.retired = true;
-      }
 
-      const { data: cData, error: cErr } = await admin.rpc("cleanup_demo_session", {
-        p_session_id: actor.sessionId,
-      });
-      if (cErr || !cData?.cleaned) {
-        cleanupErrors.push(
-          `SESSION_CLEANUP_FAILED(${actor.label}):${scrubSecrets(cErr?.message ?? cData?.reason ?? cData?.status ?? "not_cleaned")}`
-        );
-      } else {
-        expectedRetainedRecords.push({
-          type: "demo_session",
-          id: actor.sessionId,
-          workspaceId: actor.workspaceId,
-          status: "cleaned",
-          runId,
+        const { data: cData, error: cErr } = await admin.rpc("cleanup_demo_session", {
+          p_session_id: actor.sessionId,
         });
-      }
+        if (cErr || !cData?.cleaned) {
+          cleanupErrors.push(
+            `SESSION_CLEANUP_FAILED(${actor.label}):${scrubSecrets(cErr?.message ?? cData?.reason ?? cData?.status ?? "not_cleaned")}`
+          );
+        } else {
+          expectedRetainedRecords.push({
+            type: "demo_session",
+            id: actor.sessionId,
+            workspaceId: actor.workspaceId,
+            status: "cleaned",
+            runId,
+          });
+        }
+      });
     }
 
-    // 3. Unlink temporary synthetic users from Auth (FK is ON DELETE RESTRICT) and remove Auth identities.
+    // 3. Unlink temporary synthetic users from Auth (FK is ON DELETE RESTRICT), verify read-back, and remove Auth identities.
     for (const u of tracked.appUsers) {
-      const { error: unlinkErr } = await admin
-        .from("users")
-        .update({ auth_user_id: null, is_active: false })
-        .eq("id", u.appUserId);
-      if (unlinkErr) {
-        cleanupErrors.push(`USER_UNLINK_FAILED(${u.appUserId}):${scrubSecrets(unlinkErr.message ?? unlinkErr.code)}`);
-      }
+      await runCleanupStep(`USER_UNLINK_EXCEPTION(${u.appUserId})`, async () => {
+        const { error: unlinkErr } = await admin
+          .from("users")
+          .update({ auth_user_id: null, is_active: false })
+          .eq("id", u.appUserId);
+        if (unlinkErr) {
+          cleanupErrors.push(`USER_UNLINK_FAILED(${u.appUserId}):${scrubSecrets(unlinkErr.message ?? unlinkErr.code)}`);
+          return;
+        }
+        const { data: readBack, error: readBackErr } = await admin
+          .from("users")
+          .select("id,auth_user_id,is_active")
+          .eq("id", u.appUserId)
+          .single();
+        if (readBackErr) {
+          cleanupErrors.push(
+            `USER_UNLINK_READBACK_FAILED(${u.appUserId}):${scrubSecrets(readBackErr.message ?? readBackErr.code)}`
+          );
+        } else if (!readBack || readBack.auth_user_id !== null || readBack.is_active !== false) {
+          unexpectedResidualRecords.push({ type: "linked_app_user", id: u.appUserId });
+          cleanupErrors.push(`USER_UNLINK_MISMATCH(${u.appUserId})`);
+        }
+      });
     }
+
     for (const authUserId of tracked.authUsers) {
-      const { error: delErr } = await admin.auth.admin.deleteUser(authUserId);
-      if (delErr) {
-        cleanupErrors.push(`AUTH_DELETE_FAILED(${authUserId}):${scrubSecrets(delErr.message ?? "unknown")}`);
-      }
+      await runCleanupStep(`AUTH_DELETE_EXCEPTION(${authUserId})`, async () => {
+        const { error: delErr } = await admin.auth.admin.deleteUser(authUserId);
+        if (delErr) {
+          cleanupErrors.push(`AUTH_DELETE_FAILED(${authUserId}):${scrubSecrets(delErr.message ?? "unknown")}`);
+        }
+      });
     }
 
     // 4. Verify post-cleanup DB & channel invariants independently.
@@ -641,61 +693,85 @@ export async function runLiveRealtimeAcceptance(env, deps = {}) {
     const workspaceIds = tracked.actors.map((a) => a.workspaceId);
 
     if (sessionIds.length > 0) {
-      const { data: activeSess, error: q1 } = await admin
-        .from("demo_sessions")
-        .select("id,status")
-        .in("id", sessionIds)
-        .eq("status", "active");
-      if (q1) cleanupErrors.push(`VERIFY_SESSIONS_FAILED:${scrubSecrets(q1.message)}`);
-      else if ((activeSess ?? []).length > 0) {
-        unexpectedResidualRecords.push(...activeSess.map((r) => ({ type: "active_demo_session", id: r.id })));
-        cleanupErrors.push(`RESIDUAL_ACTIVE_SESSIONS:${activeSess.length}`);
-      }
+      await runCleanupStep("VERIFY_SESSIONS_EXCEPTION", async () => {
+        const { data: activeSess, error: q1 } = await admin
+          .from("demo_sessions")
+          .select("id,status")
+          .in("id", sessionIds)
+          .eq("status", "active");
+        if (q1) cleanupErrors.push(`VERIFY_SESSIONS_FAILED:${scrubSecrets(q1.message)}`);
+        else if ((activeSess ?? []).length > 0) {
+          unexpectedResidualRecords.push(...activeSess.map((r) => ({ type: "active_demo_session", id: r.id })));
+          cleanupErrors.push(`RESIDUAL_ACTIVE_SESSIONS:${activeSess.length}`);
+        }
+      });
 
-      const { data: pendingStorage, error: q4 } = await admin
-        .from("demo_storage_cleanup_queue")
-        .select("id,status")
-        .in("session_id", sessionIds)
-        .in("status", ["pending", "failed"]);
-      if (q4) cleanupErrors.push(`VERIFY_STORAGE_QUEUE_FAILED:${scrubSecrets(q4.message)}`);
-      else if ((pendingStorage ?? []).length > 0) {
-        unexpectedResidualRecords.push(...pendingStorage.map((r) => ({ type: "storage_cleanup_item", id: r.id })));
-        cleanupErrors.push(`UNEXPECTED_STORAGE_QUEUE_ITEMS:${pendingStorage.length}`);
-      }
+      await runCleanupStep("VERIFY_STORAGE_QUEUE_EXCEPTION", async () => {
+        const { data: pendingStorage, error: q4 } = await admin
+          .from("demo_storage_cleanup_queue")
+          .select("id,status")
+          .in("session_id", sessionIds)
+          .in("status", ["pending", "failed"]);
+        if (q4) cleanupErrors.push(`VERIFY_STORAGE_QUEUE_FAILED:${scrubSecrets(q4.message)}`);
+        else if ((pendingStorage ?? []).length > 0) {
+          unexpectedResidualRecords.push(...pendingStorage.map((r) => ({ type: "storage_cleanup_item", id: r.id })));
+          cleanupErrors.push(`UNEXPECTED_STORAGE_QUEUE_ITEMS:${pendingStorage.length}`);
+        }
+      });
     }
 
     if (workspaceIds.length > 0) {
-      const { data: activeMem, error: q2 } = await admin
-        .from("workspace_memberships")
-        .select("workspace_id,user_id")
-        .in("workspace_id", workspaceIds)
-        .eq("status", "active");
-      if (q2) cleanupErrors.push(`VERIFY_MEMBERSHIPS_FAILED:${scrubSecrets(q2.message)}`);
-      else if ((activeMem ?? []).length > 0) {
-        unexpectedResidualRecords.push(...activeMem.map((r) => ({ type: "active_membership", id: r.workspace_id })));
-        cleanupErrors.push(`RESIDUAL_ACTIVE_MEMBERSHIPS:${activeMem.length}`);
-      }
+      await runCleanupStep("VERIFY_MEMBERSHIPS_EXCEPTION", async () => {
+        const { data: activeMem, error: q2 } = await admin
+          .from("workspace_memberships")
+          .select("workspace_id,user_id")
+          .in("workspace_id", workspaceIds)
+          .eq("status", "active");
+        if (q2) cleanupErrors.push(`VERIFY_MEMBERSHIPS_FAILED:${scrubSecrets(q2.message)}`);
+        else if ((activeMem ?? []).length > 0) {
+          unexpectedResidualRecords.push(...activeMem.map((r) => ({ type: "active_membership", id: r.workspace_id })));
+          cleanupErrors.push(`RESIDUAL_ACTIVE_MEMBERSHIPS:${activeMem.length}`);
+        }
+      });
 
-      const { data: activeCare, error: q3 } = await admin
-        .from("care_relationships")
-        .select("id")
-        .in("workspace_id", workspaceIds)
-        .is("revoked_at", null);
-      if (q3) cleanupErrors.push(`VERIFY_CARE_FAILED:${scrubSecrets(q3.message)}`);
-      else if ((activeCare ?? []).length > 0) {
-        unexpectedResidualRecords.push(...activeCare.map((r) => ({ type: "active_care", id: r.id })));
-        cleanupErrors.push(`RESIDUAL_ACTIVE_CARE:${activeCare.length}`);
-      }
+      await runCleanupStep("VERIFY_CARE_EXCEPTION", async () => {
+        const { data: activeCare, error: q3 } = await admin
+          .from("care_relationships")
+          .select("id")
+          .in("workspace_id", workspaceIds)
+          .is("revoked_at", null);
+        if (q3) cleanupErrors.push(`VERIFY_CARE_FAILED:${scrubSecrets(q3.message)}`);
+        else if ((activeCare ?? []).length > 0) {
+          unexpectedResidualRecords.push(...activeCare.map((r) => ({ type: "active_care", id: r.id })));
+          cleanupErrors.push(`RESIDUAL_ACTIVE_CARE:${activeCare.length}`);
+        }
+      });
     }
 
     for (const authUserId of tracked.authUsers) {
-      if (typeof admin.auth.admin.getUserById === "function") {
+      await runCleanupStep(`VERIFY_AUTH_USER_EXCEPTION(${authUserId})`, async () => {
+        if (typeof admin.auth.admin.getUserById !== "function") {
+          cleanupErrors.push(`VERIFY_AUTH_USER_UNAVAILABLE(${authUserId})`);
+          return;
+        }
         const { data: checkUser, error: guErr } = await admin.auth.admin.getUserById(authUserId);
         if (!guErr && checkUser?.user) {
           unexpectedResidualRecords.push({ type: "auth_user", id: authUserId });
           cleanupErrors.push(`RESIDUAL_AUTH_USER:${authUserId}`);
+          return;
         }
-      }
+        if (guErr) {
+          const isExplicitNotFound =
+            guErr.status === 404 ||
+            guErr.code === "user_not_found" ||
+            (typeof guErr.status === "number" && guErr.status === 404);
+          if (!isExplicitNotFound) {
+            cleanupErrors.push(
+              `VERIFY_AUTH_USER_INCONCLUSIVE(${authUserId}):status=${guErr.status ?? "unknown"}:${scrubSecrets(guErr.message ?? guErr.code ?? "unknown")}`
+            );
+          }
+        }
+      });
     }
 
     const unremovedChannels = tracked.channels.filter((c) => !c.removed).length;

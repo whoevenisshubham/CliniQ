@@ -63,7 +63,35 @@ describe("M8.3 Realtime acceptance classifier & strict RPC/cleanup runner", () =
     expect(
       classifyRealtimeSubscribeResult({
         status: "CHANNEL_ERROR",
+        err: new Error("Internal server error during policy check"),
+      })
+    ).toMatchObject({ outcome: "INCONCLUSIVE", isAuthDenied: false });
+
+    expect(
+      classifyRealtimeSubscribeResult({
+        status: "CHANNEL_ERROR",
+        err: new Error("Policy evaluation timed out"),
+      })
+    ).toMatchObject({ outcome: "INCONCLUSIVE", isAuthDenied: false });
+
+    expect(
+      classifyRealtimeSubscribeResult({
+        status: "CHANNEL_ERROR",
+        err: Object.assign(new Error("Unexpected server error"), { code: "500" }),
+      })
+    ).toMatchObject({ outcome: "INCONCLUSIVE", isAuthDenied: false });
+
+    expect(
+      classifyRealtimeSubscribeResult({
+        status: "CHANNEL_ERROR",
         err: new Error("error"),
+      })
+    ).toMatchObject({ outcome: "INCONCLUSIVE", isAuthDenied: false });
+
+    expect(
+      classifyRealtimeSubscribeResult({
+        status: undefined,
+        err: new Error("missing status"),
       })
     ).toMatchObject({ outcome: "INCONCLUSIVE", isAuthDenied: false });
   });
@@ -96,18 +124,23 @@ describe("M8.3 Realtime acceptance classifier & strict RPC/cleanup runner", () =
     residualActiveSessions = [] as Array<{ id: string; status: string }>,
     deliverToActorB = false,
     failActorBProvision = false,
+    leaveUserLinked = false,
+    getUserByIdError = { status: 404, message: "not found" } as Record<string, unknown> | null,
+    throwOnSecondChannelRemove = false,
   } = {}) {
     const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
     const createdAuthIds: string[] = [];
+    const unlinkedAppUsers = new Set<string>();
     const wsIds = [randomUUID(), randomUUID()];
     const sessIds = [randomUUID(), randomUUID()];
     let actorIdx = 0;
+    let channelRemoveCalls = 0;
     const retiredWorkspaces = new Set<string>();
     const activeBroadcastCallbacks: Array<(msg: unknown) => void> = [];
     let crossBroadcastCb: ((msg: unknown) => void) | null = null;
 
     const queryBuilder = (table: string) => {
-      const state: { action?: string; col?: string; val?: unknown; statusFilter?: string } = {};
+      const state: { action?: string; col?: string; val?: unknown; statusFilter?: string; updatePayload?: Record<string, unknown> } = {};
       const chain: Record<string, unknown> = {
         select: () => chain,
         limit: async () => ({ data: [{ id: randomUUID() }], error: null }),
@@ -115,6 +148,9 @@ describe("M8.3 Realtime acceptance classifier & strict RPC/cleanup runner", () =
           state.col = col;
           state.val = val;
           if (col === "status") state.statusFilter = String(val);
+          if (table === "users" && state.action === "update" && col === "id" && !leaveUserLinked) {
+            unlinkedAppUsers.add(String(val));
+          }
           return chain;
         },
         in: (col: string, val: unknown[]) => {
@@ -127,21 +163,25 @@ describe("M8.3 Realtime acceptance classifier & strict RPC/cleanup runner", () =
           if (table === "demo_sessions") {
             return { data: { status: retiredWorkspaces.size > 0 ? "retired" : "active" }, error: null };
           }
+          if (table === "users") {
+            const id = String(state.val ?? "");
+            const isUnlinked = unlinkedAppUsers.has(id);
+            return {
+              data: { id, auth_user_id: isUnlinked ? null : "still-linked", is_active: !isUnlinked },
+              error: null,
+            };
+          }
           return { data: null, error: null };
         },
         insert: () => Promise.resolve({ error: null }),
-        update: () => chain,
+        update: (payload: Record<string, unknown>) => {
+          state.action = "update";
+          state.updatePayload = payload;
+          return chain;
+        },
         then: (resolve: (v: unknown) => void) => {
           if (table === "demo_sessions" && state.statusFilter === "active") {
             return Promise.resolve({ data: residualActiveSessions, error: null }).then(resolve);
-          }
-          if (
-            table === "demo_storage_cleanup_queue" ||
-            table === "workspace_memberships" ||
-            table === "care_relationships" ||
-            table === "users"
-          ) {
-            return Promise.resolve({ data: [], error: null }).then(resolve);
           }
           return Promise.resolve({ data: [], error: null }).then(resolve);
         },
@@ -240,12 +280,18 @@ describe("M8.3 Realtime acceptance classifier & strict RPC/cleanup runner", () =
             if (createdAuthIds.includes(id)) {
               return { data: { user: { id } }, error: null };
             }
-            return { data: { user: null }, error: { status: 404, message: "not found" } };
+            return { data: { user: null }, error: getUserByIdError };
           }),
         },
       },
       channel: (topic: string) => makeChannel(topic, "admin"),
-      removeChannel: vi.fn(async () => removeChannelResult),
+      removeChannel: vi.fn(async () => {
+        channelRemoveCalls += 1;
+        if (throwOnSecondChannelRemove && channelRemoveCalls === 2) {
+          throw new Error("SIMULATED_REMOVE_CHANNEL_THROW");
+        }
+        return removeChannelResult;
+      }),
     };
 
     const makeAnonClient = () => {
@@ -258,7 +304,13 @@ describe("M8.3 Realtime acceptance classifier & strict RPC/cleanup runner", () =
           })),
         },
         channel: (topic: string) => makeChannel(topic, "anon"),
-        removeChannel: vi.fn(async () => removeChannelResult),
+        removeChannel: vi.fn(async () => {
+          channelRemoveCalls += 1;
+          if (throwOnSecondChannelRemove && channelRemoveCalls === 2) {
+            throw new Error("SIMULATED_REMOVE_CHANNEL_THROW");
+          }
+          return removeChannelResult;
+        }),
       };
     };
 
@@ -382,5 +434,53 @@ describe("M8.3 Realtime acceptance classifier & strict RPC/cleanup runner", () =
     expect(res.cleanup.ok).toBe(true);
     expect(partialMock.createdAuthIds).toHaveLength(0);
     expect(res.cleanup.expectedRetainedRecords).toHaveLength(1);
+  });
+
+  it("enforces M8.4 cleanup verification: Auth rate-limit/5xx, user unlink readback, removeChannel contract, and partial throws", async () => {
+    // 1. Throwing inside one cleanup step preserves assertion error and still deletes Auth users & retires sessions
+    const throwMock = buildMockClients({
+      failActorBProvision: false,
+      actorBSubscribeResult: { status: "SUBSCRIBED", err: undefined as unknown as Error },
+      throwOnSecondChannelRemove: true,
+    });
+    const throwRes = await runLiveRealtimeAcceptance(baseEnv, {
+      runId: "throw1",
+      createSupabaseClient: throwMock.createSupabaseClient,
+    });
+    expect(throwRes.assertions.error).toContain("CROSS_WORKSPACE_SUBSCRIBED");
+    expect(throwRes.cleanup.ok).toBe(false);
+    expect(throwRes.cleanup.errors.some((e) => e.includes("SIMULATED_REMOVE_CHANNEL_THROW"))).toBe(true);
+    expect(throwMock.createdAuthIds).toHaveLength(0);
+    expect(throwRes.cleanup.expectedRetainedRecords).toHaveLength(2);
+
+    // 2. Non-404 getUserById failure (e.g. 429 rate limit or 503) fails cleanup verification cleanly
+    const rateMock = buildMockClients({
+      getUserByIdError: { status: 429, message: "rate limit exceeded" },
+    });
+    const rateRes = await runLiveRealtimeAcceptance(baseEnv, {
+      runId: "rate1",
+      createSupabaseClient: rateMock.createSupabaseClient,
+    });
+    expect(rateRes.assertions.ok).toBe(true);
+    expect(rateRes.cleanup.ok).toBe(false);
+    expect(rateRes.cleanup.errors.some((e) => e.startsWith("VERIFY_AUTH_USER_INCONCLUSIVE("))).toBe(true);
+
+    // 3. Unverified user unlink (auth_user_id still populated on readback) fails cleanup
+    const linkedMock = buildMockClients({ leaveUserLinked: true });
+    const linkedRes = await runLiveRealtimeAcceptance(baseEnv, {
+      runId: "linked1",
+      createSupabaseClient: linkedMock.createSupabaseClient,
+    });
+    expect(linkedRes.cleanup.ok).toBe(false);
+    expect(linkedRes.cleanup.errors.some((e) => e.startsWith("USER_UNLINK_MISMATCH("))).toBe(true);
+
+    // 4. Unexpected removeChannel() return value (!== "ok") fails cleanup
+    const badRemoveMock = buildMockClients({ removeChannelResult: "error" });
+    const badRemoveRes = await runLiveRealtimeAcceptance(baseEnv, {
+      runId: "rembad1",
+      createSupabaseClient: badRemoveMock.createSupabaseClient,
+    });
+    expect(badRemoveRes.cleanup.ok).toBe(false);
+    expect(badRemoveRes.cleanup.errors.some((e) => e.startsWith("CHANNEL_REMOVE_ERROR("))).toBe(true);
   });
 });

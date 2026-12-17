@@ -107,9 +107,27 @@ describe("M8.1 Realtime httpSend, Storage acks, CLI target protection & provider
 
     const missing = evaluateProviderPreflight({ NODE_ENV: "production" });
     expect(missing.hasFailure).toBe(true);
+    expect(missing.hasSchedulingBlocker).toBe(true);
     expect(missing.statuses.supabase).toBe("MISSING");
     expect(missing.statuses.demoSessionSecret).toBe("MISSING");
     expect(missing.statuses.cronSecret).toBe("MISSING");
+
+    // Missing CRON_SECRET surfaces as a scheduledCleanup blocker without failing provider connectivity readiness
+    const missingCronOnly = evaluateProviderPreflight({
+      NODE_ENV: "production",
+      NEXT_PUBLIC_SUPABASE_URL: `https://${LIVE_PREVIEW_REF}.supabase.co`,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon-key",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role",
+      DEMO_SESSION_SECRET: "d".repeat(32),
+      APP_ORIGIN: LIVE_PREVIEW_ORIGIN,
+      DEEPGRAM_API_KEY: "dg-secret-key",
+      GROQ_API_KEY: "gsk_secret123456",
+    });
+    expect(missingCronOnly.hasFailure).toBe(false);
+    expect(missingCronOnly.hasSchedulingBlocker).toBe(true);
+    expect(missingCronOnly.categories.providerConnectivity.ready).toBe(true);
+    expect(missingCronOnly.categories.scheduledCleanup.ready).toBe(false);
+    expect(missingCronOnly.categories.scheduledCleanup.blocker).toBe("CRON_SECRET_MISSING");
   });
 
   it("enforces M8.2 crash/timeout safety in drainDemoStorageCleanupQueue without dropping remaining items", async () => {

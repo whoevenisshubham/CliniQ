@@ -104,7 +104,7 @@ export function AdminAuditClient({ user }: AdminAuditClientProps) {
                 <div>
                     <h1 className="text-xl font-bold text-[var(--foreground)]">Audit Trail</h1>
                     <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-                        Immutable, tamper-proof log of all system events
+                        Immutable, tamper-evident log of all system events
                     </p>
                 </div>
                 <div className="flex items-center gap-2">

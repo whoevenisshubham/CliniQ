@@ -113,8 +113,61 @@ export function evaluateProviderPreflight(env, rootDir = process.cwd()) {
       : "MISSING",
   };
 
-  const hasFailure = Object.values(statuses).some((s) => s === "MISSING" || s === "INVALID");
-  return { statuses, hasFailure, origin, models: { speechModel, textModel, ocrModel } };
+  const categories = {
+    providerConnectivity: {
+      ready: ![statuses.deepgram, statuses.groqText, statuses.groqOcr].some(
+        (s) => s === "MISSING" || s === "INVALID"
+      ),
+      statuses: {
+        deepgram: statuses.deepgram,
+        groqText: statuses.groqText,
+        groqOcr: statuses.groqOcr,
+      },
+    },
+    targetAndOrigin: {
+      ready: statuses.supabase === "CONFIGURED" && statuses.appOrigin === "CONFIGURED",
+      statuses: {
+        supabase: statuses.supabase,
+        appOrigin: statuses.appOrigin,
+      },
+    },
+    demoSession: {
+      ready: statuses.demoSessionSecret === "CONFIGURED",
+      statuses: { demoSessionSecret: statuses.demoSessionSecret },
+    },
+    scheduledCleanup: {
+      ready: statuses.cronSecret === "CONFIGURED",
+      blocker: statuses.cronSecret === "CONFIGURED" ? null : "CRON_SECRET_MISSING",
+      statuses: { cronSecret: statuses.cronSecret },
+    },
+    googleOAuth: {
+      ready: statuses.googleOAuth === "CONFIGURED" || statuses.googleOAuth === "DISABLED",
+      status: statuses.googleOAuth,
+    },
+    syntheticFixtures: {
+      ready: statuses.syntheticFixtures === "CONFIGURED",
+      status: statuses.syntheticFixtures,
+    },
+  };
+
+  // Decouple scheduled-cleanup (CRON_SECRET) from provider connectivity readiness so missing CRON_SECRET
+  // surfaces clearly as a scheduling blocker without marking provider credentials failed.
+  const hasFailure =
+    !categories.providerConnectivity.ready ||
+    !categories.targetAndOrigin.ready ||
+    !categories.demoSession.ready ||
+    !categories.googleOAuth.ready ||
+    !categories.syntheticFixtures.ready;
+  const hasSchedulingBlocker = !categories.scheduledCleanup.ready;
+
+  return {
+    statuses,
+    categories,
+    hasFailure,
+    hasSchedulingBlocker,
+    origin,
+    models: { speechModel, textModel, ocrModel },
+  };
 }
 
 export function validateLiveProviderFlags(env, preflight) {
@@ -346,6 +399,8 @@ async function main() {
           externalProviderCalls: 0,
           targetPreviewRef: extractSupabaseProjectRef(process.env.NEXT_PUBLIC_SUPABASE_URL),
           statuses: preflight.statuses,
+          categories: preflight.categories,
+          hasSchedulingBlocker: preflight.hasSchedulingBlocker,
           capabilities: {
             deepgram_api_credentials: "NOT_RUN",
             groq_text_completion: "NOT_RUN",
@@ -373,8 +428,10 @@ async function main() {
           targetPreviewRef: extractSupabaseProjectRef(process.env.NEXT_PUBLIC_SUPABASE_URL),
           note: "Configuration preflight only (0 external requests); does not prove live provider connectivity or end-to-end clinical quality.",
           statuses: preflight.statuses,
+          categories: preflight.categories,
           models: preflight.models,
           hasFailure: preflight.hasFailure,
+          hasSchedulingBlocker: preflight.hasSchedulingBlocker,
         },
         null,
         2
