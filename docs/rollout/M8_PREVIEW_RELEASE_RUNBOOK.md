@@ -38,10 +38,10 @@
    - Run `scripts/optional-rollout-postflight.sql` (read-only) and inspect `realtime.messages` policies for any unexpected permissive `USING (true)`/`WITH CHECK (true)` rules.
 5. **Preflight, Smoke & Gated Live Acceptance Commands:**
    - `npm run provider:acceptance -- --dry-run` (configuration preflight; `0` external calls)
-   - `npm run provider:acceptance -- --checklist` (operator status checklist; live items reported as `NOT_RUN`)
+   - `npm run provider:acceptance -- --checklist` (operator status checklist; live & E2E capabilities reported as `NOT_RUN`)
    - `npm run preview:smoke` (verifies `/api/build` on allowlisted preview origin)
-   - `ENABLE_REMOTE_REALTIME_ACCEPTANCE=true CONFIRM_REMOTE_SYNTHETIC_MUTATION=true npm run realtime:acceptance -- --live` (allowlisted to `vjlbulywfkixfdsibqgc`; verifies remote private Broadcast & cross-session denial)
-   - `ENABLE_LIVE_PROVIDER_ACCEPTANCE=true CONFIRM_LIVE_PROVIDER_SPEND=true npm run provider:acceptance -- --live` (bounded synthetic probes + interactive Google OAuth checklist)
+   - `ENABLE_REMOTE_REALTIME_ACCEPTANCE=true CONFIRM_REMOTE_SYNTHETIC_MUTATION=true npm run realtime:acceptance -- --live` (requires `vjlbulywfkixfdsibqgc`; verifies Broadcast delivery, explicit denial on cross-session/retired/public channels, and verified synthetic actor cleanup)
+   - `ENABLE_LIVE_PROVIDER_ACCEPTANCE=true CONFIRM_LIVE_PROVIDER_SPEND=true npm run provider:acceptance -- --live` (requires `APP_ORIGIN=https://cliniqplus.vercel.app` and `vjlbulywfkixfdsibqgc`; runs bounded connectivity/metadata probes only — E2E STT/extraction/OCR and interactive Google OAuth remain separate manual checks)
 6. **Scheduled Cleanup (Disabled in `vercel.json` until Authorized):**
    - **Vercel Cron Jobs:** invokes `GET /api/internal/demo-cleanup` with `Authorization: Bearer $CRON_SECRET`.
    - **External Scheduler (GitHub Actions / cron-job / curl):** invokes `POST /api/internal/demo-cleanup` (or `GET`) with `Authorization: Bearer $CRON_SECRET`.

@@ -349,13 +349,36 @@ export async function resetIsolatedDemoSession(params: {
   };
 }
 
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+function isStorageObjectAbsent(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { status?: unknown; statusCode?: unknown; message?: unknown; error?: unknown };
+  const status = Number(e.statusCode ?? e.status ?? NaN);
+  if (status === 404) return true;
+  const text = `${String(e.message ?? "")} ${String(e.error ?? "")}`.toLowerCase();
+  return /not[ _-]?found|no[ _-]?such[ _-]?key|404/.test(text);
+}
+
+type TimedStorageOutcome =
+  | { kind: "resolved"; error: unknown }
+  | { kind: "rejected"; error: unknown }
+  | { kind: "timeout" };
+
+async function awaitStorageRemoveBounded(
+  removePromise: Promise<{ data?: unknown; error: unknown }>,
+  timeoutMs: number
+): Promise<TimedStorageOutcome> {
+  // Attach catch so an uncancelled in-flight HTTP promise never causes an unhandled rejection after timeout.
+  const settledPromise: Promise<TimedStorageOutcome> = removePromise.then(
+    (res) => ({ kind: "resolved", error: res?.error ?? null }),
+    (err) => ({ kind: "rejected", error: err })
+  );
+
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(label)), timeoutMs);
+      settledPromise,
+      new Promise<TimedStorageOutcome>((resolve) => {
+        timer = setTimeout(() => resolve({ kind: "timeout" }), timeoutMs);
       }),
     ]);
   } finally {
@@ -416,24 +439,34 @@ export async function drainDemoStorageCleanupQueue(
       return;
     }
 
+    let removeCall: Promise<{ data?: unknown; error: unknown }>;
     try {
-      const { error } = await withTimeout(
-        admin.storage.from(row.bucket_id).remove([row.object_key]),
-        storageTimeoutMs,
-        "STORAGE_REMOVE_TIMEOUT"
-      );
-      if (error) {
-        await acknowledge("failed", "STORAGE_REMOVE_ERROR");
-      } else {
-        await acknowledge("deleted", null);
-      }
-    } catch (err) {
-      const code =
-        err instanceof Error && err.message === "STORAGE_REMOVE_TIMEOUT"
-          ? "STORAGE_REMOVE_TIMEOUT"
-          : "STORAGE_REMOVE_EXCEPTION";
-      await acknowledge("failed", code);
+      removeCall = admin.storage.from(row.bucket_id).remove([row.object_key]);
+    } catch {
+      await acknowledge("failed", "STORAGE_REMOVE_EXCEPTION");
+      return;
     }
+
+    const result = await awaitStorageRemoveBounded(removeCall, storageTimeoutMs);
+
+    if (result.kind === "timeout") {
+      // Client-side timeout does NOT cancel the remote request and proves neither deletion nor failure.
+      // Leave the row leased ('pending') without calling complete_demo_storage_cleanup; a post-lease reclaim handles idempotent retry safely.
+      ambiguous += 1;
+      return;
+    }
+
+    if (result.kind === "rejected") {
+      await acknowledge("failed", "STORAGE_REMOVE_EXCEPTION");
+      return;
+    }
+
+    if (!result.error || isStorageObjectAbsent(result.error)) {
+      await acknowledge("deleted", null);
+      return;
+    }
+
+    await acknowledge("failed", "STORAGE_REMOVE_ERROR");
   };
 
   // Bounded concurrency (2) keeps cleanup fast without overwhelming Storage or risking lease expiry.

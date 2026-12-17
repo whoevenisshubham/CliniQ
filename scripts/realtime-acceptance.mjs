@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 
 export const ALLOWED_PREVIEW_REF = "vjlbulywfkixfdsibqgc";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function loadEnvLocal() {
   const envPath = path.join(process.cwd(), ".env.local");
@@ -20,8 +21,167 @@ function loadEnvLocal() {
 }
 
 export function extractSupabaseRef(url) {
-  const m = String(url ?? "").match(/^https:\/\/([a-z0-9-]+)\.supabase\.co$/i);
+  const m = String(url ?? "").match(/^https:\/\/([a-z0-9-]+)\.supabase\.co\/?$/i);
   return m ? m[1] : null;
+}
+
+export function scrubSecrets(value) {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.?[A-Za-z0-9_-]*/g, "[REDACTED_JWT]")
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
+    .replace(/sb_(?:secret|publishable)_[A-Za-z0-9_-]+/gi, "[REDACTED_KEY]")
+    .slice(0, 400);
+}
+
+export function sanitizeRealtimeError(err) {
+  if (!err) return null;
+  if (typeof err === "string") {
+    return { name: "Error", message: scrubSecrets(err), code: null, cause: null };
+  }
+  const obj = err;
+  const code =
+    typeof obj.code === "string" || typeof obj.code === "number"
+      ? String(obj.code)
+      : typeof obj.status === "number"
+        ? String(obj.status)
+        : null;
+  const cause =
+    obj.cause && typeof obj.cause === "object"
+      ? scrubSecrets(String(obj.cause.message ?? obj.cause.code ?? ""))
+      : typeof obj.cause === "string"
+        ? scrubSecrets(obj.cause)
+        : null;
+  return {
+    name: typeof obj.name === "string" ? obj.name : "Error",
+    message: scrubSecrets(typeof obj.message === "string" ? obj.message : String(err)),
+    code,
+    cause: cause || null,
+  };
+}
+
+const AUTH_DENIAL_RE =
+  /permission|unauthorized|forbidden|not authorized|do not have permissions|insufficient_privilege|42501|\brls\b|policy|access denied|topic denied|channel unauthorized|auth.*denied/i;
+const AUTH_DENIAL_CODES = new Set(["401", "403", "42501", "UNAUTHORIZED", "FORBIDDEN", "ACCESS_DENIED"]);
+const NETWORK_ERR_RE =
+  /econnrefused|econnreset|etimedout|enotfound|ehostunreach|network|websocket|socket|fetch failed|dns|connection closed/i;
+
+/**
+ * @param {{ status?: string; err?: unknown; timedOut?: boolean; durationMs?: number }} input
+ */
+export function classifyRealtimeSubscribeResult({ status, err = null, timedOut = false, durationMs = 0 }) {
+  const sanitizedError = sanitizeRealtimeError(err);
+
+  if (!timedOut && status === "SUBSCRIBED") {
+    return {
+      status,
+      outcome: "SUBSCRIBED",
+      isAuthDenied: false,
+      timedOut: false,
+      durationMs,
+      error: sanitizedError,
+    };
+  }
+
+  if (timedOut || status === "TIMED_OUT") {
+    return {
+      status: status ?? "TIMED_OUT",
+      outcome: "TIMED_OUT",
+      isAuthDenied: false,
+      timedOut: true,
+      durationMs,
+      error: sanitizedError,
+    };
+  }
+
+  if (status === "CLOSED") {
+    return {
+      status,
+      outcome: "CLOSED",
+      isAuthDenied: false,
+      timedOut: false,
+      durationMs,
+      error: sanitizedError,
+    };
+  }
+
+  if (status === "CHANNEL_ERROR") {
+    const combined = [sanitizedError?.message ?? "", sanitizedError?.cause ?? ""].join(" ");
+    const code = sanitizedError?.code ? sanitizedError.code.toUpperCase() : "";
+
+    if (NETWORK_ERR_RE.test(combined) && !AUTH_DENIAL_RE.test(combined) && !AUTH_DENIAL_CODES.has(code)) {
+      return {
+        status,
+        outcome: "NETWORK_ERROR",
+        isAuthDenied: false,
+        timedOut: false,
+        durationMs,
+        error: sanitizedError,
+      };
+    }
+
+    if (AUTH_DENIAL_CODES.has(code) || AUTH_DENIAL_RE.test(combined)) {
+      return {
+        status,
+        outcome: "EXPLICIT_AUTH_DENIED",
+        isAuthDenied: true,
+        timedOut: false,
+        durationMs,
+        error: sanitizedError,
+      };
+    }
+
+    // Generic CHANNEL_ERROR without positive authorization evidence is NEVER proof of security denial.
+    return {
+      status,
+      outcome: "INCONCLUSIVE",
+      isAuthDenied: false,
+      timedOut: false,
+      durationMs,
+      error: sanitizedError,
+    };
+  }
+
+  return {
+    status: status ?? "UNKNOWN",
+    outcome: "INCONCLUSIVE",
+    isAuthDenied: false,
+    timedOut: false,
+    durationMs,
+    error: sanitizedError,
+  };
+}
+
+export function subscribeWithResult(channel, timeoutMs = 8000) {
+  const startedAt = Date.now();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (payload) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(classifyRealtimeSubscribeResult({ ...payload, durationMs: Date.now() - startedAt }));
+    };
+
+    const timer = setTimeout(() => {
+      finish({ status: "TIMED_OUT", err: new Error(`Subscribe deadline exceeded (${timeoutMs}ms)`), timedOut: true });
+    }, timeoutMs);
+
+    try {
+      channel.subscribe((status, err) => {
+        if (
+          status === "SUBSCRIBED" ||
+          status === "CHANNEL_ERROR" ||
+          status === "TIMED_OUT" ||
+          status === "CLOSED"
+        ) {
+          finish({ status, err: err ?? null, timedOut: status === "TIMED_OUT" });
+        }
+      });
+    } catch (err) {
+      finish({ status: "CHANNEL_ERROR", err, timedOut: false });
+    }
+  });
 }
 
 export function validateRealtimeAcceptanceConfig(env, isLive) {
@@ -60,7 +220,7 @@ export function validateRealtimeAcceptanceConfig(env, isLive) {
       ok: false,
       code: "MISSING_MUTATION_CONFIRMATION",
       message:
-        "Refusing --live Realtime acceptance without CONFIRM_REMOTE_SYNTHETIC_MUTATION=true (temporary synthetic sessions/users are created and deleted).",
+        "Refusing --live Realtime acceptance without CONFIRM_REMOTE_SYNTHETIC_MUTATION=true (temporary synthetic sessions/users are created and retired cleanly).",
     };
   }
   if (!matchesAllowlist) {
@@ -82,206 +242,490 @@ export function validateRealtimeAcceptanceConfig(env, isLive) {
   return { ok: true, mode: "live", ref };
 }
 
-function subscribeWithTimeout(channel, timeoutMs = 8000) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`SUBSCRIBE_TIMEOUT_${timeoutMs}MS`)), timeoutMs);
-    channel.subscribe((status) => {
-      if (status === "SUBSCRIBED") {
-        clearTimeout(timer);
-        resolve("SUBSCRIBED");
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-        clearTimeout(timer);
-        resolve(status);
-      }
-    });
-  });
+function hashDemoToken(rawToken, demoSecret) {
+  return createHmac("sha256", demoSecret).update(rawToken).digest("hex");
 }
 
-async function runLiveRealtimeAcceptance(env) {
+function decodeAuthSessionId(accessToken) {
+  if (typeof accessToken !== "string") return null;
+  const parts = accessToken.split(".");
+  if (parts.length < 2) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    return typeof claims.session_id === "string" && claims.session_id.length > 0
+      ? claims.session_id
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function runLiveRealtimeAcceptance(env, deps = {}) {
   const url = env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
-  const demoSecret = env.DEMO_SESSION_SECRET.trim();
+  const demoSecret = (env.DEMO_SESSION_SECRET ?? "").trim();
+  const skipPublicProbe = Boolean(deps.skipPublicProbe);
 
-  const admin = createClient(url, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const clientFactory =
+    deps.createSupabaseClient ??
+    ((k, opts) => createClient(url, k, opts ?? { auth: { persistSession: false, autoRefreshToken: false } }));
 
-  // 1. Check required M8/M8.2 schema objects BEFORE creating any temporary actors/sessions
+  const admin = clientFactory(serviceKey);
+  const runId = deps.runId ?? randomUUID().slice(0, 8);
+
+  const tracked = {
+    channels: [],
+    actors: [],
+    appUsers: [],
+    authUsers: [],
+  };
+
+  const stepResults = {
+    rpcContract: { status: "NOT_RUN" },
+    authorizedSubscription: { status: "NOT_RUN" },
+    authorizedMessageReceipt: { status: "NOT_RUN" },
+    crossWorkspaceDenial: { status: "NOT_RUN" },
+    retiredSessionDenial: { status: "NOT_RUN" },
+    publicChannelProbe: { status: skipPublicProbe ? "SKIPPED" : "NOT_RUN" },
+  };
+
+  const assertionFailures = [];
+  let assertionsPassed = 0;
+
+  // Verify required schema before provisioning any synthetic actors.
   const { error: schemaAuditErr } = await admin
     .from("demo_cleanup_operator_audit")
     .select("id")
     .limit(1);
   if (schemaAuditErr) {
     throw new Error(
-      `BLOCKED_SCHEMA_NOT_APPLIED: demo_cleanup_operator_audit unavailable (${schemaAuditErr.code ?? "error"}). Apply forward migrations first.`
+      `BLOCKED_SCHEMA_NOT_APPLIED: demo_cleanup_operator_audit unavailable (${schemaAuditErr.code ?? "error"}).`
     );
   }
 
-  const runSuffix = randomUUID().slice(0, 8);
-  const userIds = [];
-  const sessionIds = [];
-  const workspaceIds = [];
-  const clientsToRemove = [];
+  let testError = null;
+  const cleanupErrors = [];
+  const expectedRetainedRecords = [];
+  const unexpectedResidualRecords = [];
 
   try {
-    const password = `SynRt!${randomBytes(12).toString("hex")}`;
-    const actors = [];
-
     for (const label of ["a", "b"]) {
-      const email = `realtime-acc-${runSuffix}-${label}@cliniq.invalid`;
+      const email = `realtime-acc-${runId}-${label}@cliniq.invalid`;
+      let ephemeralPassword = `SynRt!${randomBytes(16).toString("hex")}`;
+
       const { data: createdAuth, error: authErr } = await admin.auth.admin.createUser({
         email,
-        password,
+        password: ephemeralPassword,
         email_confirm: true,
       });
-      if (authErr || !createdAuth?.user) {
-        throw new Error(`AUTH_CREATE_FAILED: ${authErr?.message ?? "unknown"}`);
+      if (authErr || !createdAuth?.user?.id) {
+        throw new Error(`AUTH_CREATE_FAILED: ${scrubSecrets(authErr?.message ?? "unknown")}`);
       }
-      userIds.push(createdAuth.user.id);
+      const authUserId = createdAuth.user.id;
+      tracked.authUsers.push(authUserId);
 
-      const appId = randomUUID();
+      const appUserId = randomUUID();
       const { error: userErr } = await admin.from("users").insert({
-        id: appId,
-        auth_user_id: createdAuth.user.id,
+        id: appUserId,
+        auth_user_id: authUserId,
         email,
         name: `Synthetic Realtime ${label.toUpperCase()}`,
         role: "doctor",
         is_demo: true,
         is_active: true,
       });
-      if (userErr) throw new Error(`APP_USER_INSERT_FAILED: ${userErr.code}`);
+      if (userErr) {
+        throw new Error(`APP_USER_INSERT_FAILED: ${userErr.code ?? userErr.message}`);
+      }
+      tracked.appUsers.push({ appUserId, authUserId });
 
-      const anonClient = createClient(url, anonKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
-      const { data: signInData, error: signInErr } = await anonClient.auth.signInWithPassword({
+      const actorClient = clientFactory(anonKey);
+      const { data: signInData, error: signInErr } = await actorClient.auth.signInWithPassword({
         email,
-        password,
+        password: ephemeralPassword,
       });
-      if (signInErr || !signInData.session) {
-        throw new Error(`AUTH_SIGNIN_FAILED: ${signInErr?.message ?? "missing session"}`);
+      ephemeralPassword = "";
+      if (signInErr || !signInData?.session?.access_token) {
+        throw new Error(`AUTH_SIGNIN_FAILED: ${scrubSecrets(signInErr?.message ?? "missing session")}`);
       }
 
-      const tokenParts = signInData.session.access_token.split(".");
-      const claims = JSON.parse(Buffer.from(tokenParts[1], "base64url").toString("utf8"));
-      const authSessionId = claims.session_id;
-      if (!authSessionId) throw new Error("JWT_MISSING_SESSION_ID");
+      const authSessionId = decodeAuthSessionId(signInData.session.access_token);
+      if (!authSessionId) {
+        throw new Error("JWT_MISSING_SESSION_ID");
+      }
 
-      const rawToken = randomBytes(24).toString("hex");
-      const tokenHash = createHmac("sha256", demoSecret).update(rawToken).digest("hex");
+      let rawToken = randomBytes(24).toString("hex");
+      const tokenHash = hashDemoToken(rawToken, demoSecret);
+      rawToken = "";
+
       const { data: provData, error: provErr } = await admin.rpc("provision_demo_session", {
-        p_app_user_id: appId,
+        p_owner_user_id: appUserId,
+        p_owner_auth_user_id: authUserId,
         p_role: "doctor",
-        p_token_hash: tokenHash,
-        p_auth_session_id: authSessionId,
+        p_session_token_hash: tokenHash,
         p_ttl_minutes: 15,
         p_idle_minutes: 15,
+        p_auth_session_id: authSessionId,
       });
-      if (provErr || !provData?.workspaceId || !provData?.sessionId) {
-        throw new Error(`PROVISION_FAILED: ${provErr?.message ?? provData?.reason ?? "unknown"}`);
+
+      if (
+        provErr ||
+        !provData ||
+        typeof provData !== "object" ||
+        !UUID_RE.test(String(provData.sessionId ?? "")) ||
+        !UUID_RE.test(String(provData.workspaceId ?? ""))
+      ) {
+        throw new Error(
+          `PROVISION_FAILED: ${scrubSecrets(provErr?.message ?? provData?.reason ?? "invalid response")}`
+        );
       }
-      sessionIds.push(provData.sessionId);
-      workspaceIds.push(provData.workspaceId);
-      actors.push({
+
+      tracked.actors.push({
         label,
-        appId,
-        authUserId: createdAuth.user.id,
-        client: anonClient,
-        sessionId: provData.sessionId,
+        appUserId,
+        authUserId,
         workspaceId: provData.workspaceId,
+        sessionId: provData.sessionId,
+        authSessionId,
+        tokenHash,
+        role: "doctor",
+        retired: false,
+        client: actorClient,
       });
     }
 
-    const [actorA, actorB] = actors;
+    stepResults.rpcContract = { status: "PASS", provisionedActors: 2 };
+    assertionsPassed += 1;
+
+    const [actorA, actorB] = tracked.actors;
     const topicA = `clinic-queue:${actorA.workspaceId}`;
+
+    // Register BOTH authorized and cross-workspace listeners BEFORE subscribing or publishing.
     let receivedByA = 0;
     let receivedByB = 0;
+    let resolveEventA;
+    let rejectEventA;
+    const eventReceivedPromise = new Promise((resolve, reject) => {
+      resolveEventA = resolve;
+      rejectEventA = reject;
+    });
 
     const chA = actorA.client
       .channel(topicA, { config: { private: true } })
-      .on("broadcast", { event: "clinic_event" }, () => {
-        receivedByA += 1;
+      .on("broadcast", { event: "clinic_event" }, (msg) => {
+        const p = msg?.payload ?? {};
+        if (p.runId === runId && p.workspaceId === actorA.workspaceId) {
+          receivedByA += 1;
+          resolveEventA({ receivedAt: new Date().toISOString() });
+        }
       });
-    clientsToRemove.push([actorA.client, chA]);
+    tracked.channels.push({ owner: "actorA", client: actorA.client, channel: chA, removed: false });
 
-    const subStatusA = await subscribeWithTimeout(chA);
-    if (subStatusA !== "SUBSCRIBED") {
-      throw new Error(`SAME_WORKSPACE_SUBSCRIBE_FAILED: ${subStatusA}`);
+    const subA = await subscribeWithResult(chA, 8000);
+    stepResults.authorizedSubscription = subA;
+    if (subA.outcome !== "SUBSCRIBED") {
+      assertionFailures.push(`AUTHORIZED_SUBSCRIBE_FAILED:${subA.outcome}`);
+      throw new Error(`AUTHORIZED_SUBSCRIBE_FAILED: ${subA.outcome}`);
     }
+    assertionsPassed += 1;
 
-    // Cross-workspace subscriber MUST NOT receive actorA's private topic
+    // Cross-workspace negative check: Actor B MUST receive EXPLICIT_AUTH_DENIED, never timeout/generic error/SUBSCRIBED.
     const chCross = actorB.client
       .channel(topicA, { config: { private: true } })
       .on("broadcast", { event: "clinic_event" }, () => {
         receivedByB += 1;
       });
-    clientsToRemove.push([actorB.client, chCross]);
-    const crossStatus = await subscribeWithTimeout(chCross, 5000).catch(() => "BLOCKED");
+    tracked.channels.push({ owner: "actorB-cross", client: actorB.client, channel: chCross, removed: false });
 
+    const subCross = await subscribeWithResult(chCross, 8000);
+    if (subCross.outcome === "SUBSCRIBED") {
+      stepResults.crossWorkspaceDenial = { ...subCross, rawStatus: subCross.status, status: "FAIL", reason: "CROSS_WORKSPACE_SUBSCRIBED" };
+      assertionFailures.push("CROSS_WORKSPACE_SUBSCRIBED");
+      throw new Error("CROSS_WORKSPACE_SUBSCRIBED: foreign actor subscribed to private workspace topic");
+    }
+    if (!subCross.isAuthDenied) {
+      stepResults.crossWorkspaceDenial = { ...subCross, rawStatus: subCross.status, status: "INCONCLUSIVE" };
+      assertionFailures.push(`CROSS_WORKSPACE_DENIAL_INCONCLUSIVE:${subCross.outcome}`);
+      throw new Error(`CROSS_WORKSPACE_DENIAL_INCONCLUSIVE: ${subCross.outcome}`);
+    }
+    stepResults.crossWorkspaceDenial = { ...subCross, rawStatus: subCross.status, status: "PASS" };
+    assertionsPassed += 1;
+
+    // Publish event via server-side httpSend and wait via explicit event promise with bounded timeout.
     const pubChannel = admin.channel(topicA, { config: { private: true } });
+    tracked.channels.push({ owner: "admin-pub", client: admin, channel: pubChannel, removed: false });
+
     const sendRes = await pubChannel.httpSend("clinic_event", {
       type: "queue.updated",
+      runId,
       workspaceId: actorA.workspaceId,
       emittedAt: new Date().toISOString(),
     });
-    await admin.removeChannel(pubChannel);
     if (!sendRes?.success) {
-      throw new Error(`HTTP_SEND_FAILED: ${JSON.stringify(sendRes)}`);
+      throw new Error(`HTTP_SEND_FAILED: ${scrubSecrets(JSON.stringify(sendRes ?? {}))}`);
     }
 
-    await new Promise((r) => setTimeout(r, 1000));
+    const receiptTimer = setTimeout(() => {
+      rejectEventA(new Error("BROADCAST_RECEIPT_TIMEOUT_5000MS"));
+    }, 5000);
+    try {
+      await eventReceivedPromise;
+    } finally {
+      clearTimeout(receiptTimer);
+    }
+
+    // Bounded observation window ensuring Actor B never receives cross-workspace broadcast.
+    await new Promise((r) => setTimeout(r, 1200));
     if (receivedByA < 1) {
-      throw new Error("BROADCAST_NOT_RECEIVED_BY_AUTHORIZED_CLIENT");
+      assertionFailures.push("BROADCAST_NOT_RECEIVED_BY_AUTHORIZED_ACTOR");
+      throw new Error("BROADCAST_NOT_RECEIVED_BY_AUTHORIZED_ACTOR");
     }
     if (receivedByB > 0) {
+      assertionFailures.push("CROSS_WORKSPACE_BROADCAST_LEAKED");
       throw new Error("CROSS_WORKSPACE_BROADCAST_LEAKED");
     }
-
-    // Retire actorA session and assert new subscribe is denied
-    await admin.rpc("retire_demo_session", { p_session_id: actorA.sessionId });
-    const retiredClient = createClient(url, anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data: sData } = await actorA.client.auth.getSession();
-    if (sData.session) {
-      await retiredClient.auth.setSession(sData.session);
-    }
-    const chRetired = retiredClient.channel(topicA, { config: { private: true } });
-    clientsToRemove.push([retiredClient, chRetired]);
-    const retiredStatus = await subscribeWithTimeout(chRetired, 5000).catch(() => "DENIED");
-    if (retiredStatus === "SUBSCRIBED") {
-      throw new Error("RETIRED_SESSION_SUBSCRIBE_ALLOWED");
-    }
-
-    return {
-      mode: "live-verified",
-      targetRef: ALLOWED_PREVIEW_REF,
-      sameWorkspaceSubscribed: true,
-      sameWorkspaceReceived: receivedByA,
-      crossWorkspaceStatus: crossStatus,
-      crossWorkspaceReceived: receivedByB,
-      retiredSessionStatus: retiredStatus,
+    stepResults.authorizedMessageReceipt = {
+      status: "PASS",
+      receivedByA,
+      receivedByB,
     };
+    assertionsPassed += 1;
+
+    // Retire Actor A strictly using full M7.2 RPC contract and verify DB state BEFORE testing subscription denial.
+    const { data: retireData, error: retireErr } = await admin.rpc("retire_demo_session", {
+      p_session_id: actorA.sessionId,
+      p_owner_user_id: actorA.appUserId,
+      p_token_hash: actorA.tokenHash,
+      p_auth_session_id: actorA.authSessionId,
+    });
+    if (retireErr || !retireData || typeof retireData !== "object" || retireData.retired !== true) {
+      const reason = retireErr?.message ?? retireData?.reason ?? "UNKNOWN_RETIRE_FAILURE";
+      stepResults.retiredSessionDenial = { status: "FAIL", reason: scrubSecrets(String(reason)) };
+      assertionFailures.push(`RETIRE_SESSION_FAILED:${scrubSecrets(String(reason))}`);
+      throw new Error(`RETIRE_SESSION_FAILED: ${scrubSecrets(String(reason))}`);
+    }
+    actorA.retired = true;
+
+    const [{ data: sessRow, error: sessCheckErr }, { data: memRows, error: memCheckErr }, { data: careRows, error: careCheckErr }] =
+      await Promise.all([
+        admin.from("demo_sessions").select("status").eq("id", actorA.sessionId).single(),
+        admin.from("workspace_memberships").select("status").eq("workspace_id", actorA.workspaceId).eq("status", "active"),
+        admin.from("care_relationships").select("id").eq("workspace_id", actorA.workspaceId).is("revoked_at", null),
+      ]);
+
+    if (
+      sessCheckErr ||
+      memCheckErr ||
+      careCheckErr ||
+      sessRow?.status !== "retired" ||
+      (memRows?.length ?? 0) > 0 ||
+      (careRows?.length ?? 0) > 0
+    ) {
+      stepResults.retiredSessionDenial = { status: "FAIL", reason: "RETIRE_DB_STATE_NOT_REVOKED" };
+      assertionFailures.push("RETIRE_DB_STATE_NOT_REVOKED");
+      throw new Error("RETIRE_DB_STATE_NOT_REVOKED");
+    }
+
+    // Reuse Actor A's preserved Auth client/JWT on a new channel; require EXPLICIT_AUTH_DENIED.
+    const chRetired = actorA.client.channel(topicA, { config: { private: true } });
+    tracked.channels.push({ owner: "actorA-retired", client: actorA.client, channel: chRetired, removed: false });
+
+    const subRetired = await subscribeWithResult(chRetired, 8000);
+    if (subRetired.outcome === "SUBSCRIBED") {
+      stepResults.retiredSessionDenial = { ...subRetired, rawStatus: subRetired.status, status: "FAIL", reason: "RETIRED_SESSION_SUBSCRIBED" };
+      assertionFailures.push("RETIRED_SESSION_SUBSCRIBED");
+      throw new Error("RETIRED_SESSION_SUBSCRIBED");
+    }
+    if (!subRetired.isAuthDenied) {
+      stepResults.retiredSessionDenial = { ...subRetired, rawStatus: subRetired.status, status: "INCONCLUSIVE" };
+      assertionFailures.push(`RETIRED_SESSION_DENIAL_INCONCLUSIVE:${subRetired.outcome}`);
+      throw new Error(`RETIRED_SESSION_DENIAL_INCONCLUSIVE: ${subRetired.outcome}`);
+    }
+    stepResults.retiredSessionDenial = { ...subRetired, rawStatus: subRetired.status, status: "PASS" };
+    assertionsPassed += 1;
+
+    // Optional public-channel setting check (ensures hosted Realtime disabled anonymous public joins).
+    if (!skipPublicProbe) {
+      const publicClient = clientFactory(anonKey);
+      const chPublic = publicClient.channel(`public-probe-${runId}`, { config: { private: false } });
+      tracked.channels.push({ owner: "anon-public-probe", client: publicClient, channel: chPublic, removed: false });
+      const pubRes = await subscribeWithResult(chPublic, 6000);
+      if (pubRes.outcome === "SUBSCRIBED") {
+        stepResults.publicChannelProbe = { ...pubRes, rawStatus: pubRes.status, status: "FAIL", reason: "PUBLIC_CHANNELS_ENABLED" };
+        assertionFailures.push("PUBLIC_CHANNELS_ENABLED");
+        throw new Error("PUBLIC_CHANNELS_ENABLED: anonymous public Realtime channel join succeeded");
+      }
+      if (!pubRes.isAuthDenied) {
+        stepResults.publicChannelProbe = { ...pubRes, rawStatus: pubRes.status, status: "INCONCLUSIVE" };
+        assertionFailures.push(`PUBLIC_CHANNEL_PROBE_INCONCLUSIVE:${pubRes.outcome}`);
+        throw new Error(`PUBLIC_CHANNEL_PROBE_INCONCLUSIVE: ${pubRes.outcome}`);
+      }
+      stepResults.publicChannelProbe = { ...pubRes, rawStatus: pubRes.status, status: "PASS" };
+      assertionsPassed += 1;
+    }
+  } catch (err) {
+    testError = err instanceof Error ? err.message : scrubSecrets(String(err));
   } finally {
-    for (const [client, ch] of clientsToRemove) {
-      await client.removeChannel(ch).catch(() => {});
+    // 1. Remove every tracked Realtime channel and record unresolved removals.
+    for (const entry of tracked.channels) {
+      try {
+        const res = await entry.client.removeChannel(entry.channel);
+        if (res && typeof res === "object" && "error" in res && res.error) {
+          cleanupErrors.push(`CHANNEL_REMOVE_ERROR(${entry.owner}):${scrubSecrets(String(res.error.message ?? res.error))}`);
+        } else if (res === "error" || res === "timed out") {
+          cleanupErrors.push(`CHANNEL_REMOVE_${res.toUpperCase()}(${entry.owner})`);
+        } else {
+          entry.removed = true;
+        }
+      } catch (err) {
+        cleanupErrors.push(`CHANNEL_REMOVE_EXCEPTION(${entry.owner}):${scrubSecrets(String(err))}`);
+      }
     }
-    for (const wsId of workspaceIds) {
-      await admin.from("workspace_memberships").delete().eq("workspace_id", wsId);
+
+    // 2. Retire and run lifecycle cleanup for every tracked demo session (even partially provisioned ones).
+    for (const actor of tracked.actors) {
+      if (!actor.retired) {
+        const { data: rData, error: rErr } = await admin.rpc("retire_demo_session", {
+          p_session_id: actor.sessionId,
+          p_owner_user_id: actor.appUserId,
+          p_token_hash: actor.tokenHash,
+          p_auth_session_id: actor.authSessionId,
+        });
+        if (rErr || !rData?.retired) {
+          cleanupErrors.push(
+            `RETIRE_CLEANUP_FAILED(${actor.label}):${scrubSecrets(rErr?.message ?? rData?.reason ?? "unknown")}`
+          );
+          continue;
+        }
+        actor.retired = true;
+      }
+
+      const { data: cData, error: cErr } = await admin.rpc("cleanup_demo_session", {
+        p_session_id: actor.sessionId,
+      });
+      if (cErr || !cData?.cleaned) {
+        cleanupErrors.push(
+          `SESSION_CLEANUP_FAILED(${actor.label}):${scrubSecrets(cErr?.message ?? cData?.reason ?? cData?.status ?? "not_cleaned")}`
+        );
+      } else {
+        expectedRetainedRecords.push({
+          type: "demo_session",
+          id: actor.sessionId,
+          workspaceId: actor.workspaceId,
+          status: "cleaned",
+          runId,
+        });
+      }
     }
-    for (const sId of sessionIds) {
-      await admin.rpc("retire_demo_session", { p_session_id: sId }).catch(() => {});
-      await admin.from("demo_sessions").delete().eq("id", sId);
+
+    // 3. Unlink temporary synthetic users from Auth (FK is ON DELETE RESTRICT) and remove Auth identities.
+    for (const u of tracked.appUsers) {
+      const { error: unlinkErr } = await admin
+        .from("users")
+        .update({ auth_user_id: null, is_active: false })
+        .eq("id", u.appUserId);
+      if (unlinkErr) {
+        cleanupErrors.push(`USER_UNLINK_FAILED(${u.appUserId}):${scrubSecrets(unlinkErr.message ?? unlinkErr.code)}`);
+      }
     }
-    for (const wsId of workspaceIds) {
-      await admin.from("workspaces").delete().eq("id", wsId);
+    for (const authUserId of tracked.authUsers) {
+      const { error: delErr } = await admin.auth.admin.deleteUser(authUserId);
+      if (delErr) {
+        cleanupErrors.push(`AUTH_DELETE_FAILED(${authUserId}):${scrubSecrets(delErr.message ?? "unknown")}`);
+      }
     }
-    for (const uId of userIds) {
-      await admin.from("users").delete().eq("auth_user_id", uId);
-      await admin.auth.admin.deleteUser(uId).catch(() => {});
+
+    // 4. Verify post-cleanup DB & channel invariants independently.
+    const sessionIds = tracked.actors.map((a) => a.sessionId);
+    const workspaceIds = tracked.actors.map((a) => a.workspaceId);
+
+    if (sessionIds.length > 0) {
+      const { data: activeSess, error: q1 } = await admin
+        .from("demo_sessions")
+        .select("id,status")
+        .in("id", sessionIds)
+        .eq("status", "active");
+      if (q1) cleanupErrors.push(`VERIFY_SESSIONS_FAILED:${scrubSecrets(q1.message)}`);
+      else if ((activeSess ?? []).length > 0) {
+        unexpectedResidualRecords.push(...activeSess.map((r) => ({ type: "active_demo_session", id: r.id })));
+        cleanupErrors.push(`RESIDUAL_ACTIVE_SESSIONS:${activeSess.length}`);
+      }
+
+      const { data: pendingStorage, error: q4 } = await admin
+        .from("demo_storage_cleanup_queue")
+        .select("id,status")
+        .in("session_id", sessionIds)
+        .in("status", ["pending", "failed"]);
+      if (q4) cleanupErrors.push(`VERIFY_STORAGE_QUEUE_FAILED:${scrubSecrets(q4.message)}`);
+      else if ((pendingStorage ?? []).length > 0) {
+        unexpectedResidualRecords.push(...pendingStorage.map((r) => ({ type: "storage_cleanup_item", id: r.id })));
+        cleanupErrors.push(`UNEXPECTED_STORAGE_QUEUE_ITEMS:${pendingStorage.length}`);
+      }
+    }
+
+    if (workspaceIds.length > 0) {
+      const { data: activeMem, error: q2 } = await admin
+        .from("workspace_memberships")
+        .select("workspace_id,user_id")
+        .in("workspace_id", workspaceIds)
+        .eq("status", "active");
+      if (q2) cleanupErrors.push(`VERIFY_MEMBERSHIPS_FAILED:${scrubSecrets(q2.message)}`);
+      else if ((activeMem ?? []).length > 0) {
+        unexpectedResidualRecords.push(...activeMem.map((r) => ({ type: "active_membership", id: r.workspace_id })));
+        cleanupErrors.push(`RESIDUAL_ACTIVE_MEMBERSHIPS:${activeMem.length}`);
+      }
+
+      const { data: activeCare, error: q3 } = await admin
+        .from("care_relationships")
+        .select("id")
+        .in("workspace_id", workspaceIds)
+        .is("revoked_at", null);
+      if (q3) cleanupErrors.push(`VERIFY_CARE_FAILED:${scrubSecrets(q3.message)}`);
+      else if ((activeCare ?? []).length > 0) {
+        unexpectedResidualRecords.push(...activeCare.map((r) => ({ type: "active_care", id: r.id })));
+        cleanupErrors.push(`RESIDUAL_ACTIVE_CARE:${activeCare.length}`);
+      }
+    }
+
+    for (const authUserId of tracked.authUsers) {
+      if (typeof admin.auth.admin.getUserById === "function") {
+        const { data: checkUser, error: guErr } = await admin.auth.admin.getUserById(authUserId);
+        if (!guErr && checkUser?.user) {
+          unexpectedResidualRecords.push({ type: "auth_user", id: authUserId });
+          cleanupErrors.push(`RESIDUAL_AUTH_USER:${authUserId}`);
+        }
+      }
+    }
+
+    const unremovedChannels = tracked.channels.filter((c) => !c.removed).length;
+    if (unremovedChannels > 0) {
+      cleanupErrors.push(`UNREMOVED_CHANNELS:${unremovedChannels}`);
     }
   }
+
+  const cleanupPassed = cleanupErrors.length === 0 && unexpectedResidualRecords.length === 0;
+  const assertionsOk = !testError && assertionFailures.length === 0;
+
+  return {
+    mode: "live",
+    runId,
+    targetRef: ALLOWED_PREVIEW_REF,
+    ok: assertionsOk && cleanupPassed,
+    assertions: {
+      ok: assertionsOk,
+      passed: assertionsPassed,
+      failures: assertionFailures,
+      error: testError,
+      steps: stepResults,
+    },
+    cleanup: {
+      ok: cleanupPassed,
+      errors: cleanupErrors,
+      expectedRetainedRecords,
+      unexpectedResidualRecords,
+    },
+  };
 }
 
 async function main() {
@@ -297,8 +741,12 @@ async function main() {
     return;
   }
 
-  const report = await runLiveRealtimeAcceptance(process.env);
+  const skipPublicProbe = process.argv.includes("--skip-public-probe");
+  const report = await runLiveRealtimeAcceptance(process.env, { skipPublicProbe });
   console.log(JSON.stringify(report, null, 2));
+  if (!report.ok) {
+    process.exit(1);
+  }
 }
 
 if (
@@ -306,7 +754,7 @@ if (
   process.argv[1]?.endsWith("realtime-acceptance.mjs")
 ) {
   main().catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(scrubSecrets(err instanceof Error ? err.message : String(err)));
     process.exit(1);
   });
 }

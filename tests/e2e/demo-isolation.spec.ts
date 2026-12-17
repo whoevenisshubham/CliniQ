@@ -40,6 +40,7 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
 
       await expect(s1.page.getByTestId("demo-sandbox-pill")).toBeVisible();
       await expect(s2.page.getByTestId("demo-sandbox-pill")).toBeVisible();
+      await expect(s1.page.getByText(/Synced \(Polling\)|Live \(Realtime\)/)).toBeVisible();
 
       // Context 1 creates a patient & queue entry in its own isolated sandbox
       const queueName = `Sandbox1-Patient-${Date.now()}`;
@@ -64,13 +65,17 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       });
       expect(qCreate.status()).toBeLessThan(300);
 
-      // Context 1 sees its entry; Context 2 (same email!) must NOT see it
+      // Context 1 sees its entry in API + rendered Doctor queue DOM; Context 2 (same email!) must NOT see it
       const qList1 = await s1.page.request.get("/api/queue");
       const qList2 = await s2.page.request.get("/api/queue");
       expect(qList1.status()).toBe(200);
       expect(qList2.status()).toBe(200);
       expect(await qList1.text()).toContain(queueName);
       expect(await qList2.text()).not.toContain(queueName);
+      await s1.page.reload({ waitUntil: "networkidle" });
+      await expect(s1.page.getByText(queueName).first()).toBeVisible({ timeout: 10_000 });
+      await s2.page.reload({ waitUntil: "networkidle" });
+      await expect(s2.page.getByText(queueName)).toHaveCount(0);
 
       // Copied cliniq_demo_sid from Context 1 into Context 2 must fail closed (auth_session_id mismatch!)
       const ctx1Cookies = await ctx1.cookies();
@@ -166,9 +171,15 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
     const patCtx = await browser.newContext();
     try {
       const s = await signInViaLoginForm(patCtx, "priya.sharma@cliniq.demo", "/patient");
+      await s.page.getByRole("link", { name: /Appointments/i }).first().click();
+      await expect(s.page).toHaveURL(/\/patient\/appointments/);
+      await expect(s.page.getByRole("heading", { name: "Appointments" })).toBeVisible();
+      await expect(s.page.getByText("Live Waiting Room")).toBeVisible();
+
       await s.page.getByRole("link", { name: /Prescriptions/i }).first().click();
       await expect(s.page).toHaveURL(/\/patient\/prescriptions/);
       await expect(s.page.locator("main")).toBeVisible();
+
       await s.page.getByRole("link", { name: /My Account/i }).first().click();
       await expect(s.page).toHaveURL(/\/patient\/account/);
       await expect(s.page.getByTestId("demo-session-card")).toBeVisible();
@@ -188,7 +199,28 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       const rec = await signInViaLoginForm(recCtx, "reception@cliniq.demo", "/receptionist");
       await expect(rec.page.getByTestId("demo-sandbox-pill")).toBeVisible();
       await expect(rec.page.getByText("Front Desk Command Center")).toBeVisible();
-      await expect(rec.page.getByRole("button", { name: /Add to Queue/i })).toBeVisible();
+      await expect(rec.page.getByText(/Synced \(Polling\)|Live \(Realtime\)/)).toBeVisible();
+
+      // Create synthetic patient and add to queue through the visible Receptionist UI
+      const recPatientName = `E2E-Rec-${Date.now()}`;
+      await rec.page.getByRole("button", { name: "Register Patient" }).click();
+      await rec.page.getByPlaceholder("Patient's full name").fill(recPatientName);
+      await rec.page.getByPlaceholder("+91 98765 43210").fill("+919876543219");
+      const patientPost = rec.page.waitForResponse(
+        (r) => r.url().includes("/api/patients") && r.request().method() === "POST"
+      );
+      await rec.page.getByRole("button", { name: /Register & Add to Queue/i }).click();
+      expect((await patientPost).status()).toBeLessThan(300);
+
+      await expect(rec.page.getByPlaceholder(/Fever for 3 days/i)).toBeVisible();
+      await rec.page.getByPlaceholder(/Fever for 3 days/i).fill("M8.3 visible UI queue intake");
+      const queuePost = rec.page.waitForResponse(
+        (r) => r.url().includes("/api/queue") && r.request().method() === "POST"
+      );
+      await rec.page.getByRole("button", { name: "Add to Queue" }).last().click();
+      expect((await queuePost).status()).toBeLessThan(300);
+      await expect(rec.page.getByText(recPatientName).first()).toBeVisible({ timeout: 10_000 });
+
       // Receptionist cannot perform doctor-only consultation creation
       const docOnly = await rec.page.request.post("/api/consultations", {
         headers: { origin: BASE_ORIGIN },
@@ -203,9 +235,17 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
     try {
       const adm = await signInViaLoginForm(admCtx, "admin@cliniq.demo", "/admin");
       await expect(adm.page.getByTestId("demo-sandbox-pill")).toBeVisible();
+
       await adm.page.getByRole("link", { name: "Analytics" }).first().click();
       await expect(adm.page).toHaveURL(/\/admin\/analytics/);
-      await expect(adm.page.locator("main")).toBeVisible();
+      await expect(adm.page.getByText("Clinical & Revenue Analytics")).toBeVisible();
+      await expect(adm.page.getByText("Total Revenue")).toBeVisible();
+
+      await adm.page.getByRole("link", { name: "Audit Trail" }).first().click();
+      await expect(adm.page).toHaveURL(/\/admin\/audit/);
+      await expect(adm.page.getByRole("heading", { name: "Audit Trail" })).toBeVisible();
+      await expect(adm.page.getByText(/tamper-proof log/i)).toBeVisible();
+
       // Admin cannot query a foreign workspace via query parameter and leak foreign data
       const baselineAnalytics = await adm.page.request.get("/api/admin/analytics");
       const foreignAnalytics = await adm.page.request.get(

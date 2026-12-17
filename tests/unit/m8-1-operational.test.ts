@@ -6,7 +6,11 @@ import { parseCleanupCliArgs, extractSupabaseProjectRef } from "../../scripts/de
 import {
   evaluateProviderPreflight,
   isAllowlistedPreviewOrigin,
+  isExactLivePreviewOrigin,
+  runBoundedLiveProbes,
   validateLiveProviderFlags,
+  LIVE_PREVIEW_ORIGIN,
+  LIVE_PREVIEW_REF,
 } from "../../scripts/provider-acceptance.mjs";
 import { validateRealtimeAcceptanceConfig } from "../../scripts/realtime-acceptance.mjs";
 
@@ -182,5 +186,156 @@ describe("M8.1 Realtime httpSend, Storage acks, CLI target protection & provider
     expect(
       validateLiveProviderFlags({ ENABLE_LIVE_PROVIDER_ACCEPTANCE: "true" }, preflight)
     ).toMatchObject({ ok: false, code: "MISSING_SPEND_CONFIRMATION" });
+  });
+
+  it("enforces exact preview origin and project ref for M8.3 live provider acceptance & truthful probe taxonomy", async () => {
+    expect(isExactLivePreviewOrigin(LIVE_PREVIEW_ORIGIN)).toBe(true);
+    expect(isExactLivePreviewOrigin("http://localhost:3000")).toBe(false);
+    expect(isExactLivePreviewOrigin("https://cliniq-v2-preview.vercel.app")).toBe(false);
+
+    const validLiveEnv = {
+      NODE_ENV: "production",
+      NEXT_PUBLIC_SUPABASE_URL: `https://${LIVE_PREVIEW_REF}.supabase.co`,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon-key",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role",
+      DEMO_SESSION_SECRET: "d".repeat(32),
+      CRON_SECRET: "c".repeat(16),
+      APP_ORIGIN: LIVE_PREVIEW_ORIGIN,
+      DEEPGRAM_API_KEY: "dg-secret-key",
+      GROQ_API_KEY: "gsk_secret123456",
+      ENABLE_LIVE_PROVIDER_ACCEPTANCE: "true",
+      CONFIRM_LIVE_PROVIDER_SPEND: "true",
+    };
+    const okPreflight = evaluateProviderPreflight(validLiveEnv);
+    expect(validateLiveProviderFlags(validLiveEnv, okPreflight)).toEqual({ ok: true });
+
+    expect(
+      validateLiveProviderFlags(
+        { ...validLiveEnv, NEXT_PUBLIC_SUPABASE_URL: "https://wrongref1234567890.supabase.co" },
+        okPreflight
+      )
+    ).toMatchObject({ ok: false, code: "NON_LIVE_PREVIEW_PROJECT_REF" });
+
+    expect(
+      validateLiveProviderFlags(
+        validLiveEnv,
+        evaluateProviderPreflight({ ...validLiveEnv, APP_ORIGIN: "http://localhost:3000" })
+      )
+    ).toMatchObject({ ok: false, code: "NON_LIVE_PREVIEW_ORIGIN" });
+
+    expect(
+      validateLiveProviderFlags(
+        validLiveEnv,
+        evaluateProviderPreflight({ ...validLiveEnv, APP_ORIGIN: "https://cliniq-v2-preview.vercel.app" })
+      )
+    ).toMatchObject({ ok: false, code: "NON_LIVE_PREVIEW_ORIGIN" });
+
+    // Bounded probes never claim E2E extraction/STT/OCR/OAuth and handle 401/404/429/timeout safely
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.includes("api.deepgram.com")) return new Response("{}", { status: 200 });
+      if (url.includes("chat/completions")) return new Response("Rate limit gsk_secret123456", { status: 429 });
+      return new Response("Missing", { status: 404 });
+    });
+
+    const probeResult = await runBoundedLiveProbes(validLiveEnv, okPreflight, { fetcher: mockFetch });
+    expect(probeResult.anyFailed).toBe(true);
+    expect(probeResult.probes.deepgram_api_credentials.status).toBe("PASS");
+    expect(probeResult.probes.groq_text_completion).toMatchObject({
+      status: "FAIL",
+      category: "RATE_LIMIT",
+      httpStatus: 429,
+      incursSpend: true,
+    });
+    expect(probeResult.probes.groq_ocr_model_discovery).toMatchObject({
+      status: "FAIL",
+      category: "MODEL_UNAVAILABLE",
+      httpStatus: 404,
+    });
+    // Untested end-to-end capabilities stay NOT_RUN regardless
+    expect(probeResult.probes.deepgram_stt_e2e.status).toBe("NOT_RUN");
+    expect(probeResult.probes.groq_clinical_extraction_e2e.status).toBe("NOT_RUN");
+    expect(probeResult.probes.groq_ocr_inference_e2e.status).toBe("NOT_RUN");
+    expect(probeResult.probes.google_oauth_roundtrip.status).toBe("NOT_RUN");
+
+    // Disabled optional provider skips remote call cleanly; network/timeout yields INCONCLUSIVE
+    const disabledEnv = { ...validLiveEnv, SPEECH_ENABLED: "false", OCR_ENABLED: "false" };
+    const timeoutFetch = vi.fn(async () => {
+      const err = new Error("Aborted");
+      err.name = "AbortError";
+      throw err;
+    });
+    const timeoutResult = await runBoundedLiveProbes(disabledEnv, evaluateProviderPreflight(disabledEnv), {
+      fetcher: timeoutFetch,
+    });
+    expect(timeoutResult.probes.deepgram_api_credentials.status).toBe("SKIPPED_DISABLED");
+    expect(timeoutResult.probes.groq_ocr_model_discovery.status).toBe("SKIPPED_DISABLED");
+    expect(timeoutResult.probes.groq_text_completion).toMatchObject({
+      status: "INCONCLUSIVE",
+      category: "TIMEOUT",
+    });
+  });
+
+  it("handles M8.3 Storage timeout as ambiguous without fake fail/delete ack, treats 404 as absent, and bounds concurrency", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:54321");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-role");
+
+    const ids = Array.from({ length: 5 }, (_, i) => `30000000-0000-4000-8000-00000000000${i + 1}`);
+    const tok = "40000000-0000-4000-8000-000000000001";
+    const rpc = vi.fn(async (fn: string, params: Record<string, unknown>) => {
+      if (fn === "claim_demo_storage_cleanup") {
+        return {
+          data: ids.map((id) => ({
+            id,
+            claim_token: tok,
+            bucket_id: "clinical-documents",
+            object_key: `${id}/${tok}`,
+          })),
+          error: null,
+        };
+      }
+      // Ack rejects for id[3]
+      if (params.p_id === ids[3]) throw new Error("Ack transport drop");
+      // Timeout row id[0] must NEVER invoke complete_demo_storage_cleanup!
+      expect(params.p_id).not.toBe(ids[0]);
+      return { data: { updated: true }, error: null };
+    });
+
+    let activeInFlight = 0;
+    let peakConcurrency = 0;
+    const remove = vi.fn(async ([key]: string[]) => {
+      activeInFlight += 1;
+      peakConcurrency = Math.max(peakConcurrency, activeInFlight);
+      try {
+        // Row 0 exceeds 30ms timeout then finishes late
+        if (key.startsWith(ids[0])) {
+          await new Promise((r) => setTimeout(r, 90));
+          return { data: [], error: null };
+        }
+        // Row 1 returns 404 Not Found -> treated cleanly as already absent (deleted)
+        if (key.startsWith(ids[1])) {
+          return { data: null, error: { statusCode: "404", message: "Object not found" } };
+        }
+        // Row 2 returns explicit non-404 error -> failed
+        if (key.startsWith(ids[2])) {
+          return { data: null, error: { statusCode: "500", message: "Storage backend fault" } };
+        }
+        await new Promise((r) => setTimeout(r, 5));
+        return { data: [], error: null };
+      } finally {
+        activeInFlight -= 1;
+      }
+    });
+
+    vi.mocked(getSupabaseAdminClient).mockReturnValue({
+      rpc,
+      storage: { from: () => ({ remove }) },
+    } as unknown as ReturnType<typeof getSupabaseAdminClient>);
+
+    const res = await drainDemoStorageCleanupQueue("w-m8-3", 5, 30);
+    // id[0]: timeout -> ambiguous; id[1]: 404 -> deleted; id[2]: 500 -> failed; id[3]: ack threw -> ambiguous; id[4]: ok -> deleted
+    expect(res).toEqual({ processed: 5, deleted: 2, failed: 1, ambiguous: 2 });
+    expect(peakConcurrency).toBeLessThanOrEqual(2);
+    // Allow late row 0 promise to settle cleanly so zero unhandled rejection occurs
+    await new Promise((r) => setTimeout(r, 80));
   });
 });

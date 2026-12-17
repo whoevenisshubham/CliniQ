@@ -7,7 +7,7 @@ Separates offline CI verification from explicitly authorized live-provider accep
 | **1. Unit & Offline Doubles** | `tests/unit/**` (`clinical-meaning`, `groq-acceptance-fixtures`, `speech-relay`, `oauth-preparation`) | **PASSED (48 files)** |
 | **2. Isolated Supabase Integration** | `tests/integration/**` (`externalProviderCalls: 0`, offline Deepgram/Groq doubles) | **PASSED in CI** |
 | **3. Hosted Preview Smoke** | Authenticated `/api/build`, `/api/demo/session`, `/consultations`, `/verify/[hash]` | **NOT RUN** (awaiting owner migration apply on `vjlbulywfkixfdsibqgc`) |
-| **4. Live Provider & Realtime Acceptance** | Real Deepgram WS, Groq (`openai/gpt-oss-20b` + `ocr`), Google OAuth, remote Broadcast (`realtime:acceptance -- --live`) | **NOT RUN** (credential/interactive-browser/opt-in gated) |
+| **4. Live Provider & Realtime Acceptance** | Bounded connectivity probes (`deepgram_api_credentials`, `groq_text_completion`, `groq_ocr_model_discovery`), E2E STT/extraction/OCR, Google OAuth, remote Broadcast (`realtime:acceptance -- --live`) | **NOT RUN** (exact preview origin/ref, credential, spend, & opt-in gated) |
 
 ## Live Acceptance Procedures (Manual / Authorized Run)
 

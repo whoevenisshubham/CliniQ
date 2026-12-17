@@ -13,7 +13,10 @@ import { broadcastQueueChange } from "@/lib/server/realtime/queue-broadcast";
 const QueuePostSchema = z.object({
   patient_id: z.string().min(1),
   patient_name: z.string().trim().min(1).max(120),
-  doctor_id: z.string().regex(UUID_REGEX).optional().nullable(),
+  doctor_id: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().regex(UUID_REGEX).optional().nullable()
+  ),
   doctor_name: z.string().trim().max(120).optional().nullable(),
   priority: z.enum(["normal", "urgent", "emergency"]).default("normal"),
   reason: z.string().trim().max(500).default(""),

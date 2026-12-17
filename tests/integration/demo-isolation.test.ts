@@ -701,6 +701,109 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     expect(ack2.data).toMatchObject({ updated: true, pending: 0 });
     expect((await admin.from("demo_sessions").select("status").eq("id", prov.data.sessionId).single()).data?.status).toBe("cleaned");
   });
+
+  it("verifies M8.3 strict provision_demo_session & retire_demo_session SQL contracts (doctor, patient, mismatches & revocation)", async () => {
+    const pw = randomUUID() + randomUUID();
+    const docId = randomUUID();
+    const patUserId = randomUUID();
+    const docEmail = `demo.m83doc.${randomUUID()}@cliniq.demo`;
+    const patEmail = `demo.m83pat.${randomUUID()}@cliniq.demo`;
+
+    const [docAuth, patAuth] = await Promise.all([
+      admin.auth.admin.createUser({ email: docEmail, password: pw, email_confirm: true }),
+      admin.auth.admin.createUser({ email: patEmail, password: pw, email_confirm: true }),
+    ]);
+    createdAuthIds.push(docAuth.data.user!.id, patAuth.data.user!.id);
+
+    expect(
+      (
+        await admin.from("users").insert([
+          { id: docId, auth_user_id: docAuth.data.user!.id, email: docEmail, name: "M83 Doctor", role: "doctor", is_active: true, is_demo: true },
+          { id: patUserId, auth_user_id: patAuth.data.user!.id, email: patEmail, name: "M83 Patient", role: "patient", is_active: true, is_demo: true },
+        ])
+      ).error
+    ).toBeNull();
+
+    const docClient = createClient(cfg.API_URL, cfg.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    const patClient = createClient(cfg.API_URL, cfg.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    const [dSign, pSign] = await Promise.all([
+      docClient.auth.signInWithPassword({ email: docEmail, password: pw }),
+      patClient.auth.signInWithPassword({ email: patEmail, password: pw }),
+    ]);
+    const docAuthSid = extractAuthSessionId(dSign.data.session?.access_token)!;
+    const patAuthSid = extractAuthSessionId(pSign.data.session?.access_token)!;
+
+    const docTokHash = hashDemoToken("m83-doc-" + randomUUID());
+    const patTokHash = hashDemoToken("m83-pat-" + randomUUID());
+
+    // 1. Provision doctor with exact strict M7.2 contract
+    const docProv = await admin.rpc("provision_demo_session", {
+      p_owner_user_id: docId,
+      p_owner_auth_user_id: docAuth.data.user!.id,
+      p_role: "doctor",
+      p_session_token_hash: docTokHash,
+      p_ttl_minutes: 15,
+      p_idle_minutes: 15,
+      p_auth_session_id: docAuthSid,
+    });
+    expect(docProv.error).toBeNull();
+    expect(docProv.data.sessionId).toBeTruthy();
+    expect(docProv.data.workspaceId).toBeTruthy();
+
+    // 2. Provision patient with exact strict M7.2 contract
+    const patProv = await admin.rpc("provision_demo_session", {
+      p_owner_user_id: patUserId,
+      p_owner_auth_user_id: patAuth.data.user!.id,
+      p_role: "patient",
+      p_session_token_hash: patTokHash,
+      p_ttl_minutes: 15,
+      p_idle_minutes: 15,
+      p_auth_session_id: patAuthSid,
+    });
+    expect(patProv.error).toBeNull();
+    expect(patProv.data.patientId).toBeTruthy();
+
+    // 3. Wrong token hash MUST fail retirement with OWNERSHIP_MISMATCH
+    const badTokRetire = await admin.rpc("retire_demo_session", {
+      p_session_id: docProv.data.sessionId,
+      p_owner_user_id: docId,
+      p_token_hash: hashDemoToken("wrong-token"),
+      p_auth_session_id: docAuthSid,
+    });
+    expect(badTokRetire.data).toMatchObject({ retired: false, reason: "OWNERSHIP_MISMATCH" });
+
+    // 4. Wrong auth_session_id MUST fail retirement with OWNERSHIP_MISMATCH
+    const badAuthSidRetire = await admin.rpc("retire_demo_session", {
+      p_session_id: docProv.data.sessionId,
+      p_owner_user_id: docId,
+      p_token_hash: docTokHash,
+      p_auth_session_id: randomUUID(),
+    });
+    expect(badAuthSidRetire.data).toMatchObject({ retired: false, reason: "OWNERSHIP_MISMATCH" });
+
+    // 5. Correct parameters retire doctor & patient cleanly and revoke workspace access
+    const docRetire = await admin.rpc("retire_demo_session", {
+      p_session_id: docProv.data.sessionId,
+      p_owner_user_id: docId,
+      p_token_hash: docTokHash,
+      p_auth_session_id: docAuthSid,
+    });
+    expect(docRetire.error).toBeNull();
+    expect(docRetire.data).toMatchObject({ retired: true });
+
+    const patRetire = await admin.rpc("retire_demo_session", {
+      p_session_id: patProv.data.sessionId,
+      p_owner_user_id: patUserId,
+      p_token_hash: patTokHash,
+      p_auth_session_id: patAuthSid,
+    });
+    expect(patRetire.error).toBeNull();
+    expect(patRetire.data).toMatchObject({ retired: true });
+
+    expect((await docClient.from("workspace_memberships").select("workspace_id")).data).toEqual([]);
+    expect((await docClient.from("users").select("id")).data).toEqual([]);
+    expect((await patClient.from("users").select("id")).data).toEqual([]);
+  });
 });
 
 afterAll(async () => {

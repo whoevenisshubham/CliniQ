@@ -1,6 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+export const LIVE_PREVIEW_REF = "vjlbulywfkixfdsibqgc";
+export const LIVE_PREVIEW_ORIGIN = "https://cliniqplus.vercel.app";
+const DEFAULT_FETCH_TIMEOUT_MS = 8_000;
+
 function loadEnvLocal() {
   const envPath = path.join(process.cwd(), ".env.local");
   if (!existsSync(envPath)) return;
@@ -15,6 +19,18 @@ function loadEnvLocal() {
   }
 }
 
+export function extractSupabaseProjectRef(supabaseUrl) {
+  if (!supabaseUrl || typeof supabaseUrl !== "string") return null;
+  try {
+    const parsed = new URL(supabaseUrl.trim());
+    if (parsed.protocol !== "https:") return null;
+    const match = parsed.hostname.match(/^([a-z0-9-]+)\.supabase\.co$/i);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
 export function isAllowlistedPreviewOrigin(rawOrigin) {
   if (!rawOrigin) return false;
   try {
@@ -24,6 +40,17 @@ export function isAllowlistedPreviewOrigin(rawOrigin) {
     }
     if (u.protocol !== "https:") return false;
     return /^cliniq[a-z0-9-]*\.vercel\.app$/i.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Strict origin validation reserved for `--live` provider acceptance against the documented Vercel preview. */
+export function isExactLivePreviewOrigin(rawOrigin) {
+  if (!rawOrigin || typeof rawOrigin !== "string") return false;
+  try {
+    const u = new URL(rawOrigin.trim());
+    return u.protocol === "https:" && u.origin === LIVE_PREVIEW_ORIGIN;
   } catch {
     return false;
   }
@@ -105,11 +132,19 @@ export function validateLiveProviderFlags(env, preflight) {
       message: "Refusing --live run without CONFIRM_LIVE_PROVIDER_SPEND=true.",
     };
   }
-  if (!isAllowlistedPreviewOrigin(preflight.origin)) {
+  const ref = extractSupabaseProjectRef(env.NEXT_PUBLIC_SUPABASE_URL);
+  if (ref !== LIVE_PREVIEW_REF) {
     return {
       ok: false,
-      code: "NON_ALLOWLISTED_ORIGIN",
-      message: "Refusing --live run against non-allowlisted origin.",
+      code: "NON_LIVE_PREVIEW_PROJECT_REF",
+      message: `Refusing --live run: NEXT_PUBLIC_SUPABASE_URL must target preview ref ${LIVE_PREVIEW_REF}.`,
+    };
+  }
+  if (!isExactLivePreviewOrigin(preflight.origin)) {
+    return {
+      ok: false,
+      code: "NON_LIVE_PREVIEW_ORIGIN",
+      message: `Refusing --live run: APP_ORIGIN/NEXT_PUBLIC_APP_URL must equal ${LIVE_PREVIEW_ORIGIN}.`,
     };
   }
   if (preflight.hasFailure) {
@@ -122,53 +157,179 @@ export function validateLiveProviderFlags(env, preflight) {
   return { ok: true };
 }
 
-async function runBoundedLiveProbes(env, preflight) {
-  const results = {
-    deepgram: { status: preflight.statuses.deepgram === "DISABLED" ? "SKIPPED_DISABLED" : "NOT_RUN" },
-    groqText: { status: preflight.statuses.groqText === "DISABLED" ? "SKIPPED_DISABLED" : "NOT_RUN" },
-    groqOcr: { status: preflight.statuses.groqOcr === "DISABLED" ? "SKIPPED_DISABLED" : "NOT_RUN" },
-    googleOAuth: {
-      status:
-        preflight.statuses.googleOAuth === "DISABLED"
-          ? "SKIPPED_DISABLED"
-          : "REQUIRES_INTERACTIVE_BROWSER_OAUTH",
+function classifyHttpError(httpStatus) {
+  if (httpStatus === 401 || httpStatus === 403) return "AUTH_ERROR";
+  if (httpStatus === 404) return "MODEL_UNAVAILABLE";
+  if (httpStatus === 429) return "RATE_LIMIT";
+  if (httpStatus >= 500) return "PROVIDER_ERROR";
+  return "FAIL";
+}
+
+function sanitizeErrorMessage(err) {
+  const msg = err instanceof Error ? err.message : String(err ?? "unknown error");
+  return msg
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
+    .replace(/Token\s+[A-Za-z0-9._-]+/gi, "Token [REDACTED]")
+    .replace(/gsk_[A-Za-z0-9_-]+/g, "[REDACTED_GROQ_KEY]")
+    .slice(0, 200);
+}
+
+async function boundedProbeFetch(fetcher, url, init, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetcher(url, { ...init, signal: controller.signal });
+    if (res.ok) {
+      return { status: "PASS", category: "OK", httpStatus: res.status };
+    }
+    return {
+      status: "FAIL",
+      category: classifyHttpError(res.status),
+      httpStatus: res.status,
+      sanitizedError: `HTTP ${res.status}`,
+    };
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return {
+        status: "INCONCLUSIVE",
+        category: "TIMEOUT",
+        httpStatus: null,
+        sanitizedError: `Request timed out after ${timeoutMs}ms`,
+      };
+    }
+    return {
+      status: "INCONCLUSIVE",
+      category: "NETWORK_ERROR",
+      httpStatus: null,
+      sanitizedError: sanitizeErrorMessage(err),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function runBoundedLiveProbes(env, preflight, deps = {}) {
+  const fetcher = deps.fetcher ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+
+  const probes = {
+    deepgram_api_credentials: {
+      tested: "API credential authentication & project list reachability",
+      notTested: "Live WebSocket audio streaming, Hinglish transcription, interim/final segments",
+      externalRequestSent: false,
+      incursSpend: false,
+      status: preflight.statuses.deepgram === "DISABLED" ? "SKIPPED_DISABLED" : "NOT_RUN",
+    },
+    groq_text_completion: {
+      tested: "Minimal text completion reachability & model execution (max_tokens=8)",
+      notTested: "Clinical JSON delta extraction, Rx merging, ICD-10 grounding",
+      externalRequestSent: false,
+      incursSpend: false,
+      status: preflight.statuses.groqText === "DISABLED" ? "SKIPPED_DISABLED" : "NOT_RUN",
+    },
+    groq_ocr_model_discovery: {
+      tested: "Multimodal vision model metadata lookup",
+      notTested: "Image/PDF raster OCR inference, handwriting extraction accuracy",
+      externalRequestSent: false,
+      incursSpend: false,
+      status: preflight.statuses.groqOcr === "DISABLED" ? "SKIPPED_DISABLED" : "NOT_RUN",
+    },
+    deepgram_stt_e2e: {
+      tested: "None — audio fixture STT acceptance not executed in credential probe",
+      notTested: "Live & prerecorded Deepgram clinical STT",
+      externalRequestSent: false,
+      incursSpend: false,
+      status: "NOT_RUN",
+    },
+    groq_clinical_extraction_e2e: {
+      tested: "None — structured clinical pipeline acceptance not executed in ping probe",
+      notTested: "3-agent Scribe/Safety/Translator clinical extraction",
+      externalRequestSent: false,
+      incursSpend: false,
+      status: "NOT_RUN",
+    },
+    groq_ocr_inference_e2e: {
+      tested: "None — image OCR inference requires separate fixture verification",
+      notTested: "Handwritten Rx & scanned lab report extraction",
+      externalRequestSent: false,
+      incursSpend: false,
+      status: "NOT_RUN",
+    },
+    google_oauth_roundtrip: {
+      tested: "None — requires interactive browser consent redirect and callback",
+      notTested: "External Google sign-in round-trip",
+      externalRequestSent: false,
+      incursSpend: false,
+      status: "NOT_RUN",
     },
   };
 
   if (preflight.statuses.deepgram === "CONFIGURED") {
-    const res = await fetch("https://api.deepgram.com/v1/projects", {
-      headers: { Authorization: `Token ${env.DEEPGRAM_API_KEY}` },
-    });
-    results.deepgram = { status: res.ok ? "PASS" : "FAIL", httpStatus: res.status };
+    const out = await boundedProbeFetch(
+      fetcher,
+      "https://api.deepgram.com/v1/projects",
+      { headers: { Authorization: `Token ${env.DEEPGRAM_API_KEY}` } },
+      timeoutMs
+    );
+    probes.deepgram_api_credentials = {
+      ...probes.deepgram_api_credentials,
+      externalRequestSent: true,
+      ...out,
+    };
   }
 
   if (preflight.statuses.groqText === "CONFIGURED") {
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.GROQ_API_KEY}`,
-        "Content-Type": "application/json",
+    const out = await boundedProbeFetch(
+      fetcher,
+      "https://api.groq.com/openai/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.GROQ_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: preflight.models.textModel,
+          max_tokens: 8,
+          temperature: 0,
+          messages: [{ role: "user", content: "Synthetic non-PHI probe. Reply with OK." }],
+        }),
       },
-      body: JSON.stringify({
-        model: preflight.models.textModel,
-        max_tokens: 8,
-        temperature: 0,
-        messages: [{ role: "user", content: "Synthetic non-PHI probe. Reply with OK." }],
-      }),
-    });
-    results.groqText = { status: res.ok ? "PASS" : "FAIL", httpStatus: res.status };
+      timeoutMs
+    );
+    probes.groq_text_completion = {
+      ...probes.groq_text_completion,
+      externalRequestSent: true,
+      incursSpend: true,
+      ...out,
+    };
   }
 
   if (preflight.statuses.groqOcr === "CONFIGURED") {
-    const res = await fetch(
+    const out = await boundedProbeFetch(
+      fetcher,
       `https://api.groq.com/openai/v1/models/${encodeURIComponent(preflight.models.ocrModel)}`,
-      { headers: { Authorization: `Bearer ${env.GROQ_API_KEY}` } }
+      { headers: { Authorization: `Bearer ${env.GROQ_API_KEY}` } },
+      timeoutMs
     );
-    results.groqOcr = { status: res.ok ? "PASS" : "FAIL", httpStatus: res.status };
+    probes.groq_ocr_model_discovery = {
+      ...probes.groq_ocr_model_discovery,
+      externalRequestSent: true,
+      ...out,
+    };
   }
 
-  const anyFailed = Object.values(results).some((r) => r.status === "FAIL");
-  return { mode: "live-executed", origin: preflight.origin, results, anyFailed };
+  const anyFailed = Object.values(probes).some(
+    (p) => p.status === "FAIL" || p.status === "INCONCLUSIVE"
+  );
+  return {
+    mode: "live-connectivity-probes",
+    previewOrigin: LIVE_PREVIEW_ORIGIN,
+    previewProjectRef: LIVE_PREVIEW_REF,
+    note: "Bounded connectivity/model-metadata probes only; end-to-end STT, clinical extraction, OCR inference, and Google OAuth remain NOT_RUN.",
+    probes,
+    anyFailed,
+  };
 }
 
 async function main() {
@@ -183,15 +344,18 @@ async function main() {
         {
           mode: "checklist",
           externalProviderCalls: 0,
-          origin: preflight.origin,
+          targetPreviewRef: extractSupabaseProjectRef(process.env.NEXT_PUBLIC_SUPABASE_URL),
           statuses: preflight.statuses,
-          liveAcceptanceStatus: {
-            deepgramLiveStt: "NOT_RUN",
-            groqClinicalExtraction: "NOT_RUN",
-            groqHandwritingOcr: "NOT_RUN",
-            googleOAuthRoundTrip: "NOT_RUN",
+          capabilities: {
+            deepgram_api_credentials: "NOT_RUN",
+            groq_text_completion: "NOT_RUN",
+            groq_ocr_model_discovery: "NOT_RUN",
+            deepgram_stt_e2e: "NOT_RUN",
+            groq_clinical_extraction_e2e: "NOT_RUN",
+            groq_ocr_inference_e2e: "NOT_RUN",
+            google_oauth_roundtrip: "NOT_RUN",
           },
-          note: "Operator checklist only. Use --live with ENABLE_LIVE_PROVIDER_ACCEPTANCE=true and CONFIRM_LIVE_PROVIDER_SPEND=true for bounded live probes, plus interactive browser login for Google OAuth.",
+          note: "Operator checklist only (0 external requests). Use --live with ENABLE_LIVE_PROVIDER_ACCEPTANCE=true, CONFIRM_LIVE_PROVIDER_SPEND=true, preview origin https://cliniqplus.vercel.app, and preview ref vjlbulywfkixfdsibqgc.",
         },
         null,
         2
@@ -206,8 +370,11 @@ async function main() {
         {
           mode: "dry-run",
           externalProviderCalls: 0,
-          note: "Configuration preflight only; does not prove live provider connectivity.",
-          ...preflight,
+          targetPreviewRef: extractSupabaseProjectRef(process.env.NEXT_PUBLIC_SUPABASE_URL),
+          note: "Configuration preflight only (0 external requests); does not prove live provider connectivity or end-to-end clinical quality.",
+          statuses: preflight.statuses,
+          models: preflight.models,
+          hasFailure: preflight.hasFailure,
         },
         null,
         2
@@ -237,7 +404,7 @@ if (
   process.argv[1]?.endsWith("provider-acceptance.mjs")
 ) {
   main().catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(sanitizeErrorMessage(err));
     process.exit(1);
   });
 }

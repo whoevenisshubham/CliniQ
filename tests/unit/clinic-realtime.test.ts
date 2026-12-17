@@ -343,4 +343,237 @@ describe("useClinicRealtime resilient polling & lifecycle", () => {
     });
     expect(capturedSignals[0].aborted).toBe(true);
   });
+
+  it.each([401, 403])(
+    "transitions to auth_required and removes Broadcast channel on Broadcast-triggered HTTP %s",
+    async (status) => {
+      let calls = 0;
+      let latestMode: ClinicRealtimeMode = "idle";
+      const onRefresh = vi.fn(async () => {
+        calls += 1;
+        return { ok: false, status };
+      });
+
+      await act(async () => {
+        root.render(
+          createElement(Harness, {
+            workspaceId: "ws-bc-auth",
+            onRefresh,
+            onState: (s) => {
+              latestMode = s.mode;
+            },
+          })
+        );
+      });
+
+      await act(async () => {
+        subscribeHandlers[0]?.("SUBSCRIBED");
+      });
+      expect(latestMode).toBe("broadcast");
+
+      await act(async () => {
+        broadcastHandlers[0]?.();
+        await vi.advanceTimersByTimeAsync(100);
+      });
+
+      expect(calls).toBe(1);
+      expect(latestMode).toBe("auth_required");
+      expect(removeChannelSpy).toHaveBeenCalledTimes(1);
+
+      // Even if stray broadcast events or poll timers advance, zero refreshes occur after auth_required
+      await act(async () => {
+        broadcastHandlers[0]?.();
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(calls).toBe(1);
+    }
+  );
+
+  it("stops polling and clears channels on Poll-triggered HTTP 403", async () => {
+    let calls = 0;
+    let latestMode: ClinicRealtimeMode = "idle";
+    const onRefresh = vi.fn(async () => {
+      calls += 1;
+      throw Object.assign(new Error("Forbidden"), { status: 403 });
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(Harness, {
+          workspaceId: "ws-poll-403",
+          onRefresh,
+          onState: (s) => {
+            latestMode = s.mode;
+          },
+        })
+      );
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_300);
+    });
+    expect(calls).toBe(1);
+    expect(latestMode).toBe("auth_required");
+    expect(removeChannelSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(calls).toBe(1);
+  });
+
+  it("preserves Broadcast subscription when Broadcast refresh throws network error or transient 503 and recovers on next success", async () => {
+    let calls = 0;
+    let latestMode: ClinicRealtimeMode = "idle";
+    let latestEventAt: string | null = null;
+    const onRefresh = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("Network down");
+      if (calls === 2) return { ok: false, status: 503 };
+      return { ok: true, status: 200 };
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(Harness, {
+          workspaceId: "ws-bc-recover",
+          onRefresh,
+          onState: (s) => {
+            latestMode = s.mode;
+            latestEventAt = s.lastEventAt;
+          },
+        })
+      );
+    });
+
+    await act(async () => {
+      subscribeHandlers[0]?.("SUBSCRIBED");
+    });
+    expect(latestMode).toBe("broadcast");
+
+    await act(async () => {
+      broadcastHandlers[0]?.();
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(calls).toBe(1);
+    expect(latestMode).toBe("broadcast");
+    expect(latestEventAt).toBeNull();
+    expect(removeChannelSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      broadcastHandlers[0]?.();
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(calls).toBe(2);
+    expect(latestMode).toBe("broadcast");
+    expect(latestEventAt).toBeNull();
+
+    await act(async () => {
+      broadcastHandlers[0]?.();
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(calls).toBe(3);
+    expect(latestMode).toBe("broadcast");
+    expect(latestEventAt).toBeTruthy();
+  });
+
+  it("resets mode to idle immediately when disabled and halts refreshes", async () => {
+    let calls = 0;
+    let latestMode: ClinicRealtimeMode = "idle";
+    const onRefresh = vi.fn(async () => {
+      calls += 1;
+      return { ok: true, status: 200 };
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(Harness, {
+          workspaceId: "ws-disable",
+          enabled: true,
+          onRefresh,
+          onState: (s) => {
+            latestMode = s.mode;
+          },
+        })
+      );
+    });
+
+    await act(async () => {
+      subscribeHandlers[0]?.("SUBSCRIBED");
+    });
+    expect(latestMode).toBe("broadcast");
+
+    await act(async () => {
+      root.render(
+        createElement(Harness, {
+          workspaceId: "ws-disable",
+          enabled: false,
+          onRefresh,
+          onState: (s) => {
+            latestMode = s.mode;
+          },
+        })
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(latestMode).toBe("idle");
+    expect(calls).toBe(0);
+    expect(removeChannelSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts an in-flight Broadcast-triggered refresh when workspaceId changes and ignores stale response", async () => {
+    const signals: AbortSignal[] = [];
+    let resolveStale!: (v: ClinicRefreshResult) => void;
+    let latestEventAt: string | null = null;
+    const onRefresh = vi.fn((ctx?: ClinicRefreshContext) => {
+      if (ctx?.signal) signals.push(ctx.signal);
+      if (signals.length === 1) {
+        return new Promise<ClinicRefreshResult>((r) => {
+          resolveStale = r;
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200 });
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(Harness, {
+          workspaceId: "ws-1",
+          onRefresh,
+          onState: (s) => {
+            latestEventAt = s.lastEventAt;
+          },
+        })
+      );
+    });
+
+    await act(async () => {
+      subscribeHandlers[0]?.("SUBSCRIBED");
+      broadcastHandlers[0]?.();
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+
+    // Switch workspace while Broadcast refresh is still pending
+    await act(async () => {
+      root.render(
+        createElement(Harness, {
+          workspaceId: "ws-2",
+          onRefresh,
+          onState: (s) => {
+            latestEventAt = s.lastEventAt;
+          },
+        })
+      );
+    });
+    expect(signals[0].aborted).toBe(true);
+
+    // Late resolution of stale workspace-1 refresh must NOT touch lastEventAt
+    await act(async () => {
+      resolveStale({ ok: true, status: 200 });
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(latestEventAt).toBeNull();
+  });
 });

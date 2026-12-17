@@ -34,7 +34,7 @@ Verified via fake-timer unit tests in `tests/unit/clinic-realtime.test.ts`.
 `drainDemoStorageCleanupQueue()` in `src/lib/server/demo/session.ts`:
 
 - Bounds default claims to `limit = 5` with concurrency `2` and a `4_000ms` timeout per `storage.remove()` call so hung Storage network requests cannot blow the 2-minute claim lease.
-- Catches thrown network errors/timeouts cleanly and acknowledges `"failed"` (preserving lease fencing via `claim_token`) without crashing remaining batch items.
+- Catches thrown network errors cleanly and acknowledges `"failed"` (preserving lease fencing via `claim_token`) without crashing remaining batch items. *(Note: M8.3 refines client-side Storage timeouts to remain `ambiguous` under the SQL lease without emitting a premature `"failed"` ack; see `docs/architecture/M8_3_ACCEPTANCE_HARDENING.md`.)*
 - Counts `deleted`/`failed` strictly when `complete_demo_storage_cleanup()` returns `updated: true`, incrementing `ambiguous` on DB ack errors or stale claims (`updated: false`) so subsequent worker passes reclaim after lease expiry and delete idempotently.
 
 ---

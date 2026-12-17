@@ -206,11 +206,17 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
     const handleAddToQueue = async () => {
         if (!queueForm.patient_name) return;
         try {
-            await fetch("/api/queue", {
+            const res = await fetch("/api/queue", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ...queueForm, registered_by: user.id }),
+                body: JSON.stringify({
+                    ...queueForm,
+                    doctor_id: queueForm.doctor_id ? queueForm.doctor_id : undefined,
+                    doctor_name: queueForm.doctor_name ? queueForm.doctor_name : undefined,
+                    registered_by: user.id,
+                }),
             });
+            if (!res.ok) return;
             setShowQueueForm(false);
             setQueueForm({
                 patient_id: "",
@@ -221,7 +227,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                 reason: "",
                 visit_type: "walk-in",
             });
-            void fetchQueue();
+            await fetchQueue();
         } catch { /* error */ }
     };
 
