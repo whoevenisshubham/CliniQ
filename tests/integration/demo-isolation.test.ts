@@ -624,6 +624,15 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     const { data: auditRow } = await admin.from("demo_cleanup_operator_audit").select("prior_status,new_status,recovery_reason,operator_source").eq("item_id", failedItem!.id).single();
     expect(auditRow).toMatchObject({ prior_status: "failed", new_status: "pending", recovery_reason: "OPERATOR_RETRY", operator_source: "cli" });
 
+    // M8.2: demo_cleanup_operator_audit MUST be immutable (reject UPDATE, DELETE, TRUNCATE, and parent CASCADE delete)
+    const auditUpd = await admin.from("demo_cleanup_operator_audit").update({ operator_source: "tampered" }).eq("item_id", failedItem!.id);
+    expect(auditUpd.error).not.toBeNull();
+    const auditDel = await admin.from("demo_cleanup_operator_audit").delete().eq("item_id", failedItem!.id);
+    expect(auditDel.error).not.toBeNull();
+    expect(() => sql("TRUNCATE public.demo_cleanup_operator_audit;")).toThrow();
+    expect(() => sql(`DELETE FROM public.demo_storage_cleanup_queue WHERE id = '${failedItem!.id}';`)).toThrow();
+    expect(() => sql(`DELETE FROM public.demo_sessions WHERE id = '${prov.data.sessionId}';`)).toThrow();
+
     const claimedOk = await admin.rpc("claim_demo_storage_cleanup", { p_worker_id: "test-w2", p_limit: 10 });
     const rowOk = (claimedOk.data ?? []).find((r: { session_id: string }) => r.session_id === prov.data.sessionId);
     expect(rowOk).toBeTruthy();
@@ -636,10 +645,67 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     const { data: recoveredSess } = await admin.from("demo_sessions").select("status").eq("id", prov.data.sessionId).single();
     expect(recoveredSess?.status).toBe("cleaned");
   });
+
+  it("enforces M8.2 multi-object Storage outbox pending barrier until all items delete", async () => {
+    const pw = randomUUID() + randomUUID();
+    const uId = randomUUID();
+    const uEmail = `demo.multi.${randomUUID()}@cliniq.demo`;
+    const uAuth = await admin.auth.admin.createUser({ email: uEmail, password: pw, email_confirm: true });
+    createdAuthIds.push(uAuth.data.user!.id);
+    expect((await admin.from("users").insert({ id: uId, auth_user_id: uAuth.data.user!.id, email: uEmail, name: "Multi Object Patient", role: "patient", is_active: true, is_demo: true })).error).toBeNull();
+    const uClient = createClient(cfg.API_URL, cfg.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    const uSign = await uClient.auth.signInWithPassword({ email: uEmail, password: pw });
+    const uSid = extractAuthSessionId(uSign.data.session?.access_token)!;
+    const prov = await admin.rpc("provision_demo_session", {
+      p_owner_user_id: uId,
+      p_owner_auth_user_id: uAuth.data.user!.id,
+      p_role: "patient",
+      p_session_token_hash: hashDemoToken("multi-" + randomUUID()),
+      p_auth_session_id: uSid,
+    });
+    const patId = prov.data.patientId as string;
+    const dId = randomUUID();
+    const vId1 = randomUUID();
+    const vId2 = randomUUID();
+    expect((await admin.from("documents").insert({ id: dId, patient_id: patId, created_by: uId, title: "Multi Doc", status: "ready" })).error).toBeNull();
+    expect((await admin.from("document_versions").insert([
+      { id: vId1, document_id: dId, version_no: 1, object_key: `${dId}/${vId1}`, mime: "text/plain", byte_size: 16, sha256: "f".repeat(64) },
+      { id: vId2, document_id: dId, version_no: 2, object_key: `${dId}/${vId2}`, mime: "text/plain", byte_size: 16, sha256: "a".repeat(64) },
+    ])).error).toBeNull();
+
+    sql(`update public.demo_sessions set expires_at = now() - interval '1 minute' where id = '${prov.data.sessionId}'`);
+    const prep = await admin.rpc("cleanup_demo_session", { p_session_id: prov.data.sessionId });
+    expect(prep.data).toMatchObject({ cleaned: false, status: "cleanup_pending", storageQueued: 2 });
+
+    const cRes = await admin.rpc("claim_demo_storage_cleanup", { p_worker_id: "multi-w", p_limit: 25 });
+    const items = (cRes.data ?? []).filter((r: { session_id: string }) => r.session_id === prov.data.sessionId);
+    expect(items).toHaveLength(2);
+
+    // Delete 1st object -> session MUST remain cleanup_pending!
+    const ack1 = await admin.rpc("complete_demo_storage_cleanup", {
+      p_id: items[0].id,
+      p_claim_token: items[0].claim_token,
+      p_outcome: "deleted",
+      p_error_code: null,
+    });
+    expect(ack1.data).toMatchObject({ updated: true, pending: 1 });
+    expect((await admin.from("demo_sessions").select("status").eq("id", prov.data.sessionId).single()).data?.status).toBe("cleanup_pending");
+
+    // Delete 2nd object -> session now transitions to cleaned!
+    const ack2 = await admin.rpc("complete_demo_storage_cleanup", {
+      p_id: items[1].id,
+      p_claim_token: items[1].claim_token,
+      p_outcome: "deleted",
+      p_error_code: null,
+    });
+    expect(ack2.data).toMatchObject({ updated: true, pending: 0 });
+    expect((await admin.from("demo_sessions").select("status").eq("id", prov.data.sessionId).single()).data?.status).toBe("cleaned");
+  });
 });
 
 afterAll(async () => {
-  // Remove test-local synthetic demo sandboxes & auth users so subsequent `setup:demo:local` stays within caps
+  // Remove test-local synthetic demo sandboxes & auth users so subsequent `setup:demo:local` stays within caps,
+  // while respecting M8.2 ON DELETE RESTRICT on public.demo_cleanup_operator_audit.
   sql(`
     WITH target_ws AS (
       SELECT ds.workspace_id
@@ -669,16 +735,18 @@ afterAll(async () => {
     )
     DELETE FROM public.workspace_memberships WHERE workspace_id IN (SELECT workspace_id FROM target_ws);
     DELETE FROM public.demo_sessions
-     WHERE owner_user_id IN (
-       SELECT id FROM public.users
-        WHERE email LIKE 'demo.%@cliniq.demo'
-           OR email LIKE 'shared.%@cliniq.demo'
-           OR email LIKE 'rec.%@cliniq.demo'
-     );
+     WHERE id NOT IN (SELECT session_id FROM public.demo_cleanup_operator_audit)
+       AND owner_user_id IN (
+         SELECT id FROM public.users
+          WHERE email LIKE 'demo.%@cliniq.demo'
+             OR email LIKE 'shared.%@cliniq.demo'
+             OR email LIKE 'rec.%@cliniq.demo'
+       );
     DELETE FROM public.workspaces
      WHERE is_demo = true
        AND name LIKE 'Demo Sandbox%'
        AND id NOT IN (SELECT workspace_id FROM public.demo_sessions)
+       AND id NOT IN (SELECT workspace_id FROM public.demo_cleanup_operator_audit)
        AND id NOT IN (SELECT workspace_id FROM public.consultations WHERE workspace_id IS NOT NULL)
        AND id NOT IN (SELECT demo_workspace_id FROM public.patients WHERE demo_workspace_id IS NOT NULL);
     UPDATE public.users

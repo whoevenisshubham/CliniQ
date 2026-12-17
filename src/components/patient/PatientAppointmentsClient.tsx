@@ -52,10 +52,10 @@ interface QueuePositionInfo {
     workspace_id: string;
 }
 
-async function loadAppointments(userId: string) {
+async function loadAppointments(userId: string, signal?: AbortSignal) {
     try {
-        const res = await fetch(`/api/patients/${userId}/appointments`, { cache: "no-store" });
-        if (!res.ok) return null;
+        const res = await fetch(`/api/patients/${userId}/appointments`, { cache: "no-store", signal });
+        if (!res.ok) return { ok: false as const, status: res.status, data: null };
         const data = await res.json();
         const mapAppt = (a: Record<string, unknown>): AppointmentItem => ({
             id: a.id as string,
@@ -77,13 +77,17 @@ async function loadAppointments(userId: string) {
               }))
             : [];
         return {
-            upcoming: (data.upcoming ?? []).map(mapAppt),
-            past: (data.past ?? []).map(mapAppt),
-            queue_position: (data.queue_position ?? null) as QueuePositionInfo | null,
-            doctors,
+            ok: true as const,
+            status: res.status,
+            data: {
+                upcoming: (data.upcoming ?? []).map(mapAppt),
+                past: (data.past ?? []).map(mapAppt),
+                queue_position: (data.queue_position ?? null) as QueuePositionInfo | null,
+                doctors,
+            },
         };
     } catch {
-        return null;
+        return { ok: false as const, status: undefined, data: null };
     }
 }
 
@@ -101,29 +105,30 @@ export function PatientAppointmentsClient({ user }: PatientAppointmentsClientPro
     const [upcoming, setUpcoming] = useState<AppointmentItem[]>([]);
     const [past, setPast] = useState<AppointmentItem[]>([]);
 
-    const fetchAppointments = useCallback(async () => {
-        const rows = await loadAppointments(user.id);
-        if (rows) {
-            setUpcoming(rows.upcoming);
-            setPast(rows.past);
-            setQueuePosition(rows.queue_position);
-            if (rows.doctors.length > 0) setDoctors(rows.doctors);
+    const fetchAppointments = useCallback(async (ctx?: { signal?: AbortSignal }) => {
+        const result = await loadAppointments(user.id, ctx?.signal);
+        if (result.data) {
+            setUpcoming(result.data.upcoming);
+            setPast(result.data.past);
+            setQueuePosition(result.data.queue_position);
+            if (result.data.doctors.length > 0) setDoctors(result.data.doctors);
         }
+        return { ok: result.ok, status: result.status };
     }, [user.id]);
 
-    useClinicRealtime({
+    const { mode: realtimeMode } = useClinicRealtime({
         workspaceId: queuePosition?.workspace_id ?? undefined,
         onRefresh: fetchAppointments,
     });
 
     useEffect(() => {
         let active = true;
-        loadAppointments(user.id).then(rows => {
-            if (active && rows) {
-                setUpcoming(rows.upcoming);
-                setPast(rows.past);
-                setQueuePosition(rows.queue_position);
-                if (rows.doctors.length > 0) setDoctors(rows.doctors);
+        loadAppointments(user.id).then(result => {
+            if (active && result.data) {
+                setUpcoming(result.data.upcoming);
+                setPast(result.data.past);
+                setQueuePosition(result.data.queue_position);
+                if (result.data.doctors.length > 0) setDoctors(result.data.doctors);
             }
         });
         return () => { active = false; };
@@ -211,9 +216,18 @@ export function PatientAppointmentsClient({ user }: PatientAppointmentsClientPro
                                 </p>
                             </div>
                         </div>
-                        <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-300 capitalize">
-                            {queuePosition.priority}
-                        </Badge>
+                        <div className="flex items-center gap-2">
+                            <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-300 capitalize">
+                                {queuePosition.priority}
+                            </Badge>
+                            {realtimeMode === "broadcast" ? (
+                                <Badge variant="success" className="text-[10px]">Live</Badge>
+                            ) : realtimeMode === "polling" ? (
+                                <Badge variant="secondary" className="text-[10px]">Polling</Badge>
+                            ) : realtimeMode === "auth_required" ? (
+                                <Badge variant="destructive" className="text-[10px]">Sign in required</Badge>
+                            ) : null}
+                        </div>
                     </CardContent>
                 </Card>
             )}

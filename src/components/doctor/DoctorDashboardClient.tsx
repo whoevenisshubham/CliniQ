@@ -125,15 +125,26 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
   const [startingId, setStartingId] = useState<string | null>(null);
   const { credits, addCredits } = useProtocolCredits();
 
-  const loadOverview = useCallback(async () => {
+  const loadOverview = useCallback(async (ctx?: { signal?: AbortSignal }) => {
     setError(null);
     try {
-      const res = await fetch("/api/doctor/overview", { cache: "no-store" });
-      if (!res.ok) throw new Error(`Failed to load overview (HTTP ${res.status})`);
+      const res = await fetch("/api/doctor/overview", {
+        cache: "no-store",
+        signal: ctx?.signal,
+      });
+      if (!res.ok) {
+        setError(`Failed to load overview (HTTP ${res.status})`);
+        return { ok: false as const, status: res.status };
+      }
       const data = (await res.json()) as OverviewResponse;
       setOverview(data);
+      return { ok: true as const, status: res.status };
     } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return { ok: false as const };
+      }
       setError(err instanceof Error ? err.message : "Could not load doctor overview.");
+      return { ok: false as const };
     } finally {
       setIsLoading(false);
     }
@@ -296,10 +307,18 @@ export function DoctorDashboardClient({ user }: DoctorDashboardClientProps) {
         title={`${clockLabel.greeting}, Dr. ${user.name.replace(/^Dr\.\s*/i, "").split(" ")[0]}`}
         description={`${clockLabel.dateStr ? `${clockLabel.dateStr} · ` : ""}${queueItems.filter((q) => q.status === "waiting").length} patients waiting in clinic queue`}
         liveBadge={
-          realtimeMode !== "idle" ? (
+          realtimeMode === "broadcast" ? (
             <Badge variant="success" className="text-[10px] gap-1">
               <Radio className="w-2.5 h-2.5 animate-pulse" />
-              Live ({realtimeMode})
+              Live (Realtime)
+            </Badge>
+          ) : realtimeMode === "polling" ? (
+            <Badge variant="secondary" className="text-[10px] gap-1">
+              Synced (Polling)
+            </Badge>
+          ) : realtimeMode === "auth_required" ? (
+            <Badge variant="destructive" className="text-[10px] gap-1">
+              Sync paused (Sign in required)
             </Badge>
           ) : undefined
         }

@@ -47,13 +47,14 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
       - run: node scripts/verify-worker-package.mjs
       - run: node scripts/check-vercel-traces.mjs
-      - run: node scripts/prepare-optional-rollout.mjs
+      - run: node scripts/prepare-optional-rollout.mjs --verify
       - uses: actions/upload-artifact@v7
         with:
           name: worker-package-smoke
           path: |
             tests/infra/.runtime/worker-package-evidence.json
             tests/infra/.runtime/optional-rollout.json
+            docs/rollout/generated-rollout-plan.json
           if-no-files-found: error
   supabase-isolation:
     runs-on: ubuntu-latest

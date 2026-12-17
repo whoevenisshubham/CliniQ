@@ -3,7 +3,12 @@ import { broadcastQueueChange } from "@/lib/server/realtime/queue-broadcast";
 import { drainDemoStorageCleanupQueue } from "@/lib/server/demo/session";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { parseCleanupCliArgs, extractSupabaseProjectRef } from "../../scripts/demo-cleanup.mjs";
-import { evaluateProviderPreflight, isAllowlistedPreviewOrigin } from "../../scripts/provider-acceptance.mjs";
+import {
+  evaluateProviderPreflight,
+  isAllowlistedPreviewOrigin,
+  validateLiveProviderFlags,
+} from "../../scripts/provider-acceptance.mjs";
+import { validateRealtimeAcceptanceConfig } from "../../scripts/realtime-acceptance.mjs";
 
 vi.mock("@/lib/supabase-server", () => ({ getSupabaseAdminClient: vi.fn() }));
 
@@ -101,5 +106,81 @@ describe("M8.1 Realtime httpSend, Storage acks, CLI target protection & provider
     expect(missing.statuses.supabase).toBe("MISSING");
     expect(missing.statuses.demoSessionSecret).toBe("MISSING");
     expect(missing.statuses.cronSecret).toBe("MISSING");
+  });
+
+  it("enforces M8.2 crash/timeout safety in drainDemoStorageCleanupQueue without dropping remaining items", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:54321");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-role");
+
+    const id1 = "10000000-0000-4000-8000-000000000011";
+    const id2 = "10000000-0000-4000-8000-000000000012";
+    const id3 = "10000000-0000-4000-8000-000000000013";
+    const tok1 = "20000000-0000-4000-8000-000000000011";
+    const obj1 = `${id1}/${tok1}`;
+    const obj2 = `${id2}/${tok1}`;
+    const obj3 = `${id3}/${tok1}`;
+
+    const rpc = vi.fn(async (fn: string, params: Record<string, unknown>) => {
+      if (fn === "claim_demo_storage_cleanup") {
+        expect(params.p_limit).toBe(5);
+        return {
+          data: [
+            { id: id1, claim_token: tok1, bucket_id: "clinical-documents", object_key: obj1 },
+            { id: id2, claim_token: tok1, bucket_id: "clinical-documents", object_key: obj2 },
+            { id: id3, claim_token: tok1, bucket_id: "clinical-documents", object_key: obj3 },
+          ],
+          error: null,
+        };
+      }
+      if (params.p_id === id1) return { data: { updated: true }, error: null };
+      if (params.p_id === id2) return { data: null, error: { message: "DB connection dropped" } };
+      return { data: { updated: true }, error: null };
+    });
+
+    const remove = vi.fn(async ([key]: string[]) => {
+      if (key === obj1) throw new Error("Socket hang up");
+      return { data: [], error: null };
+    });
+
+    vi.mocked(getSupabaseAdminClient).mockReturnValue({
+      rpc,
+      storage: { from: () => ({ remove }) },
+    } as unknown as ReturnType<typeof getSupabaseAdminClient>);
+
+    const res = await drainDemoStorageCleanupQueue("w-crash-test");
+    expect(res).toEqual({ processed: 3, deleted: 1, failed: 1, ambiguous: 1 });
+  });
+
+  it("validates M8.2 live acceptance refusal guards for Realtime and Providers", () => {
+    const dry = validateRealtimeAcceptanceConfig({}, false);
+    expect(dry.ok).toBe(true);
+    expect(dry.externalRealtimeCalls).toBe(0);
+
+    expect(validateRealtimeAcceptanceConfig({}, true)).toMatchObject({
+      ok: false,
+      code: "MISSING_OPT_IN_FLAG",
+    });
+    expect(
+      validateRealtimeAcceptanceConfig({ ENABLE_REMOTE_REALTIME_ACCEPTANCE: "true" }, true)
+    ).toMatchObject({ ok: false, code: "MISSING_MUTATION_CONFIRMATION" });
+    expect(
+      validateRealtimeAcceptanceConfig(
+        {
+          ENABLE_REMOTE_REALTIME_ACCEPTANCE: "true",
+          CONFIRM_REMOTE_SYNTHETIC_MUTATION: "true",
+          NEXT_PUBLIC_SUPABASE_URL: "https://wrongproject.supabase.co",
+        },
+        true
+      )
+    ).toMatchObject({ ok: false, code: "NON_ALLOWLISTED_PROJECT_REF" });
+
+    const preflight = evaluateProviderPreflight({ NODE_ENV: "production" });
+    expect(validateLiveProviderFlags({}, preflight)).toMatchObject({
+      ok: false,
+      code: "MISSING_LIVE_FLAG",
+    });
+    expect(
+      validateLiveProviderFlags({ ENABLE_LIVE_PROVIDER_ACCEPTANCE: "true" }, preflight)
+    ).toMatchObject({ ok: false, code: "MISSING_SPEND_CONFIRMATION" });
   });
 });

@@ -349,9 +349,24 @@ export async function resetIsolatedDemoSession(params: {
   };
 }
 
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function drainDemoStorageCleanupQueue(
   workerId = "demo-cleanup-worker",
-  limit = 10
+  limit = 5,
+  storageTimeoutMs = 4_000
 ): Promise<{ processed: number; deleted: number; failed: number; ambiguous: number }> {
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return { processed: 0, deleted: 0, failed: 0, ambiguous: 0 };
@@ -369,48 +384,63 @@ export async function drainDemoStorageCleanupQueue(
   let deleted = 0;
   let failed = 0;
   let ambiguous = 0;
-  for (const row of claimed as Array<{ id: string; claim_token: string; bucket_id: string; object_key: string }>) {
-    if (row.bucket_id !== "clinical-documents" || !STORAGE_OBJECT_RE.test(row.object_key)) {
-      const { data: ackData, error: ackErr } = await admin.rpc("complete_demo_storage_cleanup", {
-        p_id: row.id,
-        p_claim_token: row.claim_token,
-        p_outcome: "failed",
-        p_error_code: "INVALID_STORAGE_TARGET",
-      });
-      if (!ackErr && ackData && typeof ackData === "object" && (ackData as { updated?: boolean }).updated === true) {
-        failed += 1;
-      } else {
+  const rows = claimed as Array<{ id: string; claim_token: string; bucket_id: string; object_key: string }>;
+
+  const processRow = async (row: { id: string; claim_token: string; bucket_id: string; object_key: string }) => {
+    const acknowledge = async (outcome: "deleted" | "failed", errorCode: string | null) => {
+      try {
+        const { data: ackData, error: ackErr } = await admin.rpc("complete_demo_storage_cleanup", {
+          p_id: row.id,
+          p_claim_token: row.claim_token,
+          p_outcome: outcome,
+          p_error_code: errorCode,
+        });
+        const updated =
+          !ackErr &&
+          ackData &&
+          typeof ackData === "object" &&
+          (ackData as { updated?: boolean }).updated === true;
+        if (!updated) {
+          ambiguous += 1;
+          return;
+        }
+        if (outcome === "deleted") deleted += 1;
+        else failed += 1;
+      } catch {
         ambiguous += 1;
       }
-      continue;
+    };
+
+    if (row.bucket_id !== "clinical-documents" || !STORAGE_OBJECT_RE.test(row.object_key)) {
+      await acknowledge("failed", "INVALID_STORAGE_TARGET");
+      return;
     }
 
-    const { error } = await admin.storage.from(row.bucket_id).remove([row.object_key]);
-    if (error) {
-      const { data: ackData, error: ackErr } = await admin.rpc("complete_demo_storage_cleanup", {
-        p_id: row.id,
-        p_claim_token: row.claim_token,
-        p_outcome: "failed",
-        p_error_code: "STORAGE_REMOVE_ERROR",
-      });
-      if (!ackErr && ackData && typeof ackData === "object" && (ackData as { updated?: boolean }).updated === true) {
-        failed += 1;
+    try {
+      const { error } = await withTimeout(
+        admin.storage.from(row.bucket_id).remove([row.object_key]),
+        storageTimeoutMs,
+        "STORAGE_REMOVE_TIMEOUT"
+      );
+      if (error) {
+        await acknowledge("failed", "STORAGE_REMOVE_ERROR");
       } else {
-        ambiguous += 1;
+        await acknowledge("deleted", null);
       }
-    } else {
-      const { data: ackData, error: ackErr } = await admin.rpc("complete_demo_storage_cleanup", {
-        p_id: row.id,
-        p_claim_token: row.claim_token,
-        p_outcome: "deleted",
-        p_error_code: null,
-      });
-      if (!ackErr && ackData && typeof ackData === "object" && (ackData as { updated?: boolean }).updated === true) {
-        deleted += 1;
-      } else {
-        ambiguous += 1;
-      }
+    } catch (err) {
+      const code =
+        err instanceof Error && err.message === "STORAGE_REMOVE_TIMEOUT"
+          ? "STORAGE_REMOVE_TIMEOUT"
+          : "STORAGE_REMOVE_EXCEPTION";
+      await acknowledge("failed", code);
     }
+  };
+
+  // Bounded concurrency (2) keeps cleanup fast without overwhelming Storage or risking lease expiry.
+  const CONCURRENCY = 2;
+  for (let i = 0; i < rows.length; i += CONCURRENCY) {
+    await Promise.all(rows.slice(i, i + CONCURRENCY).map(processRow));
   }
-  return { processed: claimed.length, deleted, failed, ambiguous };
+
+  return { processed: rows.length, deleted, failed, ambiguous };
 }

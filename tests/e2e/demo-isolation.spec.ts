@@ -100,10 +100,13 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       expect(resetJson.workspaceId).not.toBe(s1.workspaceId);
       expect(resetJson.workspaceId).not.toBe(s2.workspaceId);
 
-      // Verify Doctor can navigate to patients chart and consultations UI
-      await s1.page.goto("/doctor/patients");
+      // Verify Doctor can navigate to patients chart and consultations UI via visible UI
+      await expect(s1.page.getByText(/Physician Command Center|Today's Patients/i).first()).toBeVisible();
+      await s1.page.getByRole("link", { name: "Patients" }).first().click();
+      await expect(s1.page).toHaveURL(/\/doctor\/patients/);
       await expect(s1.page.locator("main")).toBeVisible();
-      await s1.page.goto("/consultations");
+      await s1.page.getByRole("link", { name: "Active Consult" }).first().click();
+      await expect(s1.page).toHaveURL(/\/consultations/);
       await expect(s1.page.locator("main")).toBeVisible();
       // Process-local SSE is retired (410)
       expect((await s1.page.request.get("/api/queue/stream")).status()).toBe(410);
@@ -163,15 +166,18 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
     const patCtx = await browser.newContext();
     try {
       const s = await signInViaLoginForm(patCtx, "priya.sharma@cliniq.demo", "/patient");
-      await s.page.goto("/patient/prescriptions");
+      await s.page.getByRole("link", { name: /Prescriptions/i }).first().click();
+      await expect(s.page).toHaveURL(/\/patient\/prescriptions/);
       await expect(s.page.locator("main")).toBeVisible();
-      await s.page.goto("/patient/account");
+      await s.page.getByRole("link", { name: /My Account/i }).first().click();
+      await expect(s.page).toHaveURL(/\/patient\/account/);
       await expect(s.page.getByTestId("demo-session-card")).toBeVisible();
 
-      const logoutRes = await s.page.request.post("/api/auth/logout", {
-        headers: { origin: BASE_ORIGIN },
-      });
-      expect(logoutRes.status()).toBe(200);
+      // Click actual visible Sign Out button in sidebar -> redirects to /login and retires session
+      await Promise.all([
+        s.page.waitForURL((url) => url.pathname.startsWith("/login"), { timeout: 15_000 }),
+        s.page.getByRole("button", { name: "Sign Out" }).first().click(),
+      ]);
       expect((await s.page.request.get("/api/demo/session")).status()).toBe(401);
     } finally {
       await patCtx.close();
@@ -181,7 +187,8 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
     try {
       const rec = await signInViaLoginForm(recCtx, "reception@cliniq.demo", "/receptionist");
       await expect(rec.page.getByTestId("demo-sandbox-pill")).toBeVisible();
-      await expect(rec.page.locator("main")).toBeVisible();
+      await expect(rec.page.getByText("Front Desk Command Center")).toBeVisible();
+      await expect(rec.page.getByRole("button", { name: /Add to Queue/i })).toBeVisible();
       // Receptionist cannot perform doctor-only consultation creation
       const docOnly = await rec.page.request.post("/api/consultations", {
         headers: { origin: BASE_ORIGIN },
@@ -196,13 +203,19 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
     try {
       const adm = await signInViaLoginForm(admCtx, "admin@cliniq.demo", "/admin");
       await expect(adm.page.getByTestId("demo-sandbox-pill")).toBeVisible();
-      await adm.page.goto("/admin/analytics");
+      await adm.page.getByRole("link", { name: "Analytics" }).first().click();
+      await expect(adm.page).toHaveURL(/\/admin\/analytics/);
       await expect(adm.page.locator("main")).toBeVisible();
-      // Admin cannot access a foreign workspace via query parameter
+      // Admin cannot query a foreign workspace via query parameter and leak foreign data
+      const baselineAnalytics = await adm.page.request.get("/api/admin/analytics");
       const foreignAnalytics = await adm.page.request.get(
         "/api/admin/analytics?workspace_id=00000000-0000-4000-8000-000000000999"
       );
       expect([200, 403]).toContain(foreignAnalytics.status());
+      expect(await foreignAnalytics.text()).not.toContain("00000000-0000-4000-8000-000000000999");
+      if (foreignAnalytics.status() === 200) {
+        expect(await foreignAnalytics.json()).toEqual(await baselineAnalytics.json());
+      }
     } finally {
       await admCtx.close();
     }

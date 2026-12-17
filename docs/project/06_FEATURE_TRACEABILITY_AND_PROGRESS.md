@@ -78,5 +78,5 @@
 
 ## 4. Current Workspace State
 
-1. **Completed Milestones:** M0–M8.1 (`202612170002_m8_1_release_gate_hardening.sql`, stateless `httpSend()` Broadcast, `extension = 'broadcast'` RLS, bounded polling fallback replacing process-local SSE, cron `GET`/`POST`, `demo_cleanup_operator_audit`, CLI project-ref guard, authoritative `generated-rollout-plan.json`, and truthful provider preflight).
-2. **Remaining User-Owned Actions:** Owner-authorized rollout of unapplied migrations in `docs/rollout/generated-rollout-plan.json` to `vjlbulywfkixfdsibqgc`, Realtime public-channel disablement, `CRON_SECRET` scheduling, optional live provider/Realtime/OAuth acceptance, and merging `codex/v2-containment` into `main`.
+1. **Completed Milestones:** M0–M8.2 (`202612170003_m8_2_immutable_cleanup_audit.sql`, resilient `useClinicRealtime` polling recovery + `auth_required` handling, immutable `demo_cleanup_operator_audit` with `ON DELETE RESTRICT` & `UPDATE`/`DELETE`/`TRUNCATE` triggers, bounded crash-safe Storage cleanup draining, deterministic `generated-rollout-plan.json` CI `--verify`, honest gated `--live` acceptance scripts, and visible UI E2E checks).
+2. **Remaining User-Owned Actions:** Owner-authorized rollout of unapplied migrations (`1..22`) in `docs/rollout/generated-rollout-plan.json` to `vjlbulywfkixfdsibqgc`, Realtime public-channel disablement, `CRON_SECRET` scheduling, optional gated live provider/Realtime/OAuth acceptance, and merging `codex/v2-containment` into `main`.

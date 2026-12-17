@@ -26,7 +26,7 @@
 | `workspace_memberships` | `workspace_id`, `user_id` | Mutable | Set `status = 'inactive'` | Preserves membership history while revoking access | `workspaces`, `users` |
 | `demo_sessions` | `id`, `workspace_id`, `auth_session_id` | Lifecycle | `active`→`retired`/`expired`→`cleanup_pending`→`cleaned`/`cleanup_failed` | Auditability & idempotency tombstone | `workspaces`, `users`, `patients` |
 | `demo_storage_cleanup_queue` | `session_id`, `workspace_id` | Outbox | `pending`→`deleted`/`failed` | Tracks Storage deletion completion | `demo_sessions`, `workspaces` |
-| `demo_cleanup_operator_audit` | `item_id`, `session_id` | Append-only | Retained | Operator requeue provenance | `demo_storage_cleanup_queue`, `demo_sessions` |
+| `demo_cleanup_operator_audit` | `item_id`, `session_id` | Append-only (`ON DELETE RESTRICT`, M8.2 immutable trigger) | Retained | Operator requeue provenance | `demo_storage_cleanup_queue`, `demo_sessions`, `workspaces` |
 | `patients` (baseline) | `demo_workspace_id IS NULL` | Trigger-protected | Never deleted (`BASELINE_DEMO_IMMUTABLE`) | Shared synthetic portfolio baseline | `users` |
 | `patients` (cloned) | `demo_workspace_id` | Mutable | Retained if `consultations`/`documents` exist | FK target for preserved encounters/docs | `workspaces` |
 | `care_relationships` | `workspace_id`, `patient_id` | Mutable | Set `revoked_at = now()` | Revokes clinical/intake access immediately | `patients`, `workspaces`, `users` |

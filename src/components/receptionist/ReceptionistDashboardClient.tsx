@@ -71,17 +71,21 @@ const STATUS_CONFIG: Record<string, { color: string; label: string }> = {
     "no-show": { color: "text-red-400 bg-red-500/10", label: "No Show" },
 };
 
-async function loadQueueWithDoctors(): Promise<{ queue: QueueEntry[]; doctors: DoctorOption[] } | null> {
+async function loadQueueWithDoctors(signal?: AbortSignal): Promise<{ ok: boolean; status?: number; data: { queue: QueueEntry[]; doctors: DoctorOption[] } | null }> {
     try {
-        const response = await fetch("/api/queue?include=doctors", { cache: "no-store" });
-        if (!response.ok) return null;
+        const response = await fetch("/api/queue?include=doctors", { cache: "no-store", signal });
+        if (!response.ok) return { ok: false, status: response.status, data: null };
         const data = (await response.json()) as { queue?: QueueEntry[]; doctors?: DoctorOption[] };
         return {
-            queue: Array.isArray(data.queue) ? data.queue : [],
-            doctors: Array.isArray(data.doctors) ? data.doctors : [],
+            ok: true,
+            status: response.status,
+            data: {
+                queue: Array.isArray(data.queue) ? data.queue : [],
+                doctors: Array.isArray(data.doctors) ? data.doctors : [],
+            },
         };
     } catch {
-        return null;
+        return { ok: false, data: null };
     }
 }
 
@@ -118,31 +122,33 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
     const [vitalsQueueId, setVitalsQueueId] = useState<string | null>(null);
 
     // Fetch queue + workspace doctors
-    const fetchQueue = useCallback(async () => {
-        const payload = await loadQueueWithDoctors();
-        if (!payload) return;
-        setQueue(payload.queue);
-        if (payload.doctors.length > 0) {
-            setDoctors(payload.doctors);
-            setQueueForm((prev) =>
-                prev.doctor_id
-                    ? prev
-                    : { ...prev, doctor_id: payload.doctors[0].id, doctor_name: payload.doctors[0].name }
-            );
+    const fetchQueue = useCallback(async (ctx?: { signal?: AbortSignal }) => {
+        const result = await loadQueueWithDoctors(ctx?.signal);
+        if (result.data) {
+            setQueue(result.data.queue);
+            if (result.data.doctors.length > 0) {
+                setDoctors(result.data.doctors);
+                setQueueForm((prev) =>
+                    prev.doctor_id
+                        ? prev
+                        : { ...prev, doctor_id: result.data!.doctors[0].id, doctor_name: result.data!.doctors[0].name }
+                );
+            }
         }
+        return { ok: result.ok, status: result.status };
     }, []);
 
     useEffect(() => {
         let active = true;
-        void loadQueueWithDoctors().then((payload) => {
-            if (!active || !payload) return;
-            setQueue(payload.queue);
-            if (payload.doctors.length > 0) {
-                setDoctors(payload.doctors);
+        void loadQueueWithDoctors().then((result) => {
+            if (!active || !result.data) return;
+            setQueue(result.data.queue);
+            if (result.data.doctors.length > 0) {
+                setDoctors(result.data.doctors);
                 setQueueForm((prev) =>
                     prev.doctor_id
                         ? prev
-                        : { ...prev, doctor_id: payload.doctors[0].id, doctor_name: payload.doctors[0].name }
+                        : { ...prev, doctor_id: result.data!.doctors[0].id, doctor_name: result.data!.doctors[0].name }
                 );
             }
         });
@@ -151,7 +157,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
         };
     }, []);
 
-    useClinicRealtime({
+    const { mode: realtimeMode } = useClinicRealtime({
         workspaceId: user.workspaceId ?? undefined,
         onRefresh: fetchQueue,
     });
@@ -257,6 +263,15 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                 eyebrow="OPD Intake & Triage Dispatch"
                 title="Front Desk Command Center"
                 description="Live walk-in registration, baseline vitals intake, and zero-refresh doctor queue synchronization"
+                liveBadge={
+                    realtimeMode === "broadcast" ? (
+                        <Badge variant="success" className="text-[10px]">Live (Realtime)</Badge>
+                    ) : realtimeMode === "polling" ? (
+                        <Badge variant="secondary" className="text-[10px]">Synced (Polling)</Badge>
+                    ) : realtimeMode === "auth_required" ? (
+                        <Badge variant="destructive" className="text-[10px]">Sync paused</Badge>
+                    ) : undefined
+                }
                 actions={
                     <>
                         <Button size="sm" className="gap-1.5 h-9" onClick={() => setShowQueueForm(true)}>

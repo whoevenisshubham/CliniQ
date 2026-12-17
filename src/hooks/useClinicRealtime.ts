@@ -3,13 +3,26 @@
 import { useEffect, useRef, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 
-export type ClinicRealtimeMode = "idle" | "broadcast" | "polling";
+export type ClinicRealtimeMode = "idle" | "broadcast" | "polling" | "auth_required";
+
+export interface ClinicRefreshResult {
+  ok: boolean;
+  status?: number;
+}
+
+export interface ClinicRefreshContext {
+  signal: AbortSignal;
+}
 
 interface UseClinicRealtimeOptions {
   workspaceId?: string | null;
   enabled?: boolean;
   debounceMs?: number;
-  onRefresh: () => void | Promise<void>;
+  basePollMs?: number;
+  maxPollMs?: number;
+  onRefresh: (
+    ctx?: ClinicRefreshContext
+  ) => void | ClinicRefreshResult | Promise<void | ClinicRefreshResult>;
 }
 
 const POLL_BASE_MS = 6_000;
@@ -20,15 +33,36 @@ function withJitter(ms: number): number {
   return Math.round(ms * factor);
 }
 
+function isAbortError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    (err.name === "AbortError" || err.message.toLowerCase().includes("aborted"))
+  );
+}
+
+function extractStatus(errOrResult: unknown): number | undefined {
+  if (!errOrResult || typeof errOrResult !== "object") return undefined;
+  const candidate = errOrResult as { status?: unknown; code?: unknown; message?: unknown };
+  if (typeof candidate.status === "number") return candidate.status;
+  if (typeof candidate.message === "string") {
+    const match = /\bHTTP\s+(401|403)\b/i.exec(candidate.message);
+    if (match) return Number(match[1]);
+  }
+  return undefined;
+}
+
 /**
  * Subscribes to non-PHI clinic queue notifications via:
  * 1. Private Supabase Realtime Broadcast (`clinic-queue:{workspaceId}`, `config: { private: true }`)
- * 2. Bounded, visibility-aware authenticated polling fallback (replaces process-local SSE for serverless compatibility).
+ * 2. Bounded, visibility-aware authenticated polling fallback with exponential backoff on transient
+ *    errors and immediate stop on 401/403 authentication expiry.
  */
 export function useClinicRealtime({
   workspaceId,
   enabled = true,
   debounceMs = 250,
+  basePollMs = POLL_BASE_MS,
+  maxPollMs = POLL_MAX_MS,
   onRefresh,
 }: UseClinicRealtimeOptions) {
   const [mode, setMode] = useState<ClinicRealtimeMode>("idle");
@@ -46,58 +80,156 @@ export function useClinicRealtime({
     }
 
     let cancelled = false;
+    let authRequired = false;
     let broadcastSubscribed = false;
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
-    let pollDelayMs = POLL_BASE_MS;
+    let pollDelayMs = basePollMs;
     let pollInFlight = false;
     let pollingActive = false;
-    let broadcastChannel: ReturnType<ReturnType<typeof getSupabaseBrowserClient>["channel"]> | null = null;
+    let activeAbort: AbortController | null = null;
+    let broadcastChannel: ReturnType<ReturnType<typeof getSupabaseBrowserClient>["channel"]> | null =
+      null;
+
+    const cleanupChannel = () => {
+      if (!broadcastChannel) return;
+      const ch = broadcastChannel;
+      broadcastChannel = null;
+      try {
+        const sb = getSupabaseBrowserClient();
+        void sb.removeChannel(ch);
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+
+    const stopForAuth = () => {
+      if (cancelled || authRequired) return;
+      authRequired = true;
+      pollingActive = false;
+      broadcastSubscribed = false;
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      activeAbort?.abort();
+      activeAbort = null;
+      cleanupChannel();
+      setMode("auth_required");
+    };
+
+    const runRefresh = async (): Promise<"ok" | "transient_error" | "auth_required" | "aborted"> => {
+      if (cancelled || authRequired) return "aborted";
+      activeAbort?.abort();
+      const controller = new AbortController();
+      activeAbort = controller;
+
+      try {
+        const outcome = await onRefreshRef.current({ signal: controller.signal });
+        if (cancelled || controller.signal.aborted) return "aborted";
+
+        if (outcome && typeof outcome === "object" && outcome.ok === false) {
+          if (outcome.status === 401 || outcome.status === 403) {
+            return "auth_required";
+          }
+          return "transient_error";
+        }
+        return "ok";
+      } catch (err) {
+        if (cancelled || controller.signal.aborted || isAbortError(err)) {
+          return "aborted";
+        }
+        const status = extractStatus(err);
+        if (status === 401 || status === 403) {
+          return "auth_required";
+        }
+        return "transient_error";
+      } finally {
+        if (activeAbort === controller) {
+          activeAbort = null;
+        }
+      }
+    };
 
     const triggerRefresh = () => {
-      if (cancelled) return;
-      setLastEventAt(new Date().toISOString());
+      if (cancelled || authRequired) return;
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
-        if (!cancelled) void onRefreshRef.current();
+        if (cancelled || authRequired) return;
+        void runRefresh().then((result) => {
+          if (cancelled) return;
+          if (result === "auth_required") {
+            stopForAuth();
+          } else if (result === "ok") {
+            setLastEventAt(new Date().toISOString());
+          }
+        });
       }, debounceMs);
     };
 
     const scheduleNextPoll = () => {
-      if (cancelled || !pollingActive) return;
-      if (pollTimer) clearTimeout(pollTimer);
+      if (cancelled || authRequired || !pollingActive || broadcastSubscribed) return;
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
         return;
       }
-      pollTimer = setTimeout(async () => {
-        if (cancelled || !pollingActive) return;
-        if (!pollInFlight) {
-          pollInFlight = true;
-          try {
-            await onRefreshRef.current();
-            if (!cancelled) setLastEventAt(new Date().toISOString());
-          } finally {
-            pollInFlight = false;
-          }
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        if (cancelled || authRequired || !pollingActive || broadcastSubscribed) return;
+        if (pollInFlight) {
+          scheduleNextPoll();
+          return;
         }
-        pollDelayMs = Math.min(POLL_MAX_MS, Math.round(pollDelayMs * 1.5));
-        scheduleNextPoll();
+        pollInFlight = true;
+        void runRefresh()
+          .then((result) => {
+            if (cancelled) return;
+            if (result === "auth_required") {
+              stopForAuth();
+              return;
+            }
+            if (result === "ok") {
+              pollDelayMs = basePollMs;
+              setLastEventAt(new Date().toISOString());
+            } else if (result === "transient_error") {
+              pollDelayMs = Math.min(maxPollMs, Math.max(basePollMs, Math.round(pollDelayMs * 1.5)));
+            }
+          })
+          .finally(() => {
+            pollInFlight = false;
+            if (!cancelled && !authRequired && pollingActive && !broadcastSubscribed) {
+              scheduleNextPoll();
+            }
+          });
       }, withJitter(pollDelayMs));
     };
 
     const startPollingFallback = () => {
-      if (cancelled || pollingActive) return;
+      if (cancelled || authRequired || pollingActive || broadcastSubscribed) return;
       pollingActive = true;
-      pollDelayMs = POLL_BASE_MS;
+      pollDelayMs = basePollMs;
       setMode("polling");
       scheduleNextPoll();
     };
 
     const onVisibilityChange = () => {
-      if (cancelled || !pollingActive) return;
+      if (cancelled || authRequired || !pollingActive || broadcastSubscribed) return;
       if (document.visibilityState === "visible") {
-        pollDelayMs = POLL_BASE_MS;
-        scheduleNextPoll();
+        pollDelayMs = basePollMs;
+        if (!pollInFlight) {
+          scheduleNextPoll();
+        }
       } else if (pollTimer) {
         clearTimeout(pollTimer);
         pollTimer = null;
@@ -124,7 +256,7 @@ export function useClinicRealtime({
             triggerRefresh();
           })
           .subscribe((status) => {
-            if (cancelled) return;
+            if (cancelled || authRequired) return;
             if (status === "SUBSCRIBED") {
               broadcastSubscribed = true;
               pollingActive = false;
@@ -144,7 +276,7 @@ export function useClinicRealtime({
           });
         broadcastChannel = ch;
         fallbackTimer = setTimeout(() => {
-          if (!cancelled && !broadcastSubscribed) {
+          if (!cancelled && !authRequired && !broadcastSubscribed) {
             startPollingFallback();
           }
         }, 3000);
@@ -158,22 +290,27 @@ export function useClinicRealtime({
     return () => {
       cancelled = true;
       pollingActive = false;
+      broadcastSubscribed = false;
+      activeAbort?.abort();
+      activeAbort = null;
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }
-      if (timerRef.current) clearTimeout(timerRef.current);
-      if (fallbackTimer) clearTimeout(fallbackTimer);
-      if (pollTimer) clearTimeout(pollTimer);
-      if (broadcastChannel) {
-        try {
-          const sb = getSupabaseBrowserClient();
-          void sb.removeChannel(broadcastChannel);
-        } catch {
-          // Ignore cleanup errors
-        }
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
       }
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      cleanupChannel();
     };
-  }, [workspaceId, enabled, debounceMs]);
+  }, [workspaceId, enabled, debounceMs, basePollMs, maxPollMs]);
 
   return { mode, lastEventAt };
 }
