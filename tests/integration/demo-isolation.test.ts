@@ -663,6 +663,12 @@ afterAll(async () => {
        AND id NOT IN (SELECT workspace_id FROM public.demo_sessions)
        AND id NOT IN (SELECT workspace_id FROM public.consultations WHERE workspace_id IS NOT NULL)
        AND id NOT IN (SELECT demo_workspace_id FROM public.patients WHERE demo_workspace_id IS NOT NULL);
+    UPDATE public.users
+       SET auth_user_id = NULL
+     WHERE email LIKE 'demo.%@cliniq.demo'
+        OR email LIKE 'shared.%@cliniq.demo'
+        OR email LIKE 'rec.%@cliniq.demo'
+        OR email LIKE 'real.clinician.%@hospital.example.org';
   `);
   await Promise.allSettled(createdAuthIds.map((id) => admin.auth.admin.deleteUser(id)));
 });
