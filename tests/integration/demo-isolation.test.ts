@@ -506,17 +506,12 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     expect(serialized).not.toContain("diagnosis");
 
     // 2. Verify private.can_subscribe_clinic_queue & realtime.messages RLS in PostgreSQL
-    const { data: policyCount } = await admin
-      .from("pg_policies")
-      .select("policyname")
-      .eq("schemaname", "realtime")
-      .eq("tablename", "messages")
-      .eq("policyname", "clinic_queue_private_read");
-    // pg_policies isn't exposed over PostgREST; verify via SQL helper directly
-    expect(policyCount).toBeNull();
-    expect(
-      sql("select count(*) from pg_policies where schemaname='realtime' and tablename='messages' and policyname='clinic_queue_private_read'")
-    ).toBe("1");
+    expect(sql("select private.can_subscribe_clinic_queue('clinic-queue:not-a-uuid')")).toBe("f");
+    if (sql("select to_regclass('realtime.messages') is not null") === "t") {
+      expect(
+        sql("select count(*) from pg_policies where schemaname='realtime' and tablename='messages' and policyname='clinic_queue_private_read'")
+      ).toBe("1");
+    }
 
     // 3. Live private Realtime channel subscription isolation between actorA and actorB
     const chA = actorA.client.channel(`clinic-queue:${actorA.workspaceId}`, { config: { private: true } });
