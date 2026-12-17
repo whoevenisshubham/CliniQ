@@ -7,6 +7,7 @@ import {
   getVerifiedAuthSessionId,
   isDemoAccountEmail,
   provisionIsolatedDemoSession,
+  retireIsolatedDemoSession,
 } from "@/lib/server/demo/session";
 import { errorResponse, HttpError, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
 
@@ -24,6 +25,8 @@ export async function POST(request: Request) {
     const client = await getSupabaseServerClient();
     const { data: signInData, error } = await client.auth.signInWithPassword({ email: input.email, password: input.password });
     if (error) throw new HttpError(401, "LOGIN_FAILED", "Sign-in failed. Check your credentials and try again.");
+
+    let provisioned: { userId: string; cookieValue: string; authSessionId: string } | null = null;
     try {
       const user = await resolvePrincipal(client, { bootstrapDemoLogin: isDemoAccountEmail(input.email) });
       let demoSession: Awaited<ReturnType<typeof provisionIsolatedDemoSession>> = null;
@@ -53,6 +56,11 @@ export async function POST(request: Request) {
             "Unable to start an isolated demo sandbox. Please try again."
           );
         }
+        provisioned = {
+          userId: user.id,
+          cookieValue: demoSession.cookieValue,
+          authSessionId,
+        };
         user.memberships = user.role === "patient" ? [] : [{ workspace_id: demoSession.workspaceId, role: user.role, status: "active" }];
       }
       const res = privateJson({
@@ -75,6 +83,12 @@ export async function POST(request: Request) {
       }
       return res;
     } catch (error) {
+      if (provisioned) {
+        const comp = await retireIsolatedDemoSession(provisioned);
+        if (!comp.retired) {
+          console.error(JSON.stringify({ event: "demo_provisioning_compensation_failed", reason: comp.reason ?? "UNKNOWN" }));
+        }
+      }
       await client.auth.signOut({ scope: "local" });
       try { (await cookies()).delete(DEMO_COOKIE_NAME); } catch {}
       throw error;

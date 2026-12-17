@@ -6,7 +6,8 @@ import { HttpError } from "@/lib/server/http";
 
 export const DEMO_COOKIE_NAME = "cliniq_demo_sid";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const STORAGE_OBJECT_RE = /^[0-9a-f-]+\/[0-9a-f-]+$/i;
+const STORAGE_OBJECT_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function hmacSecret(): string {
   const configured = process.env.DEMO_SESSION_SECRET;
@@ -55,38 +56,31 @@ export function extractAuthSessionId(accessToken: string | null | undefined): st
 }
 
 /**
- * Resolves the verified Supabase Auth session_id using SDK getClaims() (server-verified JWT),
- * checking sub === expectedAuthUserId when provided. Never trusts client headers or bodies.
+ * Resolves the verified Supabase Auth session_id exclusively via SDK getClaims() (server/JWKS-verified JWT).
+ * Never downgrades to unverified payload decoding and never trusts client headers or bodies.
  */
 export async function getVerifiedAuthSessionId(
   client: SupabaseClient,
   expectedAuthUserId?: string,
-  verifiedSignInToken?: string | null
+  jwt?: string | null
 ): Promise<string | null> {
-  const authApi = client.auth as unknown as {
-    getClaims?: (jwt?: string) => Promise<{ data?: { claims?: Record<string, unknown> } | null; error?: unknown }>;
-  };
-  if (typeof authApi.getClaims === "function") {
-    try {
-      const { data, error } = await authApi.getClaims(verifiedSignInToken ?? undefined);
-      const claims = data?.claims;
-      if (!error && claims) {
-        if (expectedAuthUserId && claims.sub !== expectedAuthUserId) {
-          return null;
-        }
-        const sid = claims.session_id;
-        if (typeof sid === "string" && UUID_RE.test(sid)) {
-          return sid;
-        }
-      }
-    } catch {
-      // Fall through to verified sign-in token check below if applicable
+  if (typeof client.auth?.getClaims !== "function") {
+    return null;
+  }
+  try {
+    const { data, error } = await client.auth.getClaims(jwt ?? undefined);
+    const claims = data?.claims;
+    if (error || !claims) {
+      return null;
     }
+    if (expectedAuthUserId && claims.sub !== expectedAuthUserId) {
+      return null;
+    }
+    const sid = claims.session_id;
+    return typeof sid === "string" && UUID_RE.test(sid) ? sid : null;
+  } catch {
+    return null;
   }
-  if (verifiedSignInToken) {
-    return extractAuthSessionId(verifiedSignInToken);
-  }
-  return null;
 }
 
 export function hashDemoToken(token: string): string {

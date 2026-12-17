@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
 import { localConfiguration, sql } from "../../scripts/local-supabase.mjs";
 import { hashDemoToken, extractAuthSessionId } from "@/lib/server/demo/session";
+import { subscribeQueueWorkspace, broadcastQueueChange } from "@/lib/server/realtime/queue-broadcast";
 import { resolveActiveWorkspaceId } from "@/lib/server/scope";
 import { emptySnapshot } from "@/lib/contracts/clinical";
 import { HttpError } from "@/lib/server/http";
@@ -487,6 +488,122 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     expect(done.data).toMatchObject({ updated: true, pending: 0, failed: 0 });
     const { data: finalSession } = await admin.from("demo_sessions").select("status").eq("id", pp.data.sessionId).single();
     expect(finalSession?.status).toBe("cleaned");
+  });
+
+  it("enforces M8 private Realtime topic authorization, SSE non-PHI isolation, and Storage outbox recovery", async () => {
+    // 1. SSE in-process bus delivers non-PHI payload strictly to matching workspace
+    const receivedA: unknown[] = [];
+    const receivedB: unknown[] = [];
+    const unsubA = subscribeQueueWorkspace(actorA.workspaceId, (e) => receivedA.push(e));
+    const unsubB = subscribeQueueWorkspace(actorB.workspaceId, (e) => receivedB.push(e));
+    await broadcastQueueChange(actorA.workspaceId, { type: "queue_updated", queueId: randomUUID(), status: "waiting" });
+    unsubA();
+    unsubB();
+    expect(receivedA).toHaveLength(1);
+    expect(receivedB).toHaveLength(0);
+    const serialized = JSON.stringify(receivedA[0]);
+    expect(serialized).not.toContain("patient_name");
+    expect(serialized).not.toContain("diagnosis");
+
+    // 2. Verify private.can_subscribe_clinic_queue & realtime.messages RLS in PostgreSQL
+    const { data: policyCount } = await admin
+      .from("pg_policies")
+      .select("policyname")
+      .eq("schemaname", "realtime")
+      .eq("tablename", "messages")
+      .eq("policyname", "clinic_queue_private_read");
+    // pg_policies isn't exposed over PostgREST; verify via SQL helper directly
+    expect(policyCount).toBeNull();
+    expect(
+      sql("select count(*) from pg_policies where schemaname='realtime' and tablename='messages' and policyname='clinic_queue_private_read'")
+    ).toBe("1");
+
+    // 3. Live private Realtime channel subscription isolation between actorA and actorB
+    const chA = actorA.client.channel(`clinic-queue:${actorA.workspaceId}`, { config: { private: true } });
+    const chCross = actorB.client.channel(`clinic-queue:${actorA.workspaceId}`, { config: { private: true } });
+
+    const subA = await new Promise<string>((resolve) => {
+      const timer = setTimeout(() => resolve("TIMED_OUT"), 5000);
+      chA.subscribe((status) => {
+        if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          clearTimeout(timer);
+          resolve(status);
+        }
+      });
+    });
+    const subCross = await new Promise<string>((resolve) => {
+      const timer = setTimeout(() => resolve("TIMED_OUT"), 5000);
+      chCross.subscribe((status) => {
+        if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          clearTimeout(timer);
+          resolve(status);
+        }
+      });
+    });
+    expect(subA).toBe("SUBSCRIBED");
+    expect(subCross).not.toBe("SUBSCRIBED");
+    await actorA.client.removeChannel(chA);
+    await actorB.client.removeChannel(chCross);
+
+    // 4. Storage outbox 3-failure -> cleanup_failed -> operator requeue_failed_demo_storage_cleanup -> cleaned
+    const pw = randomUUID() + randomUUID();
+    const uId = randomUUID();
+    const uEmail = `demo.retry.${randomUUID()}@cliniq.demo`;
+    const uAuth = await admin.auth.admin.createUser({ email: uEmail, password: pw, email_confirm: true });
+    expect((await admin.from("users").insert({ id: uId, auth_user_id: uAuth.data.user!.id, email: uEmail, name: "Retry Patient", role: "patient", is_active: true, is_demo: true })).error).toBeNull();
+    const uClient = createClient(cfg.API_URL, cfg.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    const uSign = await uClient.auth.signInWithPassword({ email: uEmail, password: pw });
+    const uSid = extractAuthSessionId(uSign.data.session?.access_token)!;
+    const prov = await admin.rpc("provision_demo_session", {
+      p_owner_user_id: uId,
+      p_owner_auth_user_id: uAuth.data.user!.id,
+      p_role: "patient",
+      p_session_token_hash: hashDemoToken("retry-" + randomUUID()),
+      p_auth_session_id: uSid,
+    });
+    const patId = prov.data.patientId as string;
+    const dId = randomUUID();
+    const vId = randomUUID();
+    expect((await admin.from("documents").insert({ id: dId, patient_id: patId, created_by: uId, title: "Retry Report", status: "ready" })).error).toBeNull();
+    expect((await admin.from("document_versions").insert({ id: vId, document_id: dId, version_no: 1, object_key: `${dId}/${vId}`, mime: "text/plain", byte_size: 16, sha256: "e".repeat(64) })).error).toBeNull();
+
+    sql(`update public.demo_sessions set expires_at = now() - interval '1 minute' where id = '${prov.data.sessionId}'`);
+    await admin.rpc("cleanup_demo_session", { p_session_id: prov.data.sessionId });
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      sql(`update public.demo_storage_cleanup_queue set next_retry_at = now() - interval '1 second' where session_id = '${prov.data.sessionId}'`);
+      const claimed = await admin.rpc("claim_demo_storage_cleanup", { p_worker_id: "test-w", p_limit: 10 });
+      const row = (claimed.data ?? []).find((r: { session_id: string }) => r.session_id === prov.data.sessionId);
+      expect(row).toBeTruthy();
+      await admin.rpc("complete_demo_storage_cleanup", {
+        p_id: row.id,
+        p_claim_token: row.claim_token,
+        p_outcome: "failed",
+        p_error_code: "STORAGE_REMOVE_ERROR",
+      });
+    }
+
+    const { data: failedSess } = await admin.from("demo_sessions").select("status").eq("id", prov.data.sessionId).single();
+    expect(failedSess?.status).toBe("cleanup_failed");
+
+    const { data: failedItem } = await admin.from("demo_storage_cleanup_queue").select("id").eq("session_id", prov.data.sessionId).single();
+    const reqRes = await admin.rpc("requeue_failed_demo_storage_cleanup", {
+      p_item_ids: [failedItem!.id],
+      p_operator_note: "test_retry",
+    });
+    expect(reqRes.data).toMatchObject({ requeued: 1, skipped: 0 });
+
+    const claimedOk = await admin.rpc("claim_demo_storage_cleanup", { p_worker_id: "test-w2", p_limit: 10 });
+    const rowOk = (claimedOk.data ?? []).find((r: { session_id: string }) => r.session_id === prov.data.sessionId);
+    expect(rowOk).toBeTruthy();
+    await admin.rpc("complete_demo_storage_cleanup", {
+      p_id: rowOk.id,
+      p_claim_token: rowOk.claim_token,
+      p_outcome: "deleted",
+      p_error_code: null,
+    });
+    const { data: recoveredSess } = await admin.from("demo_sessions").select("status").eq("id", prov.data.sessionId).single();
+    expect(recoveredSess?.status).toBe("cleaned");
   });
 });
 

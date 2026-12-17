@@ -78,5 +78,5 @@
 
 ## 4. Current Workspace State
 
-1. **Completed Milestones:** M0–M7.2 (`202612160003_m7_2_session_binding.sql`, mandatory non-null `auth_session_id` + `getClaims()` verification, unique active index, atomic `rotate_demo_session`, `SKIP LOCKED` Storage cleanup lifecycle, role-graph integrity, and real-UI Playwright E2E acceptance).
-2. **Remaining User-Owned Actions:** Optional live interactive Google sign-in test using a personal Google account on `/login`, and explicit owner authorization before merging `codex/v2-containment` into `main` or applying additive migrations to hosted preview/production.
+1. **Completed Milestones:** M0–M8 (`202612170001_m8_realtime_auth_and_cleanup.sql`, strict `getClaims()` without fallback, login provisioning compensation, private Realtime Broadcast RLS + SSE parity, `CRON_SECRET` cleanup endpoint + `demo:cleanup` CLI, `provider:acceptance` script, and expanded E2E/integration tests).
+2. **Remaining User-Owned Actions:** Owner-authorized rollout of `202612150001`..`202612170001` to `vjlbulywfkixfdsibqgc`, Realtime public-channel disablement in Supabase Dashboard, `CRON_SECRET` scheduling, optional live provider/OAuth acceptance, and merging `codex/v2-containment` into `main`.

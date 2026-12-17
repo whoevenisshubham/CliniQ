@@ -84,7 +84,9 @@ export function useClinicRealtime({
       try {
         const sb = getSupabaseBrowserClient();
         const ch = sb
-          .channel(`clinic-queue:${workspaceId}`)
+          .channel(`clinic-queue:${workspaceId}`, {
+            config: { private: true },
+          })
           .on("broadcast", { event: "clinic_event" }, () => {
             triggerRefresh();
           })

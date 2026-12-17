@@ -50,7 +50,9 @@ export async function broadcastQueueChange(
   try {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
     const admin = getSupabaseAdminClient();
-    const channel = admin.channel(`clinic-queue:${workspaceId}`);
+    const channel = admin.channel(`clinic-queue:${workspaceId}`, {
+      config: { private: true },
+    });
     await channel.send({
       type: "broadcast",
       event: "clinic_event",

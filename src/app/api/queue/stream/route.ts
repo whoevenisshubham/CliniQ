@@ -18,19 +18,23 @@ export async function GET(request: Request) {
     }
 
     if (principal.role === "patient") {
-      const { data: patient } = await admin
-        .from("patients")
-        .select("id")
-        .eq("user_id", principal.id)
-        .maybeSingle();
-      if (patient) {
-        const { data: rels } = await admin
-          .from("care_relationships")
-          .select("workspace_id")
-          .eq("patient_id", patient.id)
-          .is("revoked_at", null);
-        for (const r of rels ?? []) {
-          if (r.workspace_id) workspaceIds.add(r.workspace_id);
+      if (principal.demoSession) {
+        workspaceIds.add(principal.demoSession.workspaceId);
+      } else {
+        const { data: patient } = await admin
+          .from("patients")
+          .select("id")
+          .eq("user_id", principal.id)
+          .maybeSingle();
+        if (patient) {
+          const { data: rels } = await admin
+            .from("care_relationships")
+            .select("workspace_id")
+            .eq("patient_id", patient.id)
+            .is("revoked_at", null);
+          for (const r of rels ?? []) {
+            if (r.workspace_id) workspaceIds.add(r.workspace_id);
+          }
         }
       }
     }

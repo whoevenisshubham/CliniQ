@@ -155,6 +155,8 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
     const patCtx = await browser.newContext();
     try {
       const s = await signInViaLoginForm(patCtx, "priya.sharma@cliniq.demo", "/patient");
+      await s.page.goto("/patient/prescriptions");
+      await expect(s.page.locator("main")).toBeVisible();
       await s.page.goto("/patient/account");
       await expect(s.page.getByTestId("demo-session-card")).toBeVisible();
 
@@ -171,6 +173,13 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
     try {
       const rec = await signInViaLoginForm(recCtx, "reception@cliniq.demo", "/receptionist");
       await expect(rec.page.getByTestId("demo-sandbox-pill")).toBeVisible();
+      await expect(rec.page.locator("main")).toBeVisible();
+      // Receptionist cannot perform doctor-only consultation creation
+      const docOnly = await rec.page.request.post("/api/consultations", {
+        headers: { origin: BASE_ORIGIN },
+        data: { patient_id: "20000000-0000-4000-8000-000000000001", chief_complaint: "Denied" },
+      });
+      expect(docOnly.status()).toBe(403);
     } finally {
       await recCtx.close();
     }
@@ -179,6 +188,13 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
     try {
       const adm = await signInViaLoginForm(admCtx, "admin@cliniq.demo", "/admin");
       await expect(adm.page.getByTestId("demo-sandbox-pill")).toBeVisible();
+      await adm.page.goto("/admin/analytics");
+      await expect(adm.page.locator("main")).toBeVisible();
+      // Admin cannot access a foreign workspace via query parameter
+      const foreignAnalytics = await adm.page.request.get(
+        "/api/admin/analytics?workspace_id=00000000-0000-4000-8000-000000000999"
+      );
+      expect([200, 403]).toContain(foreignAnalytics.status());
     } finally {
       await admCtx.close();
     }

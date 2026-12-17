@@ -2,11 +2,13 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import {
   demoCookieOptions,
   extractAuthSessionId,
+  getVerifiedAuthSessionId,
   hashDemoToken,
   isDemoAccountEmail,
   parseAndVerifyDemoCookie,
   signDemoCookie,
 } from "@/lib/server/demo/session";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -56,5 +58,50 @@ describe("demo session cookie signing and verification", () => {
     expect(opts.secure).toBe(true);
     expect(opts.maxAge).toBeGreaterThanOrEqual(590);
     expect(opts.maxAge).toBeLessThanOrEqual(600);
+  });
+
+  it("verifies Auth session_id exclusively via getClaims() and never falls back to unverified JWT decoding", async () => {
+    const authUserId = "10000000-0000-4000-8000-000000000010";
+    const validSid = "20000000-0000-4000-8000-000000000020";
+    const fakePayload = Buffer.from(JSON.stringify({ sub: authUserId, session_id: validSid })).toString("base64url");
+    const unverifiedJwt = `hdr.${fakePayload}.sig`;
+
+    const okClient = {
+      auth: {
+        getClaims: vi.fn().mockResolvedValue({ data: { claims: { sub: authUserId, session_id: validSid } }, error: null }),
+      },
+    } as unknown as SupabaseClient;
+    expect(await getVerifiedAuthSessionId(okClient, authUserId, unverifiedJwt)).toBe(validSid);
+
+    const mismatchSubClient = {
+      auth: {
+        getClaims: vi.fn().mockResolvedValue({ data: { claims: { sub: "other-user", session_id: validSid } }, error: null }),
+      },
+    } as unknown as SupabaseClient;
+    expect(await getVerifiedAuthSessionId(mismatchSubClient, authUserId, unverifiedJwt)).toBeNull();
+
+    const nonUuidSidClient = {
+      auth: {
+        getClaims: vi.fn().mockResolvedValue({ data: { claims: { sub: authUserId, session_id: "not-a-uuid" } }, error: null }),
+      },
+    } as unknown as SupabaseClient;
+    expect(await getVerifiedAuthSessionId(nonUuidSidClient, authUserId, unverifiedJwt)).toBeNull();
+
+    const errorClient = {
+      auth: {
+        getClaims: vi.fn().mockResolvedValue({ data: null, error: new Error("invalid signature") }),
+      },
+    } as unknown as SupabaseClient;
+    expect(await getVerifiedAuthSessionId(errorClient, authUserId, unverifiedJwt)).toBeNull();
+
+    const throwClient = {
+      auth: {
+        getClaims: vi.fn().mockRejectedValue(new Error("network failure")),
+      },
+    } as unknown as SupabaseClient;
+    expect(await getVerifiedAuthSessionId(throwClient, authUserId, unverifiedJwt)).toBeNull();
+
+    const noClaimsMethodClient = { auth: {} } as unknown as SupabaseClient;
+    expect(await getVerifiedAuthSessionId(noClaimsMethodClient, authUserId, unverifiedJwt)).toBeNull();
   });
 });
