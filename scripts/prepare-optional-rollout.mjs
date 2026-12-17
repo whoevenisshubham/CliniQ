@@ -64,11 +64,16 @@ export function buildDeterministicRolloutReport(root = process.cwd()) {
     throw new Error('UNREVIEWED_ADDITIVE_PLAN');
   }
 
-  const executionOrder = files.map((file, idx) => ({
-    order: idx + 1,
-    file,
-    ...plan.manifest[file],
-  }));
+  const executionOrder = files.map((file, idx) => {
+    const meta = plan.manifest[file];
+    return {
+      order: idx + 1,
+      file,
+      committedSha256: meta.committedSha256,
+      executedLFNormalizedSha256: meta.executedLFNormalizedSha256,
+      matchesCommitted: meta.matchesCommitted,
+    };
+  });
 
   const inputFingerprint = computeInputFingerprint({ accepted, executionOrder });
 
