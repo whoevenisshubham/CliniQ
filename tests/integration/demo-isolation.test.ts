@@ -31,6 +31,7 @@ let nonDemoClient: SupabaseClient;
 let nonDemoId: string;
 let nonDemoAuthId: string;
 let nonDemoAuthSid: string;
+const createdAuthIds: string[] = [];
 
 beforeAll(async () => {
   const pw = randomUUID() + randomUUID();
@@ -40,6 +41,7 @@ beforeAll(async () => {
     const authRes = await admin.auth.admin.createUser({ email, password: pw, email_confirm: true });
     expect(authRes.error).toBeNull();
     const authId = authRes.data.user!.id;
+    createdAuthIds.push(authId);
     expect(
       (
         await admin.from("users").insert({
@@ -80,6 +82,7 @@ beforeAll(async () => {
   const ndAuth = await admin.auth.admin.createUser({ email: nonDemoEmail, password: pw, email_confirm: true });
   expect(ndAuth.error).toBeNull();
   nonDemoAuthId = ndAuth.data.user!.id;
+  createdAuthIds.push(nonDemoAuthId);
   expect(
     (
       await admin.from("users").insert({
@@ -331,6 +334,7 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     const authCreate = await admin.auth.admin.createUser({ email: sharedEmail, password: pw, email_confirm: true });
     expect(authCreate.error).toBeNull();
     const sharedAuthId = authCreate.data.user!.id;
+    createdAuthIds.push(sharedAuthId);
 
     expect(
       (
@@ -418,6 +422,7 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     const recId = randomUUID();
     const recEmail = `rec.${randomUUID()}@cliniq.demo`;
     const recAuth = await admin.auth.admin.createUser({ email: recEmail, password: pw, email_confirm: true });
+    createdAuthIds.push(recAuth.data.user!.id);
     expect(
       (await admin.from("users").insert({ id: recId, auth_user_id: recAuth.data.user!.id, email: recEmail, name: "Demo Receptionist", role: "receptionist", is_active: true, is_demo: true })).error
     ).toBeNull();
@@ -441,6 +446,7 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     const patUserId = randomUUID();
     const patEmail = `shared.patient.${randomUUID()}@cliniq.demo`;
     const patAuth = await admin.auth.admin.createUser({ email: patEmail, password: pw, email_confirm: true });
+    createdAuthIds.push(patAuth.data.user!.id);
     expect(
       (await admin.from("users").insert({ id: patUserId, auth_user_id: patAuth.data.user!.id, email: patEmail, name: "Shared Demo Patient", role: "patient", is_active: true, is_demo: true })).error
     ).toBeNull();
@@ -556,6 +562,7 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     const uId = randomUUID();
     const uEmail = `demo.retry.${randomUUID()}@cliniq.demo`;
     const uAuth = await admin.auth.admin.createUser({ email: uEmail, password: pw, email_confirm: true });
+    createdAuthIds.push(uAuth.data.user!.id);
     expect((await admin.from("users").insert({ id: uId, auth_user_id: uAuth.data.user!.id, email: uEmail, name: "Retry Patient", role: "patient", is_active: true, is_demo: true })).error).toBeNull();
     const uClient = createClient(cfg.API_URL, cfg.ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
     const uSign = await uClient.auth.signInWithPassword({ email: uEmail, password: pw });
@@ -613,8 +620,8 @@ describe("M7/M7.2 isolated demo session architecture", () => {
   });
 });
 
-afterAll(() => {
-  // Remove test-local synthetic demo sandboxes so subsequent `setup:demo:local` stays within its 12-workspace cap
+afterAll(async () => {
+  // Remove test-local synthetic demo sandboxes & auth users so subsequent `setup:demo:local` stays within caps
   sql(`
     WITH target_ws AS (
       SELECT ds.workspace_id
@@ -657,4 +664,5 @@ afterAll(() => {
        AND id NOT IN (SELECT workspace_id FROM public.consultations WHERE workspace_id IS NOT NULL)
        AND id NOT IN (SELECT demo_workspace_id FROM public.patients WHERE demo_workspace_id IS NOT NULL);
   `);
+  await Promise.allSettled(createdAuthIds.map((id) => admin.auth.admin.deleteUser(id)));
 });
