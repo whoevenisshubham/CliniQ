@@ -1,8 +1,9 @@
 {
-  "sourceSha": "46ab94a63d92dabe1764f672104ee5da232859b8",
+  "generatorVersion": "2",
+  "inputFingerprint": "bae5eaf7d8dc04d13c38f701f639052b9e542580e92b41df7fa2f7d3c14451eb",
   "targetProjectRef": "vjlbulywfkixfdsibqgc",
   "remoteSchemaState": "NOT_VERIFIED",
-  "forwardMigrationCount": 21,
+  "forwardMigrationCount": 22,
   "scope": "prepared only; no remote connection or enablement",
   "accepted": {
     "lastReconciledSource": "e04fbcabcd3d6555ac6aa186b61e55348843953c",
@@ -192,9 +193,16 @@
       "workingTreeRawSha256": "68cc000728999ba1655822f570c4cf16b266c67a4c0be15c6ee9af61d37679d6",
       "executedLFNormalizedSha256": "68cc000728999ba1655822f570c4cf16b266c67a4c0be15c6ee9af61d37679d6",
       "matchesCommitted": true
+    },
+    {
+      "order": 22,
+      "file": "supabase/migrations/202612170003_m8_2_immutable_cleanup_audit.sql",
+      "committedSha256": "9e24dd841d9402f9db7a4c694e3b4b716121e4f2e261ea1906a4c6e591b70e8c",
+      "workingTreeRawSha256": "9e24dd841d9402f9db7a4c694e3b4b716121e4f2e261ea1906a4c6e591b70e8c",
+      "executedLFNormalizedSha256": "9e24dd841d9402f9db7a4c694e3b4b716121e4f2e261ea1906a4c6e591b70e8c",
+      "matchesCommitted": true
     }
   ],
-  "newAllowanceRows": 0,
   "readOnlyPreflight": "scripts/optional-rollout-preflight.sql",
   "readOnlyPostflight": "scripts/optional-rollout-postflight.sql",
   "rollback": "Disable optional flags and use compatible app; never destructive down migration/reset/provisioning rerun"
