@@ -2,6 +2,9 @@ import { createClient } from "@supabase/supabase-js";
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 
+const ALLOWED_PREVIEW_REFS = new Set(["vjlbulywfkixfdsibqgc"]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function loadEnvLocal() {
   const envPath = path.join(process.cwd(), ".env.local");
   if (!existsSync(envPath)) return;
@@ -16,64 +19,123 @@ function loadEnvLocal() {
   }
 }
 
-loadEnvLocal();
+export function parseCleanupCliArgs(argv: string[]) {
+  let dryRun = true;
+  let apply = false;
+  let projectRef = "";
+  let confirmRef = "";
+  let ids: string[] = [];
 
-const args = process.argv.slice(2);
-const apply = args.includes("--apply");
-const requeueIdx = args.findIndex((a) => a.startsWith("--ids="));
-const explicitIds = requeueIdx >= 0 ? args[requeueIdx].slice(6).split(",").map((s) => s.trim()).filter(Boolean) : [];
+  for (const arg of argv) {
+    if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--apply") {
+      apply = true;
+      dryRun = false;
+    } else if (arg.startsWith("--project-ref=")) {
+      projectRef = arg.slice("--project-ref=".length).trim();
+    } else if (arg.startsWith("--confirm-ref=")) {
+      confirmRef = arg.slice("--confirm-ref=".length).trim();
+    } else if (arg.startsWith("--ids=")) {
+      const rawIds = arg.slice("--ids=".length).split(",").map((s) => s.trim()).filter(Boolean);
+      const invalid = rawIds.filter((id) => !UUID_RE.test(id));
+      if (invalid.length > 0) {
+        throw new Error(`INVALID_UUID_IDS:${invalid.join(",")}`);
+      }
+      if (new Set(rawIds).size !== rawIds.length) {
+        throw new Error("DUPLICATE_IDS_REJECTED");
+      }
+      ids = rawIds;
+    } else {
+      throw new Error(`UNKNOWN_CLI_FLAG:${arg}`);
+    }
+  }
 
-const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!url || !key) {
-  console.error("Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.");
-  process.exit(1);
+  if (!projectRef) {
+    throw new Error("PROJECT_REF_REQUIRED");
+  }
+  if (!ALLOWED_PREVIEW_REFS.has(projectRef)) {
+    throw new Error(`UNALLOWED_PROJECT_REF:${projectRef}`);
+  }
+  if (apply) {
+    if (confirmRef !== projectRef) {
+      throw new Error("CONFIRM_REF_MISMATCH");
+    }
+    if (ids.length === 0) {
+      throw new Error("EXPLICIT_IDS_REQUIRED");
+    }
+  }
+
+  return { dryRun, apply, projectRef, confirmRef, ids };
 }
 
-const admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const { data: failedRows, error: qErr } = await admin
-  .from("demo_storage_cleanup_queue")
-  .select("id,session_id,workspace_id,bucket_id,status,attempts,error_code,created_at")
-  .eq("status", "failed")
-  .order("created_at", { ascending: true })
-  .limit(50);
-
-if (qErr) {
-  console.error("Failed to query demo_storage_cleanup_queue.");
-  process.exit(1);
+export function extractSupabaseProjectRef(supabaseUrl: string | undefined): string | null {
+  if (!supabaseUrl) return null;
+  try {
+    const parsed = new URL(supabaseUrl);
+    const match = parsed.hostname.match(/^([a-z0-9-]+)\.supabase\.co$/i);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
 }
 
-if (!apply) {
-  console.log(JSON.stringify({
-    mode: "dry-run",
-    failedItems: (failedRows ?? []).length,
-    items: (failedRows ?? []).map((r) => ({
-      id: r.id,
-      sessionId: r.session_id,
-      workspaceId: r.workspace_id,
-      attempts: r.attempts,
-      errorCode: r.error_code,
-    })),
-  }, null, 2));
-  process.exit(0);
+async function main() {
+  loadEnvLocal();
+  const opts = parseCleanupCliArgs(process.argv.slice(2));
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) {
+    throw new Error("MISSING_SUPABASE_CREDENTIALS");
+  }
+
+  const configuredRef = extractSupabaseProjectRef(url);
+  if (!configuredRef || configuredRef !== opts.projectRef) {
+    throw new Error(`CONFIGURED_URL_REF_MISMATCH:${configuredRef ?? "unknown"}!=${opts.projectRef}`);
+  }
+
+  const admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data: failedRows, error: qErr } = await admin
+    .from("demo_storage_cleanup_queue")
+    .select("id,session_id,workspace_id,bucket_id,status,attempts,error_code,created_at")
+    .eq("status", "failed")
+    .order("created_at", { ascending: true })
+    .limit(50);
+
+  if (qErr) {
+    throw new Error("QUERY_CLEANUP_QUEUE_FAILED");
+  }
+
+  if (!opts.apply) {
+    console.log(JSON.stringify({
+      mode: "dry-run",
+      targetProjectRef: opts.projectRef,
+      failedItems: (failedRows ?? []).length,
+      items: (failedRows ?? []).map((r) => ({
+        id: r.id,
+        sessionId: r.session_id,
+        workspaceId: r.workspace_id,
+        attempts: r.attempts,
+        errorCode: r.error_code,
+      })),
+    }, null, 2));
+    return;
+  }
+
+  const { data: requeued, error: rErr } = await admin.rpc("requeue_failed_demo_storage_cleanup", {
+    p_item_ids: opts.ids,
+    p_recovery_reason: "OPERATOR_RETRY",
+    p_operator_source: "cli",
+  });
+  if (rErr) {
+    throw new Error(`REQUEUE_RPC_FAILED:${rErr.message}`);
+  }
+  console.log(JSON.stringify({ mode: "apply", targetProjectRef: opts.projectRef, result: requeued }, null, 2));
 }
 
-const validIds = explicitIds.filter((id) => UUID_RE.test(id));
-if (validIds.length === 0) {
-  console.error("Operator --apply requires explicit --ids=<uuid1>,<uuid2>.");
-  process.exit(1);
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("demo-cleanup.mjs")) {
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
 }
-
-const { data: requeued, error: rErr } = await admin.rpc("requeue_failed_demo_storage_cleanup", {
-  p_item_ids: validIds,
-  p_operator_note: "operator_cli_retry",
-});
-
-if (rErr) {
-  console.error("Requeue RPC failed:", rErr.message);
-  process.exit(1);
-}
-
-console.log(JSON.stringify({ mode: "apply", result: requeued }, null, 2));

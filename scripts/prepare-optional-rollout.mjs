@@ -26,7 +26,8 @@ const expected=[
   'supabase/migrations/202612160002_m7_1_demo_isolation_hardening.sql',
   'supabase/migrations/202612160003_m7_2_session_binding.sql',
   'supabase/migrations/202612170001_m8_realtime_auth_and_cleanup.sql',
+  'supabase/migrations/202612170002_m8_1_release_gate_hardening.sql',
 ];
 if(files.join('|')!==expected.join('|')||files.some(f=>!plan.manifest[f].matchesCommitted))throw Error('UNREVIEWED_ADDITIVE_PLAN');
-const report={sourceSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),targetProjectRef:'vjlbulywfkixfdsibqgc',scope:'prepared only; no remote connection or enablement',accepted,executionOrder:files.map(file=>({file,...plan.manifest[file]})),newAllowanceRows:0,readOnlyPreflight:'scripts/optional-rollout-preflight.sql',readOnlyPostflight:'scripts/optional-rollout-postflight.sql',rollback:'Disable optional flags and use compatible app; never destructive down migration/reset/provisioning rerun'};
-mkdirSync('tests/infra/.runtime',{recursive:true});writeFileSync('tests/infra/.runtime/optional-rollout.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report));
+const report={sourceSha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),targetProjectRef:'vjlbulywfkixfdsibqgc',remoteSchemaState:'NOT_VERIFIED',forwardMigrationCount:files.length,scope:'prepared only; no remote connection or enablement',accepted,executionOrder:files.map((file,idx)=>({order:idx+1,file,...plan.manifest[file]})),newAllowanceRows:0,readOnlyPreflight:'scripts/optional-rollout-preflight.sql',readOnlyPostflight:'scripts/optional-rollout-postflight.sql',rollback:'Disable optional flags and use compatible app; never destructive down migration/reset/provisioning rerun'};
+mkdirSync('tests/infra/.runtime',{recursive:true});writeFileSync('tests/infra/.runtime/optional-rollout.json',JSON.stringify(report,null,2));writeFileSync('docs/rollout/generated-rollout-plan.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report));

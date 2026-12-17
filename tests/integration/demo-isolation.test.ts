@@ -599,12 +599,30 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     const { data: failedSess } = await admin.from("demo_sessions").select("status").eq("id", prov.data.sessionId).single();
     expect(failedSess?.status).toBe("cleanup_failed");
 
-    const { data: failedItem } = await admin.from("demo_storage_cleanup_queue").select("id").eq("session_id", prov.data.sessionId).single();
+    // Stale claim_token must be rejected
+    const staleClaim = await admin.rpc("complete_demo_storage_cleanup", {
+      p_id: (await admin.from("demo_storage_cleanup_queue").select("id").eq("session_id", prov.data.sessionId).single()).data!.id,
+      p_claim_token: randomUUID(),
+      p_outcome: "deleted",
+      p_error_code: null,
+    });
+    expect(staleClaim.data).toMatchObject({ updated: false, reason: "STALE_CLAIM" });
+
+    const { data: failedItem } = await admin.from("demo_storage_cleanup_queue").select("id,error_code").eq("session_id", prov.data.sessionId).single();
+    expect(failedItem?.error_code).toBe("STORAGE_REMOVE_ERROR");
+
     const reqRes = await admin.rpc("requeue_failed_demo_storage_cleanup", {
       p_item_ids: [failedItem!.id],
-      p_operator_note: "test_retry",
+      p_recovery_reason: "OPERATOR_RETRY",
+      p_operator_source: "cli",
     });
     expect(reqRes.data).toMatchObject({ requeued: 1, skipped: 0 });
+
+    // Original error_code must be preserved and operator audit row created
+    const { data: afterReqItem } = await admin.from("demo_storage_cleanup_queue").select("error_code,status").eq("id", failedItem!.id).single();
+    expect(afterReqItem).toMatchObject({ error_code: "STORAGE_REMOVE_ERROR", status: "pending" });
+    const { data: auditRow } = await admin.from("demo_cleanup_operator_audit").select("prior_status,new_status,recovery_reason,operator_source").eq("item_id", failedItem!.id).single();
+    expect(auditRow).toMatchObject({ prior_status: "failed", new_status: "pending", recovery_reason: "OPERATOR_RETRY", operator_source: "cli" });
 
     const claimedOk = await admin.rpc("claim_demo_storage_cleanup", { p_worker_id: "test-w2", p_limit: 10 });
     const rowOk = (claimedOk.data ?? []).find((r: { session_id: string }) => r.session_id === prov.data.sessionId);

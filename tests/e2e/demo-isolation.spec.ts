@@ -100,6 +100,14 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       expect(resetJson.workspaceId).not.toBe(s1.workspaceId);
       expect(resetJson.workspaceId).not.toBe(s2.workspaceId);
 
+      // Verify Doctor can navigate to patients chart and consultations UI
+      await s1.page.goto("/doctor/patients");
+      await expect(s1.page.locator("main")).toBeVisible();
+      await s1.page.goto("/consultations");
+      await expect(s1.page.locator("main")).toBeVisible();
+      // Process-local SSE is retired (410)
+      expect((await s1.page.request.get("/api/queue/stream")).status()).toBe(410);
+
       // Removing cliniq_demo_sid fails closed (401)
       const afterCookies = await ctx1.cookies();
       await ctx1.clearCookies();

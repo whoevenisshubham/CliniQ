@@ -11,6 +11,13 @@ export type QueueBroadcastEvent = {
   at: string;
 };
 
+export type BroadcastPublishResult =
+  | { status: "accepted" }
+  | { status: "rejected"; reason: string }
+  | { status: "timeout" }
+  | { status: "unconfigured" }
+  | { status: "network_error" };
+
 declare global {
   var __cliniq_queue_bus__: EventEmitter | undefined;
 }
@@ -28,14 +35,14 @@ export function subscribeQueueWorkspace(workspaceId: string, listener: (event: Q
 }
 
 /**
- * Publishes strictly non-PHI clinic queue notifications via in-process SSE bus
- * and Supabase Realtime Broadcast. Never emits patient names, notes, or clinical data.
+ * Publishes strictly non-PHI clinic queue notifications via Supabase Realtime HTTP Broadcast (`httpSend`),
+ * without opening a persistent server-side WebSocket.
  */
 export async function broadcastQueueChange(
   workspaceId: string | null | undefined,
   event: Omit<QueueBroadcastEvent, "workspaceId" | "at"> & { at?: string }
-) {
-  if (!workspaceId) return;
+): Promise<BroadcastPublishResult> {
+  if (!workspaceId) return { status: "unconfigured" };
   const payload: QueueBroadcastEvent = {
     type: event.type,
     workspaceId,
@@ -45,21 +52,43 @@ export async function broadcastQueueChange(
     at: event.at ?? new Date().toISOString(),
   };
 
+  // In-process bus retained strictly for local unit/integration test listeners
   bus.emit(`clinic-queue:${workspaceId}`, payload);
 
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return { status: "unconfigured" };
+  }
+
+  const admin = getSupabaseAdminClient();
+  const channel = admin.channel(`clinic-queue:${workspaceId}`, {
+    config: { private: true },
+  });
+
   try {
-    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
-    const admin = getSupabaseAdminClient();
-    const channel = admin.channel(`clinic-queue:${workspaceId}`, {
-      config: { private: true },
-    });
-    await channel.send({
-      type: "broadcast",
-      event: "clinic_event",
-      payload,
-    });
-    await admin.removeChannel(channel);
-  } catch {
-    // Best-effort realtime broadcast; database transaction already succeeded
+    const result = await channel.httpSend("clinic_event", payload, { timeout: 3000 });
+    if (result.success) {
+      return { status: "accepted" };
+    }
+    const errText = "error" in result && result.error ? String(result.error) : "REJECTED";
+    if (/timeout|abort/i.test(errText)) {
+      console.warn(JSON.stringify({ event: "realtime_broadcast_timeout" }));
+      return { status: "timeout" };
+    }
+    console.warn(JSON.stringify({ event: "realtime_broadcast_rejected" }));
+    return { status: "rejected", reason: "BROADCAST_REJECTED" };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (/timeout|abort/i.test(msg)) {
+      console.warn(JSON.stringify({ event: "realtime_broadcast_timeout" }));
+      return { status: "timeout" };
+    }
+    console.warn(JSON.stringify({ event: "realtime_broadcast_network_error" }));
+    return { status: "network_error" };
+  } finally {
+    try {
+      await admin.removeChannel(channel);
+    } catch {
+      // Ignore cleanup errors on stateless HTTP channel
+    }
   }
 }

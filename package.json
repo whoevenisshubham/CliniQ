@@ -18,6 +18,8 @@
     "seed:demo": "node scripts/seed-rich-demo.mjs",
     "demo:cleanup": "node scripts/demo-cleanup.mjs",
     "provider:acceptance": "node scripts/provider-acceptance.mjs",
+    "realtime:acceptance": "node scripts/realtime-acceptance.mjs",
+    "preview:smoke": "node scripts/preview-smoke.mjs",
     "jobs:local": "node --conditions=react-server --import tsx scripts/run-document-jobs.ts --local-synthetic",
     "eval:offline": "vitest run --config vitest.integration.config.ts tests/integration/ai.test.ts"
   },

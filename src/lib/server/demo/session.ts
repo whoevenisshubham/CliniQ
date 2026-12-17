@@ -351,53 +351,66 @@ export async function resetIsolatedDemoSession(params: {
 
 export async function drainDemoStorageCleanupQueue(
   workerId = "demo-cleanup-worker",
-  limit = 20
-): Promise<{ processed: number; deleted: number; failed: number }> {
+  limit = 10
+): Promise<{ processed: number; deleted: number; failed: number; ambiguous: number }> {
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    return { processed: 0, deleted: 0, failed: 0 };
+    return { processed: 0, deleted: 0, failed: 0, ambiguous: 0 };
   }
   const admin = getSupabaseAdminClient();
   const { data: claimed, error: claimErr } = await admin.rpc("claim_demo_storage_cleanup", {
     p_worker_id: workerId,
-    p_limit: Math.max(1, Math.min(limit, 100)),
+    p_limit: Math.max(1, Math.min(limit, 25)),
   });
 
   if (claimErr || !Array.isArray(claimed) || claimed.length === 0) {
-    return { processed: 0, deleted: 0, failed: 0 };
+    return { processed: 0, deleted: 0, failed: 0, ambiguous: 0 };
   }
 
   let deleted = 0;
   let failed = 0;
+  let ambiguous = 0;
   for (const row of claimed as Array<{ id: string; claim_token: string; bucket_id: string; object_key: string }>) {
     if (row.bucket_id !== "clinical-documents" || !STORAGE_OBJECT_RE.test(row.object_key)) {
-      failed += 1;
-      await admin.rpc("complete_demo_storage_cleanup", {
+      const { data: ackData, error: ackErr } = await admin.rpc("complete_demo_storage_cleanup", {
         p_id: row.id,
         p_claim_token: row.claim_token,
         p_outcome: "failed",
         p_error_code: "INVALID_STORAGE_TARGET",
       });
+      if (!ackErr && ackData && typeof ackData === "object" && (ackData as { updated?: boolean }).updated === true) {
+        failed += 1;
+      } else {
+        ambiguous += 1;
+      }
       continue;
     }
 
     const { error } = await admin.storage.from(row.bucket_id).remove([row.object_key]);
     if (error) {
-      failed += 1;
-      await admin.rpc("complete_demo_storage_cleanup", {
+      const { data: ackData, error: ackErr } = await admin.rpc("complete_demo_storage_cleanup", {
         p_id: row.id,
         p_claim_token: row.claim_token,
         p_outcome: "failed",
         p_error_code: "STORAGE_REMOVE_ERROR",
       });
+      if (!ackErr && ackData && typeof ackData === "object" && (ackData as { updated?: boolean }).updated === true) {
+        failed += 1;
+      } else {
+        ambiguous += 1;
+      }
     } else {
-      deleted += 1;
-      await admin.rpc("complete_demo_storage_cleanup", {
+      const { data: ackData, error: ackErr } = await admin.rpc("complete_demo_storage_cleanup", {
         p_id: row.id,
         p_claim_token: row.claim_token,
         p_outcome: "deleted",
         p_error_code: null,
       });
+      if (!ackErr && ackData && typeof ackData === "object" && (ackData as { updated?: boolean }).updated === true) {
+        deleted += 1;
+      } else {
+        ambiguous += 1;
+      }
     }
   }
-  return { processed: claimed.length, deleted, failed };
+  return { processed: claimed.length, deleted, failed, ambiguous };
 }

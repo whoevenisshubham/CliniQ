@@ -11,5 +11,6 @@ SELECT 'provider_allowances' AS ledger,count(*) AS existing_rows,count(*) FILTER
  UNION ALL SELECT 'provider_budgets',count(*),count(*) FILTER(WHERE enabled) FROM public.provider_budgets
  UNION ALL SELECT 'speech_allowances',count(*),count(*) FILTER(WHERE enabled) FROM public.speech_allowances;
 SELECT conrelid::regclass AS relation,conname,pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid IN ('public.document_jobs'::regclass,'public.provider_budgets'::regclass,'public.speech_operations'::regclass,'public.speech_allowances'::regclass) ORDER BY conrelid,conname;
-SELECT schemaname,tablename,policyname,roles,cmd,qual,with_check FROM pg_policies WHERE schemaname IN ('public','storage') ORDER BY schemaname,tablename,policyname;
+SELECT schemaname,tablename,policyname,roles,cmd,qual,with_check FROM pg_policies WHERE schemaname IN ('public','storage','realtime') ORDER BY schemaname,tablename,policyname;
+SELECT c.relname AS realtime_table, c.relrowsecurity AS rls_enabled FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='realtime' AND c.relname='messages';
 ROLLBACK;

@@ -78,5 +78,5 @@
 
 ## 4. Current Workspace State
 
-1. **Completed Milestones:** M0–M8 (`202612170001_m8_realtime_auth_and_cleanup.sql`, strict `getClaims()` without fallback, login provisioning compensation, private Realtime Broadcast RLS + SSE parity, `CRON_SECRET` cleanup endpoint + `demo:cleanup` CLI, `provider:acceptance` script, and expanded E2E/integration tests).
-2. **Remaining User-Owned Actions:** Owner-authorized rollout of `202612150001`..`202612170001` to `vjlbulywfkixfdsibqgc`, Realtime public-channel disablement in Supabase Dashboard, `CRON_SECRET` scheduling, optional live provider/OAuth acceptance, and merging `codex/v2-containment` into `main`.
+1. **Completed Milestones:** M0–M8.1 (`202612170002_m8_1_release_gate_hardening.sql`, stateless `httpSend()` Broadcast, `extension = 'broadcast'` RLS, bounded polling fallback replacing process-local SSE, cron `GET`/`POST`, `demo_cleanup_operator_audit`, CLI project-ref guard, authoritative `generated-rollout-plan.json`, and truthful provider preflight).
+2. **Remaining User-Owned Actions:** Owner-authorized rollout of unapplied migrations in `docs/rollout/generated-rollout-plan.json` to `vjlbulywfkixfdsibqgc`, Realtime public-channel disablement, `CRON_SECRET` scheduling, optional live provider/Realtime/OAuth acceptance, and merging `codex/v2-containment` into `main`.

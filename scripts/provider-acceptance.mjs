@@ -15,56 +15,93 @@ function loadEnvLocal() {
   }
 }
 
-loadEnvLocal();
+export function isAllowlistedPreviewOrigin(rawOrigin: string): boolean {
+  if (!rawOrigin) return false;
+  try {
+    const u = new URL(rawOrigin);
+    if (u.hostname === "localhost" || u.hostname === "127.0.0.1") {
+      return u.protocol === "http:" || u.protocol === "https:";
+    }
+    if (u.protocol !== "https:") return false;
+    return /^cliniq[a-z0-9-]*\.vercel\.app$/i.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
 
-const isLive = process.argv.includes("--live");
-const origin = process.env.APP_ORIGIN || process.env.NEXT_PUBLIC_APP_URL || "";
+export function evaluateProviderPreflight(env: Record<string, string | undefined>, rootDir = process.cwd()) {
+  const origin = env.APP_ORIGIN || env.NEXT_PUBLIC_APP_URL || "";
+  const googleEnabled = env.GOOGLE_AUTH_ENABLED === "true" || env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED === "true";
+  const speechEnabled = env.SPEECH_ENABLED !== "false";
+  const aiEnabled = env.AI_ENABLED !== "false";
+  const ocrEnabled = env.OCR_ENABLED !== "false";
 
-const checks = {
-  supabaseUrlConfigured: Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL),
-  supabaseAnonConfigured: Boolean(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY),
-  supabaseServiceConfigured: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY),
-  appOriginConfigured: Boolean(origin),
-  demoSecretConfigured: (process.env.DEMO_SESSION_SECRET ?? "").length >= 32,
-  deepgramConfigured: Boolean(process.env.DEEPGRAM_API_KEY),
-  groqConfigured: Boolean(process.env.GROQ_API_KEY),
-  googleOAuthFlag: process.env.GOOGLE_AUTH_ENABLED === "true" && process.env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED === "true",
-  aiSpeechModel: process.env.AI_SPEECH_MODEL || "nova-3",
-  aiTextModel: process.env.AI_TEXT_MODEL || "openai/gpt-oss-20b",
-  ocrVisionModel: process.env.OCR_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct",
-  syntheticFixturePresent: existsSync(path.join(process.cwd(), "tests/fixtures/synthetic-hindi-english.pdf")),
-};
+  const supabaseOk = Boolean(env.NEXT_PUBLIC_SUPABASE_URL && env.NEXT_PUBLIC_SUPABASE_ANON_KEY && env.SUPABASE_SERVICE_ROLE_KEY);
+  const demoSecretOk = env.NODE_ENV !== "production" || (env.DEMO_SESSION_SECRET ?? "").trim().length >= 32;
+  const cronSecretOk = (env.CRON_SECRET ?? "").trim().length >= 16;
 
-if (!isLive) {
+  const speechModel = (env.AI_SPEECH_MODEL ?? "nova-3").trim();
+  const textModel = (env.AI_TEXT_MODEL ?? "openai/gpt-oss-20b").trim();
+  const ocrModel = (env.OCR_VISION_MODEL ?? "meta-llama/llama-4-scout-17b-16e-instruct").trim();
+
+  const statuses = {
+    supabase: supabaseOk ? "CONFIGURED" : "MISSING",
+    appOrigin: origin ? (isAllowlistedPreviewOrigin(origin) ? "CONFIGURED" : "INVALID") : "MISSING",
+    demoSessionSecret: demoSecretOk ? "CONFIGURED" : "MISSING",
+    cronSecret: cronSecretOk ? "CONFIGURED" : "MISSING",
+    deepgram: !speechEnabled ? "DISABLED" : env.DEEPGRAM_API_KEY && speechModel ? "CONFIGURED" : "MISSING",
+    groqText: !aiEnabled ? "DISABLED" : env.GROQ_API_KEY && textModel ? "CONFIGURED" : "MISSING",
+    groqOcr: !ocrEnabled ? "DISABLED" : env.GROQ_API_KEY && ocrModel ? "CONFIGURED" : "MISSING",
+    googleOAuth: !googleEnabled
+      ? "DISABLED"
+      : env.GOOGLE_AUTH_ENABLED === "true" && env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED === "true" && origin
+        ? "CONFIGURED"
+        : "INVALID",
+    syntheticFixtures: existsSync(path.join(rootDir, "tests/fixtures/legacy-policies.sql")) ? "CONFIGURED" : "MISSING",
+  };
+
+  const hasFailure = Object.values(statuses).some((s) => s === "MISSING" || s === "INVALID");
+  return { statuses, hasFailure, origin, models: { speechModel, textModel, ocrModel } };
+}
+
+async function main() {
+  loadEnvLocal();
+  const isLive = process.argv.includes("--live");
+  const preflight = evaluateProviderPreflight(process.env);
+
+  if (!isLive) {
+    console.log(JSON.stringify({
+      mode: "dry-run",
+      externalProviderCalls: 0,
+      note: "Configuration preflight only; does not prove live provider connectivity.",
+      ...preflight,
+    }, null, 2));
+    if (preflight.hasFailure) {
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (process.env.ENABLE_LIVE_PROVIDER_ACCEPTANCE !== "true") {
+    console.error("Refusing --live run without ENABLE_LIVE_PROVIDER_ACCEPTANCE=true.");
+    process.exit(1);
+  }
+  if (!isAllowlistedPreviewOrigin(preflight.origin)) {
+    console.error("Refusing --live run against non-allowlisted origin.");
+    process.exit(1);
+  }
+
   console.log(JSON.stringify({
-    mode: "dry-run",
-    externalProviderCalls: 0,
-    checks,
+    mode: "live-gated",
+    origin: preflight.origin,
+    note: "Live provider calls require interactive operator execution against deployed preview; none executed in CI.",
+    statuses: preflight.statuses,
   }, null, 2));
-  process.exit(0);
 }
 
-if (process.env.ENABLE_LIVE_PROVIDER_ACCEPTANCE !== "true") {
-  console.error("Refusing --live run without ENABLE_LIVE_PROVIDER_ACCEPTANCE=true.");
-  process.exit(1);
-}
-
-const allowedPreview = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin) || /vercel\.app$/i.test(origin);
-if (!allowedPreview) {
-  console.error("Refusing --live run against non-preview origin.");
-  process.exit(1);
-}
-
-const controller = new AbortController();
-const timer = setTimeout(() => controller.abort(), 10_000);
-try {
-  const buildRes = await fetch(`${origin.replace(/\/$/, "")}/api/build`, { signal: controller.signal });
-  console.log(JSON.stringify({
-    mode: "live",
-    origin,
-    buildStatus: buildRes.status,
-    checks,
-  }, null, 2));
-} finally {
-  clearTimeout(timer);
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("provider-acceptance.mjs")) {
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
 }

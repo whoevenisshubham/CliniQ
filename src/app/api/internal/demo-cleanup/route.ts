@@ -20,7 +20,7 @@ function verifyCronSecret(request: Request): void {
   }
 }
 
-export async function POST(request: Request) {
+async function runBoundedDemoCleanup(request: Request) {
   try {
     verifyCronSecret(request);
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -33,18 +33,29 @@ export async function POST(request: Request) {
     if (expiredErr) {
       throw new HttpError(503, "CLEANUP_FAILED", "Expired demo session sweep failed.");
     }
-    const storageRes = await drainDemoStorageCleanupQueue("cron-demo-cleanup", 25);
+    const storageRes = await drainDemoStorageCleanupQueue("cron-demo-cleanup", 10);
     const processedSessions =
       expiredRes && typeof expiredRes === "object" && "processed" in expiredRes
         ? Number((expiredRes as { processed?: unknown }).processed ?? 0)
         : 0;
+    const partial = storageRes.failed > 0 || storageRes.ambiguous > 0;
 
     return privateJson({
-      ok: true,
+      ok: !partial,
+      partial,
       processedSessions,
       storage: storageRes,
     });
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+// Vercel Cron Jobs invoke endpoints with GET; external schedulers may use POST.
+export async function GET(request: Request) {
+  return runBoundedDemoCleanup(request);
+}
+
+export async function POST(request: Request) {
+  return runBoundedDemoCleanup(request);
 }

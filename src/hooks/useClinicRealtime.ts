@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 
-export type ClinicRealtimeMode = "idle" | "broadcast" | "sse";
+export type ClinicRealtimeMode = "idle" | "broadcast" | "polling";
 
 interface UseClinicRealtimeOptions {
   workspaceId?: string | null;
@@ -12,10 +12,18 @@ interface UseClinicRealtimeOptions {
   onRefresh: () => void | Promise<void>;
 }
 
+const POLL_BASE_MS = 6_000;
+const POLL_MAX_MS = 30_000;
+
+function withJitter(ms: number): number {
+  const factor = 0.85 + Math.random() * 0.3;
+  return Math.round(ms * factor);
+}
+
 /**
  * Subscribes to non-PHI clinic queue notifications via:
- * 1. Server-published Supabase Realtime Broadcast (`clinic-queue:{workspaceId}`, event `clinic_event`)
- * 2. Automatic `/api/queue/stream` SSE fallback when Broadcast is unavailable or env vars are absent.
+ * 1. Private Supabase Realtime Broadcast (`clinic-queue:{workspaceId}`, `config: { private: true }`)
+ * 2. Bounded, visibility-aware authenticated polling fallback (replaces process-local SSE for serverless compatibility).
  */
 export function useClinicRealtime({
   workspaceId,
@@ -39,10 +47,12 @@ export function useClinicRealtime({
 
     let cancelled = false;
     let broadcastSubscribed = false;
-    let sseTimer: ReturnType<typeof setTimeout> | null = null;
-    let eventSource: EventSource | null = null;
-    let broadcastChannel: ReturnType<ReturnType<typeof getSupabaseBrowserClient>["channel"]> | null =
-      null;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollDelayMs = POLL_BASE_MS;
+    let pollInFlight = false;
+    let pollingActive = false;
+    let broadcastChannel: ReturnType<ReturnType<typeof getSupabaseBrowserClient>["channel"]> | null = null;
 
     const triggerRefresh = () => {
       if (cancelled) return;
@@ -53,27 +63,50 @@ export function useClinicRealtime({
       }, debounceMs);
     };
 
-    const startSseFallback = () => {
-      if (cancelled || eventSource || typeof EventSource === "undefined") return;
-      try {
-        const es = new EventSource("/api/queue/stream");
-        eventSource = es;
-        es.onopen = () => {
-          if (!cancelled) setMode("sse");
-        };
-        es.addEventListener("clinic_event", () => {
-          triggerRefresh();
-        });
-        es.onmessage = () => {
-          triggerRefresh();
-        };
-        es.onerror = () => {
-          // EventSource auto-reconnects unless closed; keep quiet
-        };
-      } catch {
-        // Ignore if EventSource unsupported
+    const scheduleNextPoll = () => {
+      if (cancelled || !pollingActive) return;
+      if (pollTimer) clearTimeout(pollTimer);
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      pollTimer = setTimeout(async () => {
+        if (cancelled || !pollingActive) return;
+        if (!pollInFlight) {
+          pollInFlight = true;
+          try {
+            await onRefreshRef.current();
+            if (!cancelled) setLastEventAt(new Date().toISOString());
+          } finally {
+            pollInFlight = false;
+          }
+        }
+        pollDelayMs = Math.min(POLL_MAX_MS, Math.round(pollDelayMs * 1.5));
+        scheduleNextPoll();
+      }, withJitter(pollDelayMs));
+    };
+
+    const startPollingFallback = () => {
+      if (cancelled || pollingActive) return;
+      pollingActive = true;
+      pollDelayMs = POLL_BASE_MS;
+      setMode("polling");
+      scheduleNextPoll();
+    };
+
+    const onVisibilityChange = () => {
+      if (cancelled || !pollingActive) return;
+      if (document.visibilityState === "visible") {
+        pollDelayMs = POLL_BASE_MS;
+        scheduleNextPoll();
+      } else if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
       }
     };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
 
     const hasBrowserSupabase =
       Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL) &&
@@ -94,38 +127,43 @@ export function useClinicRealtime({
             if (cancelled) return;
             if (status === "SUBSCRIBED") {
               broadcastSubscribed = true;
-              if (sseTimer) {
-                clearTimeout(sseTimer);
-                sseTimer = null;
+              pollingActive = false;
+              if (fallbackTimer) {
+                clearTimeout(fallbackTimer);
+                fallbackTimer = null;
+              }
+              if (pollTimer) {
+                clearTimeout(pollTimer);
+                pollTimer = null;
               }
               setMode("broadcast");
             } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
               broadcastSubscribed = false;
-              startSseFallback();
+              startPollingFallback();
             }
           });
         broadcastChannel = ch;
-        // Start SSE fallback only if Broadcast does not subscribe within 3s
-        sseTimer = setTimeout(() => {
-          if (!cancelled && !broadcastSubscribed && !eventSource) {
-            startSseFallback();
+        fallbackTimer = setTimeout(() => {
+          if (!cancelled && !broadcastSubscribed) {
+            startPollingFallback();
           }
         }, 3000);
       } catch {
-        startSseFallback();
+        startPollingFallback();
       }
     } else {
-      startSseFallback();
+      startPollingFallback();
     }
 
     return () => {
       cancelled = true;
-      if (timerRef.current) clearTimeout(timerRef.current);
-      if (sseTimer) clearTimeout(sseTimer);
-      if (eventSource) {
-        eventSource.close();
-        eventSource = null;
+      pollingActive = false;
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
       }
+      if (timerRef.current) clearTimeout(timerRef.current);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      if (pollTimer) clearTimeout(pollTimer);
       if (broadcastChannel) {
         try {
           const sb = getSupabaseBrowserClient();
@@ -137,5 +175,5 @@ export function useClinicRealtime({
     };
   }, [workspaceId, enabled, debounceMs]);
 
-  return { mode: enabled ? mode : "idle", lastEventAt };
+  return { mode, lastEventAt };
 }
