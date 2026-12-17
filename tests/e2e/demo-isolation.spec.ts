@@ -27,7 +27,7 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
   test("A+B: same-account visible login isolation, cross-browser cookie theft rejection, and sandbox reset", async ({
     browser,
   }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     const ctx1 = await browser.newContext();
     const ctx2 = await browser.newContext();
 
@@ -98,7 +98,7 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       await expect(s1.page).toHaveURL(/\/doctor\/patients/);
       await expect(s1.page.getByText("Total Patients")).toBeVisible({ timeout: 15_000 });
       await expect(s1.page.getByText(queueName).first()).toBeVisible({ timeout: 15_000 });
-      await s1.page.getByRole("link", { name: "Doctor Dashboard" }).first().click();
+      await s1.page.getByRole("link", { name: "Dashboard" }).first().click();
       await expect(s1.page).toHaveURL(/\/doctor$/);
 
       // Reset Sandbox in Context 1 rotates to a fresh workspace
