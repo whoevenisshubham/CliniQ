@@ -511,10 +511,10 @@ describe("M7/M7.2 isolated demo session architecture", () => {
     const jwtA = JSON.stringify({ sub: actorA.authId, session_id: actorA.authSessionId, role: "authenticated" });
     const jwtB = JSON.stringify({ sub: actorB.authId, session_id: actorB.authSessionId, role: "authenticated" });
     expect(
-      sql(`BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims', '${jwtA}', true); SELECT private.can_subscribe_clinic_queue('clinic-queue:${actorA.workspaceId}'); ROLLBACK;`)
+      sql(`BEGIN; SET LOCAL ROLE authenticated; SELECT private.can_subscribe_clinic_queue('clinic-queue:${actorA.workspaceId}') FROM (SELECT set_config('request.jwt.claims', '${jwtA}', true)) s; ROLLBACK;`)
     ).toBe("t");
     expect(
-      sql(`BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims', '${jwtB}', true); SELECT private.can_subscribe_clinic_queue('clinic-queue:${actorA.workspaceId}'); ROLLBACK;`)
+      sql(`BEGIN; SET LOCAL ROLE authenticated; SELECT private.can_subscribe_clinic_queue('clinic-queue:${actorA.workspaceId}') FROM (SELECT set_config('request.jwt.claims', '${jwtB}', true)) s; ROLLBACK;`)
     ).toBe("f");
 
     const hasRealtimeMessages = sql("select to_regclass('realtime.messages') is not null") === "t";
