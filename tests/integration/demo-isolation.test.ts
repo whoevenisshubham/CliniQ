@@ -507,38 +507,49 @@ describe("M7/M7.2 isolated demo session architecture", () => {
 
     // 2. Verify private.can_subscribe_clinic_queue & realtime.messages RLS in PostgreSQL
     expect(sql("select private.can_subscribe_clinic_queue('clinic-queue:not-a-uuid')")).toBe("f");
-    if (sql("select to_regclass('realtime.messages') is not null") === "t") {
+    // Verify authorized vs cross-session evaluation of private.can_subscribe_clinic_queue under authenticated JWT claims
+    const jwtA = JSON.stringify({ sub: actorA.authId, session_id: actorA.authSessionId, role: "authenticated" });
+    const jwtB = JSON.stringify({ sub: actorB.authId, session_id: actorB.authSessionId, role: "authenticated" });
+    expect(
+      sql(`BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims', '${jwtA}', true); SELECT private.can_subscribe_clinic_queue('clinic-queue:${actorA.workspaceId}'); ROLLBACK;`)
+    ).toBe("t");
+    expect(
+      sql(`BEGIN; SET LOCAL ROLE authenticated; SELECT set_config('request.jwt.claims', '${jwtB}', true); SELECT private.can_subscribe_clinic_queue('clinic-queue:${actorA.workspaceId}'); ROLLBACK;`)
+    ).toBe("f");
+
+    const hasRealtimeMessages = sql("select to_regclass('realtime.messages') is not null") === "t";
+    if (hasRealtimeMessages) {
       expect(
         sql("select count(*) from pg_policies where schemaname='realtime' and tablename='messages' and policyname='clinic_queue_private_read'")
       ).toBe("1");
+
+      // 3. Live private Realtime channel subscription isolation between actorA and actorB
+      const chA = actorA.client.channel(`clinic-queue:${actorA.workspaceId}`, { config: { private: true } });
+      const chCross = actorB.client.channel(`clinic-queue:${actorA.workspaceId}`, { config: { private: true } });
+
+      const subA = await new Promise<string>((resolve) => {
+        const timer = setTimeout(() => resolve("TIMED_OUT"), 5000);
+        chA.subscribe((status) => {
+          if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            clearTimeout(timer);
+            resolve(status);
+          }
+        });
+      });
+      const subCross = await new Promise<string>((resolve) => {
+        const timer = setTimeout(() => resolve("TIMED_OUT"), 5000);
+        chCross.subscribe((status) => {
+          if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            clearTimeout(timer);
+            resolve(status);
+          }
+        });
+      });
+      expect(subA).toBe("SUBSCRIBED");
+      expect(subCross).not.toBe("SUBSCRIBED");
+      await actorA.client.removeChannel(chA);
+      await actorB.client.removeChannel(chCross);
     }
-
-    // 3. Live private Realtime channel subscription isolation between actorA and actorB
-    const chA = actorA.client.channel(`clinic-queue:${actorA.workspaceId}`, { config: { private: true } });
-    const chCross = actorB.client.channel(`clinic-queue:${actorA.workspaceId}`, { config: { private: true } });
-
-    const subA = await new Promise<string>((resolve) => {
-      const timer = setTimeout(() => resolve("TIMED_OUT"), 5000);
-      chA.subscribe((status) => {
-        if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          clearTimeout(timer);
-          resolve(status);
-        }
-      });
-    });
-    const subCross = await new Promise<string>((resolve) => {
-      const timer = setTimeout(() => resolve("TIMED_OUT"), 5000);
-      chCross.subscribe((status) => {
-        if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          clearTimeout(timer);
-          resolve(status);
-        }
-      });
-    });
-    expect(subA).toBe("SUBSCRIBED");
-    expect(subCross).not.toBe("SUBSCRIBED");
-    await actorA.client.removeChannel(chA);
-    await actorB.client.removeChannel(chCross);
 
     // 4. Storage outbox 3-failure -> cleanup_failed -> operator requeue_failed_demo_storage_cleanup -> cleaned
     const pw = randomUUID() + randomUUID();
