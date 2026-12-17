@@ -57,7 +57,7 @@ async function waitForServer(url, timeoutMs = 45_000) {
 
 try {
   await waitForServer("http://127.0.0.1:3000/api/build");
-  execFileSync("npx", ["playwright", "test"], {
+  execFileSync("npx", ["playwright", "test", "--reporter=list,github"], {
     stdio: "inherit",
     env: { ...env, PLAYWRIGHT_BASE_URL: "http://127.0.0.1:3000" },
     shell: process.platform === "win32",
