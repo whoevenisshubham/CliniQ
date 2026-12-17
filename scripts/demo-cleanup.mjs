@@ -19,12 +19,12 @@ function loadEnvLocal() {
   }
 }
 
-export function parseCleanupCliArgs(argv: string[]) {
+export function parseCleanupCliArgs(argv) {
   let dryRun = true;
   let apply = false;
   let projectRef = "";
   let confirmRef = "";
-  let ids: string[] = [];
+  let ids = [];
 
   for (const arg of argv) {
     if (arg === "--dry-run") {
@@ -69,7 +69,7 @@ export function parseCleanupCliArgs(argv: string[]) {
   return { dryRun, apply, projectRef, confirmRef, ids };
 }
 
-export function extractSupabaseProjectRef(supabaseUrl: string | undefined): string | null {
+export function extractSupabaseProjectRef(supabaseUrl) {
   if (!supabaseUrl) return null;
   try {
     const parsed = new URL(supabaseUrl);

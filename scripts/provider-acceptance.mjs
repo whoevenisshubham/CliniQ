@@ -15,7 +15,7 @@ function loadEnvLocal() {
   }
 }
 
-export function isAllowlistedPreviewOrigin(rawOrigin: string): boolean {
+export function isAllowlistedPreviewOrigin(rawOrigin) {
   if (!rawOrigin) return false;
   try {
     const u = new URL(rawOrigin);
@@ -29,7 +29,7 @@ export function isAllowlistedPreviewOrigin(rawOrigin: string): boolean {
   }
 }
 
-export function evaluateProviderPreflight(env: Record<string, string | undefined>, rootDir = process.cwd()) {
+export function evaluateProviderPreflight(env, rootDir = process.cwd()) {
   const origin = env.APP_ORIGIN || env.NEXT_PUBLIC_APP_URL || "";
   const googleEnabled = env.GOOGLE_AUTH_ENABLED === "true" || env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED === "true";
   const speechEnabled = env.SPEECH_ENABLED !== "false";
