@@ -178,7 +178,7 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       const s = await signInViaLoginForm(patCtx, "priya.sharma@cliniq.demo", "/patient");
       await s.page.getByRole("link", { name: /Appointments/i }).first().click();
       await expect(s.page).toHaveURL(/\/patient\/appointments/);
-      await expect(s.page.getByRole("heading", { name: "Appointments" })).toBeVisible();
+      await expect(s.page.getByRole("heading", { name: "Appointments", exact: true })).toBeVisible();
       await expect(s.page.getByText("Live Waiting Room")).toBeVisible();
 
       await s.page.getByRole("link", { name: /Prescriptions/i }).first().click();
