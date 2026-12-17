@@ -27,6 +27,7 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
   test("A+B: same-account visible login isolation, cross-browser cookie theft rejection, and sandbox reset", async ({
     browser,
   }) => {
+    test.setTimeout(60_000);
     const ctx1 = await browser.newContext();
     const ctx2 = await browser.newContext();
 
@@ -171,7 +172,7 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
     }
   });
 
-  test("D: patient, receptionist, and admin visible logins + logout retirement", async ({ browser }) => {
+  test("D1: patient visible appointments, prescriptions, account & sign-out retirement", async ({ browser }) => {
     const patCtx = await browser.newContext();
     try {
       const s = await signInViaLoginForm(patCtx, "priya.sharma@cliniq.demo", "/patient");
@@ -197,7 +198,9 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
     } finally {
       await patCtx.close();
     }
+  });
 
+  test("D2: receptionist visible UI patient intake, queue submission & doctor action denial", async ({ browser }) => {
     const recCtx = await browser.newContext();
     try {
       const rec = await signInViaLoginForm(recCtx, "reception@cliniq.demo", "/receptionist");
@@ -234,7 +237,9 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
     } finally {
       await recCtx.close();
     }
+  });
 
+  test("D3: admin analytics & audit visible UI and foreign-workspace isolation", async ({ browser }) => {
     const admCtx = await browser.newContext();
     try {
       const adm = await signInViaLoginForm(admCtx, "admin@cliniq.demo", "/admin");

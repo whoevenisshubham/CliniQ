@@ -56,7 +56,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         .from("patient_queue")
         .select("id,queue_number,status,priority,doctor_name,workspace_id,service_date,consultation_ref")
         .or(`patient_ref.eq.${patient.id},patient_id.eq.${patient.id}`)
-        .or(`service_date.eq.${today},created_at.gte.${today}T00:00:00Z`)
+        .or(`service_date.eq.${today},created_at.gte.${new Date(Date.now() - 24 * 3600_000).toISOString()}`)
         .in("status", ["waiting", "in-consultation"])
         .order("created_at", { ascending: false })
         .limit(1)
