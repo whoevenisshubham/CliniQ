@@ -1,0 +1,201 @@
+{
+  "sourceSha": "46ab94a63d92dabe1764f672104ee5da232859b8",
+  "targetProjectRef": "vjlbulywfkixfdsibqgc",
+  "remoteSchemaState": "NOT_VERIFIED",
+  "forwardMigrationCount": 21,
+  "scope": "prepared only; no remote connection or enablement",
+  "accepted": {
+    "lastReconciledSource": "e04fbcabcd3d6555ac6aa186b61e55348843953c",
+    "scope": "Last reconciled preview schema manifest; not a current remote inspection",
+    "migrations": {
+      "supabase/baseline/001_domain.sql": "d172f113bd9da4d43bba79d1d408a94c04b6907d5d941e0478a82ebdd9525f53",
+      "supabase/migrations/202610230001_identity_isolation.sql": "3111108a951f52cc0637002b4c181ae0ead1aa0b8b2aa035fd6687001d29ad85",
+      "supabase/migrations/202610230002_documents_jobs.sql": "208b180f20ff3644948b7163dfa6c0a9a1489db71f02f024d04ca46b6776f65b",
+      "supabase/migrations/202610230003_approved_records.sql": "fae873daca169e93b3787a850209ddf461c04668563ebec7aea0b27e16f0c552",
+      "supabase/migrations/202610230004_clinical_proposals.sql": "0f85a38879362eadb6daf76c5e5046ac28e0b75ed6b8d0f972454b67ae98cb98",
+      "supabase/migrations/202610230005_ai_jobs.sql": "21e355e18200290632059e4228011e749982145d034ff5aa111609f299394849",
+      "supabase/migrations/202610230006_continuing_care.sql": "45f337544f3136d249d21a3d86ea2bfa70714c959b60cae0d69970f9d06e36ae",
+      "supabase/migrations/202610230007_clinical_fidelity.sql": "483a8ca4301666d34b522f7d859aa54b31eaf9557e90f9dc5585380afc46326c",
+      "supabase/migrations/202610230008_speech_transport.sql": "dff5ac07fbd880c50fd1c1e6a2c9ecedcf54bbafdff338179c85b4eab0281798",
+      "supabase/migrations/202610230009_speech_recovery.sql": "b03be665c2a53b08660c3b40b9bdbc4f26905e43a1c2b8f2180c1544a1d63fad",
+      "supabase/migrations/202610230010_medicines_tasks.sql": "d13074596285d520ea8ef354cf179bb9d455df482db390eaf9bc8c90e11db86c",
+      "supabase/migrations/202610230011_patient_account.sql": "1bb3e20405a73ef1245e544ec35fabfc96ec5d0d89d1cd2e4fad457493597857",
+      "supabase/migrations/202610230012_reviewed_billing.sql": "6c2b8a06baacb30e3bb01f81938d63fa1d51c3fed40a4a9ce94c434f2b5bb2a7",
+      "supabase/migrations/202610240001_care_owner_correction.sql": "cf7154765025c0db3f233eace2127ef28a630d3f3d78a7d43ae7863135adbaf3"
+    }
+  },
+  "executionOrder": [
+    {
+      "order": 1,
+      "file": "supabase/migrations/202610250001_reviewable_ocr.sql",
+      "committedSha256": "524a9f51308881b2dff50dacc34a3e0bc67980bc13640332433e01229f41ccce",
+      "workingTreeRawSha256": "dbef6f9d1422ebd36e99a2d11ca18f6a77d92e4cf18d2c4f6e156f5fdc0cd248",
+      "executedLFNormalizedSha256": "524a9f51308881b2dff50dacc34a3e0bc67980bc13640332433e01229f41ccce",
+      "matchesCommitted": true
+    },
+    {
+      "order": 2,
+      "file": "supabase/migrations/202610250002_disabled_live_speech.sql",
+      "committedSha256": "cc261b4af2b3917384b1bae92560c13feb63a8cf75f6f502a85c035b743176d7",
+      "workingTreeRawSha256": "ee8973cb41b6e021864da1da9faba4c577631c8a88653d2d3e730f50f2514fb1",
+      "executedLFNormalizedSha256": "cc261b4af2b3917384b1bae92560c13feb63a8cf75f6f502a85c035b743176d7",
+      "matchesCommitted": true
+    },
+    {
+      "order": 3,
+      "file": "supabase/migrations/202610260001_bounded_speech_acceptance.sql",
+      "committedSha256": "7ffc0272e6d2ad879f4bf4cd8bfd8ebe54ead4abe1bd05f1fb5dfe648a5fcf89",
+      "workingTreeRawSha256": "4adfae7df4a8ea796e431fdefa10d25898f96c730173a8c8b31fe011d46340d8",
+      "executedLFNormalizedSha256": "7ffc0272e6d2ad879f4bf4cd8bfd8ebe54ead4abe1bd05f1fb5dfe648a5fcf89",
+      "matchesCommitted": true
+    },
+    {
+      "order": 4,
+      "file": "supabase/migrations/202610260002_streamed_speech_receipt.sql",
+      "committedSha256": "58749fb3f2ddd96435d98d49fb693ecf2c5eeb079e3074ea71d8e086a4bba02d",
+      "workingTreeRawSha256": "29fdb1dfac2b88428135026cb73a3ad99f6153120ef8e7284f80f31411b506b7",
+      "executedLFNormalizedSha256": "58749fb3f2ddd96435d98d49fb693ecf2c5eeb079e3074ea71d8e086a4bba02d",
+      "matchesCommitted": true
+    },
+    {
+      "order": 5,
+      "file": "supabase/migrations/202610260003_ai_raw_receipts.sql",
+      "committedSha256": "df4ece5bf1437e4a51d77b537c61cc4ca6d730d78c8cfcfc901f0d2f4740189f",
+      "workingTreeRawSha256": "df4ece5bf1437e4a51d77b537c61cc4ca6d730d78c8cfcfc901f0d2f4740189f",
+      "executedLFNormalizedSha256": "df4ece5bf1437e4a51d77b537c61cc4ca6d730d78c8cfcfc901f0d2f4740189f",
+      "matchesCommitted": true
+    },
+    {
+      "order": 6,
+      "file": "supabase/migrations/202610270001_live_segment_checkpoints.sql",
+      "committedSha256": "ac766ceb1def3bce2fac665138704569906ac6f7f03c8a1ef3d66e666a0dd4a7",
+      "workingTreeRawSha256": "ac766ceb1def3bce2fac665138704569906ac6f7f03c8a1ef3d66e666a0dd4a7",
+      "executedLFNormalizedSha256": "ac766ceb1def3bce2fac665138704569906ac6f7f03c8a1ef3d66e666a0dd4a7",
+      "matchesCommitted": true
+    },
+    {
+      "order": 7,
+      "file": "supabase/migrations/202610270002_clinical_meaning.sql",
+      "committedSha256": "aced4a5bf78ef055abd43dd4b31cda92e98489cceb9d4b67fe4f9d251f571ca9",
+      "workingTreeRawSha256": "aced4a5bf78ef055abd43dd4b31cda92e98489cceb9d4b67fe4f9d251f571ca9",
+      "executedLFNormalizedSha256": "aced4a5bf78ef055abd43dd4b31cda92e98489cceb9d4b67fe4f9d251f571ca9",
+      "matchesCommitted": true
+    },
+    {
+      "order": 8,
+      "file": "supabase/migrations/202610280001_live_quota_window.sql",
+      "committedSha256": "f2ff3b1c05fcc7d49235f06845d655bfd6f34f19872df7737e25439fd5016c03",
+      "workingTreeRawSha256": "7abfecc794b5b55fd8eb4a8484f7cf218308add44cd2b2bb4275fcd232c96e0f",
+      "executedLFNormalizedSha256": "f2ff3b1c05fcc7d49235f06845d655bfd6f34f19872df7737e25439fd5016c03",
+      "matchesCommitted": true
+    },
+    {
+      "order": 9,
+      "file": "supabase/migrations/202610290001_workspace_administration.sql",
+      "committedSha256": "8a68f96406c3df30bf86c9106f5b1fe06b9f17dbbfdaa6aba55e6b254acdba6d",
+      "workingTreeRawSha256": "8a68f96406c3df30bf86c9106f5b1fe06b9f17dbbfdaa6aba55e6b254acdba6d",
+      "executedLFNormalizedSha256": "8a68f96406c3df30bf86c9106f5b1fe06b9f17dbbfdaa6aba55e6b254acdba6d",
+      "matchesCommitted": true
+    },
+    {
+      "order": 10,
+      "file": "supabase/migrations/202610290002_authorized_research.sql",
+      "committedSha256": "f1825fdbf14ba306ea41bf364d70c73ac570c95f25ec647309832006348edae2",
+      "workingTreeRawSha256": "f1825fdbf14ba306ea41bf364d70c73ac570c95f25ec647309832006348edae2",
+      "executedLFNormalizedSha256": "f1825fdbf14ba306ea41bf364d70c73ac570c95f25ec647309832006348edae2",
+      "matchesCommitted": true
+    },
+    {
+      "order": 11,
+      "file": "supabase/migrations/202610290003_source_bound_safety.sql",
+      "committedSha256": "18ca21a306f595bc944fbceb8dcdc622a64655ccdb8f6bdd2211493b1bdf9610",
+      "workingTreeRawSha256": "18ca21a306f595bc944fbceb8dcdc622a64655ccdb8f6bdd2211493b1bdf9610",
+      "executedLFNormalizedSha256": "18ca21a306f595bc944fbceb8dcdc622a64655ccdb8f6bdd2211493b1bdf9610",
+      "matchesCommitted": true
+    },
+    {
+      "order": 12,
+      "file": "supabase/migrations/202610290004_recovery_observations.sql",
+      "committedSha256": "e4c3a6d636e5d538cd12b01ad2632829a12de5b089c95d7e55b342460cea442a",
+      "workingTreeRawSha256": "e4c3a6d636e5d538cd12b01ad2632829a12de5b089c95d7e55b342460cea442a",
+      "executedLFNormalizedSha256": "e4c3a6d636e5d538cd12b01ad2632829a12de5b089c95d7e55b342460cea442a",
+      "matchesCommitted": true
+    },
+    {
+      "order": 13,
+      "file": "supabase/migrations/202610290005_extended_streaming.sql",
+      "committedSha256": "30545082d96b6b28878423f8d2fad3f3a3deee0d14b8d0f8afa1e1d3847b8b0a",
+      "workingTreeRawSha256": "30545082d96b6b28878423f8d2fad3f3a3deee0d14b8d0f8afa1e1d3847b8b0a",
+      "executedLFNormalizedSha256": "30545082d96b6b28878423f8d2fad3f3a3deee0d14b8d0f8afa1e1d3847b8b0a",
+      "matchesCommitted": true
+    },
+    {
+      "order": 14,
+      "file": "supabase/migrations/202612140001_unblock_and_upgrades.sql",
+      "committedSha256": "4b1cff8dfb6c57e9442be7cb075974c62299c4dfbbf55768030f31f9ae67e243",
+      "workingTreeRawSha256": "4b1cff8dfb6c57e9442be7cb075974c62299c4dfbbf55768030f31f9ae67e243",
+      "executedLFNormalizedSha256": "4b1cff8dfb6c57e9442be7cb075974c62299c4dfbbf55768030f31f9ae67e243",
+      "matchesCommitted": true
+    },
+    {
+      "order": 15,
+      "file": "supabase/migrations/202612140002_rich_portfolio_seed.sql",
+      "committedSha256": "8df10bca6fd3627933c3b5f5b2377f7774d347e9e3be4293b1b9ed4b8beacb08",
+      "workingTreeRawSha256": "8df10bca6fd3627933c3b5f5b2377f7774d347e9e3be4293b1b9ed4b8beacb08",
+      "executedLFNormalizedSha256": "8df10bca6fd3627933c3b5f5b2377f7774d347e9e3be4293b1b9ed4b8beacb08",
+      "matchesCommitted": true
+    },
+    {
+      "order": 16,
+      "file": "supabase/migrations/202612150001_atomic_consultation_create.sql",
+      "committedSha256": "b8bc664a2d97da0404cebee1eb9ae11c16ee70f886b7877f02b8f420c0c084c4",
+      "workingTreeRawSha256": "b8bc664a2d97da0404cebee1eb9ae11c16ee70f886b7877f02b8f420c0c084c4",
+      "executedLFNormalizedSha256": "b8bc664a2d97da0404cebee1eb9ae11c16ee70f886b7877f02b8f420c0c084c4",
+      "matchesCommitted": true
+    },
+    {
+      "order": 17,
+      "file": "supabase/migrations/202612160001_isolated_demo_sessions.sql",
+      "committedSha256": "589e5649a011c4ec5fe6535313655a4bf77f9fb48dcfa46041b5b08944d27c6f",
+      "workingTreeRawSha256": "589e5649a011c4ec5fe6535313655a4bf77f9fb48dcfa46041b5b08944d27c6f",
+      "executedLFNormalizedSha256": "589e5649a011c4ec5fe6535313655a4bf77f9fb48dcfa46041b5b08944d27c6f",
+      "matchesCommitted": true
+    },
+    {
+      "order": 18,
+      "file": "supabase/migrations/202612160002_m7_1_demo_isolation_hardening.sql",
+      "committedSha256": "823dc33ef48e2de8820d738414df9dbe5129ea485fd70cfe21b65ef3916f7540",
+      "workingTreeRawSha256": "823dc33ef48e2de8820d738414df9dbe5129ea485fd70cfe21b65ef3916f7540",
+      "executedLFNormalizedSha256": "823dc33ef48e2de8820d738414df9dbe5129ea485fd70cfe21b65ef3916f7540",
+      "matchesCommitted": true
+    },
+    {
+      "order": 19,
+      "file": "supabase/migrations/202612160003_m7_2_session_binding.sql",
+      "committedSha256": "c9d3b26317621b8f2c87cafba29e5b9d648304a56aa9b4c141318dda637a4800",
+      "workingTreeRawSha256": "c9d3b26317621b8f2c87cafba29e5b9d648304a56aa9b4c141318dda637a4800",
+      "executedLFNormalizedSha256": "c9d3b26317621b8f2c87cafba29e5b9d648304a56aa9b4c141318dda637a4800",
+      "matchesCommitted": true
+    },
+    {
+      "order": 20,
+      "file": "supabase/migrations/202612170001_m8_realtime_auth_and_cleanup.sql",
+      "committedSha256": "52d2874f56022ce8a2216d9d2829e65c4d745c9ca0a520c5b4dfb590044e34ed",
+      "workingTreeRawSha256": "52d2874f56022ce8a2216d9d2829e65c4d745c9ca0a520c5b4dfb590044e34ed",
+      "executedLFNormalizedSha256": "52d2874f56022ce8a2216d9d2829e65c4d745c9ca0a520c5b4dfb590044e34ed",
+      "matchesCommitted": true
+    },
+    {
+      "order": 21,
+      "file": "supabase/migrations/202612170002_m8_1_release_gate_hardening.sql",
+      "committedSha256": "68cc000728999ba1655822f570c4cf16b266c67a4c0be15c6ee9af61d37679d6",
+      "workingTreeRawSha256": "68cc000728999ba1655822f570c4cf16b266c67a4c0be15c6ee9af61d37679d6",
+      "executedLFNormalizedSha256": "68cc000728999ba1655822f570c4cf16b266c67a4c0be15c6ee9af61d37679d6",
+      "matchesCommitted": true
+    }
+  ],
+  "newAllowanceRows": 0,
+  "readOnlyPreflight": "scripts/optional-rollout-preflight.sql",
+  "readOnlyPostflight": "scripts/optional-rollout-postflight.sql",
+  "rollback": "Disable optional flags and use compatible app; never destructive down migration/reset/provisioning rerun"
+}
