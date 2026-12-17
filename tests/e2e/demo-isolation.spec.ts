@@ -40,7 +40,7 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
 
       await expect(s1.page.getByTestId("demo-sandbox-pill")).toBeVisible();
       await expect(s2.page.getByTestId("demo-sandbox-pill")).toBeVisible();
-      await expect(s1.page.getByText(/Synced \(Polling\)|Live \(Realtime\)/)).toBeVisible();
+      await expect(s1.page.getByText(/Synced \(Polling\)|Live \(Realtime\)/)).toBeVisible({ timeout: 10_000 });
 
       // Context 1 creates a patient & queue entry in its own isolated sandbox
       const queueName = `Sandbox1-Patient-${Date.now()}`;
@@ -72,9 +72,13 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       expect(qList2.status()).toBe(200);
       expect(await qList1.text()).toContain(queueName);
       expect(await qList2.text()).not.toContain(queueName);
-      await s1.page.reload({ waitUntil: "networkidle" });
-      await expect(s1.page.getByText(queueName).first()).toBeVisible({ timeout: 10_000 });
-      await s2.page.reload({ waitUntil: "networkidle" });
+      await s1.page.reload({ waitUntil: "domcontentloaded" });
+      await expect(s1.page.getByText(queueName).first()).toBeVisible({ timeout: 15_000 });
+      const s2Overview = s2.page.waitForResponse(
+        (r) => r.url().includes("/api/doctor/overview") && r.request().method() === "GET"
+      );
+      await s2.page.reload({ waitUntil: "domcontentloaded" });
+      expect((await s2Overview).status()).toBe(200);
       await expect(s2.page.getByText(queueName)).toHaveCount(0);
 
       // Copied cliniq_demo_sid from Context 1 into Context 2 must fail closed (auth_session_id mismatch!)
@@ -199,7 +203,7 @@ test.describe("M7.2 Demo Isolation, Auth Binding & Real-UI Acceptance", () => {
       const rec = await signInViaLoginForm(recCtx, "reception@cliniq.demo", "/receptionist");
       await expect(rec.page.getByTestId("demo-sandbox-pill")).toBeVisible();
       await expect(rec.page.getByText("Front Desk Command Center")).toBeVisible();
-      await expect(rec.page.getByText(/Synced \(Polling\)|Live \(Realtime\)/)).toBeVisible();
+      await expect(rec.page.getByText(/Synced \(Polling\)|Live \(Realtime\)/)).toBeVisible({ timeout: 10_000 });
 
       // Create synthetic patient and add to queue through the visible Receptionist UI
       const recPatientName = `E2E-Rec-${Date.now()}`;

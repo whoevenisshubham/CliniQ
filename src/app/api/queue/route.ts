@@ -238,7 +238,7 @@ export async function POST(request: Request) {
         patient_id: patientRow.id,
         patient_ref: patientRow.id,
         patient_name: patientRow.name,
-        doctor_id: doctorId ?? "",
+        doctor_id: doctorId,
         doctor_ref: doctorId,
         doctor_name: doctorName,
         workspace_id: workspaceId,
