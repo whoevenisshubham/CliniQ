@@ -224,18 +224,24 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
       "202612160003", "202612170001", "202612170002", "202612170003", "202612180001",
     ];
 
-    const parsePendingVersions = (listOutput: string) =>
-      listOutput
+    const parsePendingVersions = (listOutput: string) => {
+      const trimmed = listOutput.trim();
+      if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+        const parsed = JSON.parse(trimmed);
+        const rows = Array.isArray(parsed) ? parsed : parsed.migrations ?? [];
+        return rows
+          .filter((r: Record<string, unknown>) => !r.remote)
+          .map((r: Record<string, unknown>) => String(r.local ?? r.version ?? ""));
+      }
+      return trimmed
         .split(/\r?\n/)
         .map((line) => {
-          const raw = line.split(/[|│]/).map((c) => c.trim());
-          if (raw.length > 2 && raw[0] === "" && raw[raw.length - 1] === "") {
-            return raw.slice(1, -1);
-          }
-          return raw;
+          const m = line.match(/^\s*[|│]?\s*([0-9]+)\s*[|│]\s*([0-9]*)\s*[|│]/);
+          return m ? [m[1], m[2]] : [];
         })
-        .filter((cols) => cols.length >= 3 && /^[0-9]+$/.test(cols[0]) && cols[1] === "")
+        .filter((cols) => cols.length === 2 && cols[1] === "")
         .map((cols) => cols[0]);
+    };
 
     sql(`DROP DATABASE IF EXISTS ${dbA};`);
     sql(`DROP DATABASE IF EXISTS ${dbB};`);
@@ -246,10 +252,13 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
       execFileSync("npx", ["supabase", "migration", "repair", "--status", "applied", "--db-url", urlA, ...forward14], {
         cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       });
-      const listA = execFileSync("npx", ["supabase", "migration", "list", "--db-url", urlA], {
+      const listA = execFileSync("npx", ["supabase", "migration", "list", "--db-url", urlA, "--output", "json"], {
         cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       });
       const pendingA = parsePendingVersions(listA);
+      if (pendingA.length === 0) {
+        throw new Error(`EMPTY_PENDING_A_RAW:\n${listA}`);
+      }
       // Test A proves the 13 accepted-baseline versions remain pending if omitted from Group A
       for (const b of baseline13) {
         expect(pendingA).toContain(b);
@@ -259,12 +268,13 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
       execFileSync("npx", ["supabase", "migration", "repair", "--status", "applied", "--db-url", urlB, ...baseline13, ...forward14], {
         cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       });
-      const listB = execFileSync("npx", ["supabase", "migration", "list", "--db-url", urlB], {
+      const listB = execFileSync("npx", ["supabase", "migration", "list", "--db-url", urlB, "--output", "json"], {
         cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       });
       const pendingB = parsePendingVersions(listB);
-      console.log("M8_6_TEST_B_LIST:\n" + listB);
-      console.log("M8_6_TEST_B_PENDING:", JSON.stringify(pendingB));
+      if (pendingB.length !== expectedPending9.length) {
+        throw new Error(`UNEXPECTED_PENDING_B(${JSON.stringify(pendingB)}):\n${listB}`);
+      }
       expect(pendingB).toEqual(expectedPending9);
     } finally {
       sql(`DROP DATABASE IF EXISTS ${dbA};`);
