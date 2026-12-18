@@ -149,7 +149,7 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
         `
       );
       const driftedPost = runOnDb(testDb, postflightSql);
-      expect(driftedPost).toContain("create_consultation_atomic|");
+      expect(driftedPost).toContain("create_consultation_atomic(");
       expect(driftedPost).toContain("|f|t|t|t"); // public_execute=f, anon=t, authenticated=t, service_role=t
 
       // (c) Apply order-23 revoke => corrected matrix (f|f|f|t)
