@@ -382,6 +382,21 @@ export const FORWARD_MIGRATION_PROBES = [
         note: "Same signature as 202610260002; verified semantically via 5760000-byte limit.",
       },
     ],
+    predecessorVerification: {
+      predecessorSummary: "202610260002 (order 4) 60s / 1.92MB speech limits",
+      absentTables: [],
+      absentColumns: [],
+      absentTriggers: [],
+      absentFunctions: [],
+      predecessorConstraints: [
+        { schema: "public", table: "speech_operations", name: "speech_operations_duration_ms_check", defIncludes: ["60000"], defExcludes: ["180000"] },
+        { schema: "public", table: "speech_operations", name: "speech_operations_byte_count_check", defIncludes: ["1920044"], defExcludes: ["5760044"] },
+      ],
+      predecessorFunctions: [
+        { schema: "public", name: "speech_stream_mark", identityArgs: "oid uuid", expectedFlags: { hasPredecessor60sMark: true, hasExtended180sMark: false, hasMsLeaseInterval: false } },
+        { schema: "public", name: "speech_stream_receipt", identityArgs: "oid uuid, sha text, pcm_bytes integer, transcript text, request_id text, raw jsonb", expectedFlags: { hasPredecessor1920kReceipt: true, hasExtended5760kReceipt: false } },
+      ],
+    },
   },
   {
     order: 14,
@@ -525,6 +540,31 @@ export const FORWARD_MIGRATION_PROBES = [
       { schema: "private", name: "has_workspace_role", identityArgs: "w uuid, roles text[]", securityDefiner: true, requireSearchPath: true },
       { schema: "private", name: "owns_patient", identityArgs: "p uuid", securityDefiner: true, requireSearchPath: true },
     ],
+    predecessorVerification: {
+      predecessorSummary: "202610230001 baseline RLS helpers without M7.1 demo isolation objects",
+      absentTables: ["public.demo_storage_cleanup_queue"],
+      absentColumns: [
+        "public.demo_sessions.auth_session_id",
+        "public.demo_sessions.retired_at",
+        "public.demo_sessions.patient_id",
+        "public.patients.demo_workspace_id",
+      ],
+      absentTriggers: [
+        "public.patients:trg_protect_baseline_patients",
+        "public.workspaces:trg_protect_baseline_workspace",
+      ],
+      absentFunctions: [
+        "private.protect_baseline_demo_records()",
+        "private.is_demo_user(uuid)",
+        "private.current_demo_session_workspace()",
+      ],
+      predecessorConstraints: [],
+      predecessorFunctions: [
+        { schema: "private", name: "current_app_user_id", identityArgs: "", expectedFlags: { hasDemoWorkspaceScope: false } },
+        { schema: "private", name: "has_workspace_role", identityArgs: "w uuid, roles text[]", expectedFlags: { hasDemoWorkspaceScope: false } },
+        { schema: "private", name: "owns_patient", identityArgs: "p uuid", expectedFlags: { hasDemoWorkspaceScope: false } },
+      ],
+    },
   },
   {
     order: 19,
@@ -564,6 +604,35 @@ export const FORWARD_MIGRATION_PROBES = [
       { schema: "public", name: "retire_demo_session", identityArgs: "uuid, uuid" },
       { schema: "public", name: "cleanup_demo_session", identityArgs: "uuid, boolean" },
     ],
+    predecessorVerification: {
+      predecessorSummary: "Pre-M7.2 schema without session-binding columns, constraints, or RPCs",
+      absentTables: [],
+      absentColumns: [
+        "public.demo_storage_cleanup_queue.claim_token",
+        "public.demo_storage_cleanup_queue.claimed_by",
+        "public.demo_storage_cleanup_queue.lease_until",
+        "public.demo_storage_cleanup_queue.next_retry_at",
+      ],
+      absentTriggers: [],
+      absentFunctions: [
+        "private.current_demo_session_workspace()",
+        "private._create_demo_sandbox(users,text,text,text,int4,int4)",
+        "public.provision_demo_session(uuid,uuid,text,text,int4,int4,text)",
+        "public.touch_demo_session(uuid,uuid,text,text)",
+        "public.rotate_demo_session(uuid,uuid,uuid,text,text,text,int4,int4)",
+        "public.retire_demo_session(uuid,uuid,text,text)",
+        "public.cleanup_demo_session(uuid)",
+        "public.complete_demo_storage_cleanup(uuid,uuid,text,text)",
+      ],
+      absentConstraints: [
+        "public.demo_sessions:demo_sessions_status_check",
+        "public.demo_sessions:demo_sessions_active_auth_session_chk",
+      ],
+      predecessorConstraints: [],
+      predecessorFunctions: [
+        { schema: "private", name: "current_app_user_id", identityArgs: "", expectedFlags: { hasDemoWorkspaceScope: false } },
+      ],
+    },
   },
   {
     order: 20,

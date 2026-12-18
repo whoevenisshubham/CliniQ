@@ -71,6 +71,7 @@ function makeValidSummary(overrides: Record<string, unknown> = {}) {
     sourceSha: EXPECTED_SHA,
     targetProjectRef: TARGET_PREVIEW_REF,
     connectionMode: "supabase-session-pooler",
+    ledgerStatus: "PRESENT",
     remoteSchemaState: "INSPECTED",
     inspectedAt: "2026-12-18T11:00:00.000Z",
     classificationTotals: {
@@ -96,7 +97,7 @@ function makeValidSummary(overrides: Record<string, unknown> = {}) {
       status: "VERIFIED",
       httpStatus: 200,
       redirectedToSso: false,
-      buildIdentity: { commit: EXPECTED_SHA, branch: "codex/v2-containment", builtAt: NOW_ISO },
+      buildIdentity: { sourceSha: EXPECTED_SHA, parserSha256: "b".repeat(64) },
     },
     unresolvedChecks: [],
     goNoGoStatus: "READY_FOR_OWNER_REVIEW",
@@ -232,7 +233,7 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     expect(
       validateEvidenceBundle({
         summary: makeValidSummary({
-          httpBuildCheck: { status: "VERIFIED", buildIdentity: { commit: "other-sha" } },
+          httpBuildCheck: { status: "VERIFIED", buildIdentity: { sourceSha: "other-sha", parserSha256: "b".repeat(64) } },
         }),
         manualEvidence: validManual,
         rolloutPlan,
@@ -502,6 +503,7 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
         classificationTotals: summaryA.classificationTotals,
         inspectedAt: summaryA.inspectedAt,
         remoteSchemaState: summaryA.remoteSchemaState,
+        ledgerStatus: summaryA.ledgerStatus,
         connectionMode: summaryA.connectionMode,
         targetProjectRef: summaryA.targetProjectRef,
         sourceSha: summaryA.sourceSha,
@@ -623,5 +625,73 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     const prov = verifyRolloutProvenance(process.cwd());
     expect(prov.headSha).toMatch(/^[a-f0-9]{40}$/);
     expect(prov.rolloutPlan.forwardMigrationCount).toBe(23);
+  });
+
+  it("handles ABSENT vs PRESENT vs UNREADABLE ledgerStatus and authenticated SSO /api/build evidence", () => {
+    const manual = makeValidManualEvidence();
+    manual.checks.deployedPreviewCommitIdentityVerified = {
+      status: "VERIFIED",
+      verifiedAt: NOW_ISO,
+      origin: "https://cliniqplus.vercel.app",
+      path: "/api/build",
+      httpStatus: 200,
+      method: "authenticated_browser",
+      observedSha: EXPECTED_SHA,
+      parserSha256: "b".repeat(64),
+    } as never;
+
+    // ABSENT ledger with inLedger: null for APPLIED_UNTRACKED + NOT_APPLIED + BLOCKED_VERCEL_SSO satisfied by browser proof
+    const absentSummary = makeValidSummary({
+      ledgerStatus: "ABSENT",
+      httpBuildCheck: { status: "BLOCKED_VERCEL_SSO", httpStatus: 302, redirectedToSso: true, buildIdentity: null },
+      unresolvedChecks: ["Hosted /api/build check: BLOCKED_VERCEL_SSO"],
+      goNoGoStatus: "NO_GO",
+    });
+    for (const m of absentSummary.migrations) {
+      m.inLedger = null as never;
+      if (m.order <= 15) {
+        m.classification = "APPLIED_UNTRACKED";
+      } else {
+        m.classification = "NOT_APPLIED";
+        m.checksPassed = 0;
+        m.checksFailed = 1;
+        m.failedChecks = [`fn:order_${m.order}:missing`];
+      }
+    }
+    syncTotals(absentSummary);
+
+    const res = evaluateRolloutDisposition({
+      summary: absentSummary,
+      manualEvidence: manual,
+      rolloutPlan,
+      expectedSourceSha: EXPECTED_SHA,
+      nowIso: NOW_ISO,
+    });
+    expect(res.sanitizedSummary.validationErrors).toEqual([]);
+    expect(res.sanitizedSummary.overallStatus).toBe("REVIEW_REQUIRED");
+    expect(res.sanitizedSummary.hostedExecutionAuthorized).toBe(false);
+
+    // ABSENT ledger still rejects APPLIED_MATCH / APPLIED_DRIFT / LEDGER_ONLY
+    const badAbsentMatch = structuredClone(absentSummary);
+    badAbsentMatch.migrations[0].classification = "APPLIED_MATCH";
+    badAbsentMatch.migrations[0].inLedger = true;
+    syncTotals(badAbsentMatch);
+    expect(
+      validateEvidenceBundle({ summary: badAbsentMatch, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toContain("CONTRADICTORY_APPLIED_MATCH_LEDGER(order=1)");
+
+    // UNREADABLE ledger is always rejected
+    const unreadable = makeValidSummary({ ledgerStatus: "UNREADABLE" });
+    expect(
+      validateEvidenceBundle({ summary: unreadable, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toContain("LEDGER_NOT_INSPECTABLE(UNREADABLE)");
+
+    // Manual browser observation NEVER overrides an HTTP 200 with a mismatched SHA
+    const wrongHttp200 = makeValidSummary({
+      httpBuildCheck: { status: "VERIFIED", httpStatus: 200, redirectedToSso: false, buildIdentity: { sourceSha: "c".repeat(40), parserSha256: "b".repeat(64) } },
+    });
+    expect(
+      validateEvidenceBundle({ summary: wrongHttp200, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toContain(`DEPLOYED_BUILD_SHA_MISMATCH(${"c".repeat(40)})`);
   });
 });

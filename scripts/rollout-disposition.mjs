@@ -5,9 +5,12 @@ export const EVIDENCE_SCHEMA_VERSION = "2";
 export const MANUAL_EVIDENCE_SCHEMA_VERSION = "1";
 export const DISPOSITION_SCHEMA_VERSION = "1";
 export const TARGET_PREVIEW_REF = "vjlbulywfkixfdsibqgc";
+export const TARGET_PREVIEW_ORIGIN = "https://cliniqplus.vercel.app";
 export const MAX_EVIDENCE_AGE_MS = 24 * 60 * 60 * 1000;
 export const FUTURE_CLOCK_SKEW_MS = 60 * 1000;
 export const HEX_40_RE = /^[a-f0-9]{40}$/;
+export const HEX_64_RE = /^[a-f0-9]{64}$/;
+export const VALID_LEDGER_STATUSES = new Set(["PRESENT", "ABSENT", "UNREADABLE", "UNKNOWN"]);
 
 export const ALLOWED_CONNECTION_MODES = new Set([
   "supabase-direct-session",
@@ -161,7 +164,7 @@ function isAbsenceCheckId(checkId) {
 /**
  * Validates per-migration check-array integrity and classification-to-ledger consistency.
  */
-function validateMigrationEntry(m, exp, errors) {
+function validateMigrationEntry(m, exp, ledgerStatus, errors) {
   const order = m.order;
   if (m.file !== exp.file) {
     errors.push(`MIGRATION_PATH_MISMATCH(order=${order})`);
@@ -211,7 +214,7 @@ function validateMigrationEntry(m, exp, errors) {
 
   switch (m.classification) {
     case "APPLIED_MATCH":
-      if (m.inLedger !== true) {
+      if (ledgerStatus === "ABSENT" || m.inLedger !== true) {
         errors.push(`CONTRADICTORY_APPLIED_MATCH_LEDGER(order=${order})`);
       }
       if (failed !== 0 || m.failedChecks.length !== 0 || unk !== 0 || m.unknownChecks.length !== 0) {
@@ -219,7 +222,7 @@ function validateMigrationEntry(m, exp, errors) {
       }
       break;
     case "NOT_APPLIED":
-      if (m.inLedger !== false) {
+      if (ledgerStatus === "PRESENT" ? m.inLedger !== false : m.inLedger === true) {
         errors.push(`CONTRADICTORY_NOT_APPLIED_LEDGER(order=${order})`);
       }
       if (unk !== 0 || m.unknownChecks.length !== 0) {
@@ -230,7 +233,7 @@ function validateMigrationEntry(m, exp, errors) {
       }
       break;
     case "APPLIED_DRIFT":
-      if (m.inLedger !== true) {
+      if (ledgerStatus === "ABSENT" || m.inLedger !== true) {
         errors.push(`CONTRADICTORY_APPLIED_DRIFT_LEDGER(order=${order})`);
       }
       if (m.failedChecks.length === 0) {
@@ -238,7 +241,7 @@ function validateMigrationEntry(m, exp, errors) {
       }
       break;
     case "PARTIAL_UNTRACKED":
-      if (m.inLedger !== false) {
+      if (ledgerStatus === "PRESENT" ? m.inLedger !== false : m.inLedger === true) {
         errors.push(`CONTRADICTORY_PARTIAL_UNTRACKED_LEDGER(order=${order})`);
       }
       if (m.failedChecks.length === 0) {
@@ -246,7 +249,7 @@ function validateMigrationEntry(m, exp, errors) {
       }
       break;
     case "APPLIED_UNTRACKED":
-      if (m.inLedger !== false) {
+      if (ledgerStatus === "PRESENT" ? m.inLedger !== false : m.inLedger === true) {
         errors.push(`CONTRADICTORY_APPLIED_UNTRACKED_LEDGER(order=${order})`);
       }
       if (failed !== 0 || m.failedChecks.length !== 0 || unk !== 0 || m.unknownChecks.length !== 0 || passed === 0) {
@@ -254,7 +257,7 @@ function validateMigrationEntry(m, exp, errors) {
       }
       break;
     case "LEDGER_ONLY":
-      if (m.inLedger !== true) {
+      if (ledgerStatus === "ABSENT" || m.inLedger !== true) {
         errors.push(`CONTRADICTORY_LEDGER_ONLY_LEDGER(order=${order})`);
       }
       if (m.failedChecks.length === 0) {
@@ -337,24 +340,86 @@ export function validateEvidenceBundle({
     errors.push(`INVALID_CONNECTION_MODE(${String(summary.connectionMode ?? "missing")})`);
   }
 
-  if (summary.httpBuildCheck?.status !== "VERIFIED") {
-    errors.push(`BUILD_CHECK_NOT_VERIFIED(${String(summary.httpBuildCheck?.status ?? "missing")})`);
-  } else if (
-    typeof summary.httpBuildCheck?.buildIdentity?.commit !== "string" ||
-    !HEX_40_RE.test(summary.httpBuildCheck.buildIdentity.commit) ||
-    summary.httpBuildCheck.buildIdentity.commit !== expectedSourceSha
-  ) {
-    errors.push(
-      `DEPLOYED_BUILD_SHA_MISMATCH(${String(summary.httpBuildCheck?.buildIdentity?.commit ?? "missing")})`
-    );
+  const ledgerStatus = summary.ledgerStatus ?? (summary.remoteSchemaState === "INSPECTED" ? "ABSENT" : "UNKNOWN");
+  if (!VALID_LEDGER_STATUSES.has(summary.ledgerStatus)) {
+    errors.push(`INVALID_OR_MISSING_LEDGER_STATUS(${String(summary.ledgerStatus ?? "missing")})`);
+  } else if (summary.ledgerStatus === "UNREADABLE" || summary.ledgerStatus === "UNKNOWN") {
+    errors.push(`LEDGER_NOT_INSPECTABLE(${summary.ledgerStatus})`);
   }
 
-  if (!Array.isArray(summary.unresolvedChecks) || summary.unresolvedChecks.length > 0) {
+  const manualChecksObj = isPlainObject(manualEvidence) && isPlainObject(manualEvidence.checks) ? manualEvidence.checks : {};
+  const deployedManual = isPlainObject(manualChecksObj.deployedPreviewCommitIdentityVerified)
+    ? manualChecksObj.deployedPreviewCommitIdentityVerified
+    : null;
+  const deployedManualVerifiedMs = deployedManual ? parseIsoMs(deployedManual.verifiedAt) : null;
+  const hasAuthenticatedBrowserBuildProof = Boolean(
+    deployedManual &&
+      deployedManual.status === "VERIFIED" &&
+      deployedManual.method === "authenticated_browser" &&
+      deployedManual.origin === TARGET_PREVIEW_ORIGIN &&
+      deployedManual.path === "/api/build" &&
+      deployedManual.httpStatus === 200 &&
+      typeof deployedManual.observedSha === "string" &&
+      HEX_40_RE.test(deployedManual.observedSha) &&
+      deployedManual.observedSha === expectedSourceSha &&
+      typeof deployedManual.parserSha256 === "string" &&
+      HEX_64_RE.test(deployedManual.parserSha256) &&
+      deployedManualVerifiedMs !== null &&
+      deployedManualVerifiedMs <= nowMs + FUTURE_CLOCK_SKEW_MS &&
+      nowMs - deployedManualVerifiedMs <= MAX_EVIDENCE_AGE_MS
+  );
+
+  if (summary.httpBuildCheck?.status === "VERIFIED") {
+    const bSha = summary.httpBuildCheck?.buildIdentity?.sourceSha;
+    const bParser = summary.httpBuildCheck?.buildIdentity?.parserSha256;
+    if (typeof bSha !== "string" || !HEX_40_RE.test(bSha) || bSha !== expectedSourceSha) {
+      errors.push(`DEPLOYED_BUILD_SHA_MISMATCH(${String(bSha ?? "missing")})`);
+    }
+    if (typeof bParser !== "string" || !HEX_64_RE.test(bParser)) {
+      errors.push(`INVALID_BUILD_PARSER_SHA256(${String(bParser ?? "missing")})`);
+    }
+  } else if (summary.httpBuildCheck?.status === "BLOCKED_VERCEL_SSO") {
+    if (!hasAuthenticatedBrowserBuildProof) {
+      errors.push("BUILD_CHECK_NOT_VERIFIED(BLOCKED_VERCEL_SSO)");
+    }
+  } else {
+    errors.push(`BUILD_CHECK_NOT_VERIFIED(${String(summary.httpBuildCheck?.status ?? "missing")})`);
+  }
+
+  const realtimeDisabledVerified =
+    isPlainObject(manualChecksObj.supabaseRealtimePublicAccessDisabled) &&
+    manualChecksObj.supabaseRealtimePublicAccessDisabled.status === "VERIFIED";
+
+  if (!Array.isArray(summary.unresolvedChecks)) {
     errors.push("NON_EMPTY_OR_MISSING_UNRESOLVED_CHECKS");
+  } else {
+    const remainingUnresolved = summary.unresolvedChecks.filter((u) => {
+      if (u === "Hosted /api/build check: BLOCKED_VERCEL_SSO" && hasAuthenticatedBrowserBuildProof) {
+        return false;
+      }
+      if (
+        typeof u === "string" &&
+        u.startsWith("Migration 202612170001: Supabase Dashboard -> Realtime Settings -> Allow public access MUST be OFF.") &&
+        realtimeDisabledVerified
+      ) {
+        return false;
+      }
+      return true;
+    });
+    if (remainingUnresolved.length > 0) {
+      errors.push("NON_EMPTY_OR_MISSING_UNRESOLVED_CHECKS");
+    }
   }
 
   if (summary.goNoGoStatus !== "READY_FOR_OWNER_REVIEW") {
-    errors.push(`RECONCILIATION_NOT_READY(${String(summary.goNoGoStatus ?? "missing")})`);
+    const onlySsoOrRealtime =
+      summary.goNoGoStatus === "NO_GO" &&
+      summary.remoteSchemaState === "INSPECTED" &&
+      summary.httpBuildCheck?.status === "BLOCKED_VERCEL_SSO" &&
+      hasAuthenticatedBrowserBuildProof;
+    if (!onlySsoOrRealtime) {
+      errors.push(`RECONCILIATION_NOT_READY(${String(summary.goNoGoStatus ?? "missing")})`);
+    }
   }
 
   if (!VALID_SEED_STATES.has(summary.seedStatus)) {
@@ -436,7 +501,7 @@ export function validateEvidenceBundle({
         errors.push(`UNEXPECTED_MIGRATION_ORDER(${m.order})`);
         continue;
       }
-      validateMigrationEntry(m, exp, errors);
+      validateMigrationEntry(m, exp, ledgerStatus, errors);
     }
 
     for (const exp of expectedOrder) {

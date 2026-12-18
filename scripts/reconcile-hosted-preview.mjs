@@ -274,6 +274,47 @@ export function classifySeedState(seedEvidence) {
   };
 }
 
+function verifyPredecessorState(pv, { tablesMap, colsMap, consByKey, triggersByKey, funcsBySig }) {
+  for (const tbl of pv.absentTables ?? []) {
+    if (tablesMap.has(tbl.toLowerCase())) return false;
+  }
+  for (const col of pv.absentColumns ?? []) {
+    if (colsMap.has(col.toLowerCase())) return false;
+  }
+  for (const trg of pv.absentTriggers ?? []) {
+    if (triggersByKey.has(trg.toLowerCase())) return false;
+  }
+  for (const con of pv.absentConstraints ?? []) {
+    if (consByKey.has(con.toLowerCase())) return false;
+  }
+  for (const fnSig of pv.absentFunctions ?? []) {
+    const m = fnSig.match(/^([^.]+)\.([^(]+)\((.*)\)$/);
+    if (!m) return false;
+    const key = signatureKey(m[1], m[2], normalizeIdentityArgTypes(m[3]));
+    if (funcsBySig.has(key)) return false;
+  }
+  for (const pc of pv.predecessorConstraints ?? []) {
+    const row = consByKey.get(`${pc.schema}.${pc.table}:${pc.name}`.toLowerCase());
+    if (!row) return false;
+    const defLower = String(row.definition ?? "").toLowerCase();
+    for (const inc of pc.defIncludes ?? []) {
+      if (!defLower.includes(inc.toLowerCase())) return false;
+    }
+    for (const exc of pc.defExcludes ?? []) {
+      if (defLower.includes(exc.toLowerCase())) return false;
+    }
+  }
+  for (const pf of pv.predecessorFunctions ?? []) {
+    const key = signatureKey(pf.schema, pf.name, normalizeIdentityArgTypes(pf.identityArgs));
+    const row = funcsBySig.get(key);
+    if (!row) return false;
+    for (const [flag, expected] of Object.entries(pf.expectedFlags ?? {})) {
+      if (row.semanticFlags?.[flag] !== expected) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Classifies one migration strictly from ledger + material schema/security/seed evidence:
  * APPLIED_MATCH | NOT_APPLIED | APPLIED_DRIFT | PARTIAL_UNTRACKED | APPLIED_UNTRACKED | LEDGER_ONLY | UNKNOWN
@@ -731,6 +772,19 @@ export function evaluateMigrationEvidence(probe, ledgerStatus, ledgerVersions, d
     // Some objects exist, some failed or drifted
     if (ledgerStatus === "PRESENT" && inLedger) {
       classification = "APPLIED_DRIFT";
+    } else if (
+      (ledgerStatus === "ABSENT" || (ledgerStatus === "PRESENT" && !inLedger)) &&
+      probe.predecessorVerification &&
+      unknown.length === 0 &&
+      verifyPredecessorState(probe.predecessorVerification, {
+        tablesMap,
+        colsMap,
+        consByKey,
+        triggersByKey,
+        funcsBySig,
+      })
+    ) {
+      classification = "NOT_APPLIED";
     } else {
       classification = "PARTIAL_UNTRACKED";
     }
@@ -739,7 +793,9 @@ export function evaluateMigrationEvidence(probe, ledgerStatus, ledgerVersions, d
   const reason =
     failed.length === 0 && unknown.length === 0
       ? `All ${passed.length} material checks passed (${inLedger ? "recorded in schema_migrations" : "absent from schema_migrations"}).`
-      : `${passed.length} passed, ${failed.length} failed, ${unknown.length} unknown: ${[...failed, ...unknown].slice(0, 4).join("; ")}`;
+      : classification === "NOT_APPLIED" && probe.predecessorVerification
+        ? `Predecessor state verified (${probe.predecessorVerification.predecessorSummary}); zero target-specific effects present.`
+        : `${passed.length} passed, ${failed.length} failed, ${unknown.length} unknown: ${[...failed, ...unknown].slice(0, 4).join("; ")}`;
 
   return {
     order: probe.order,
@@ -803,14 +859,30 @@ export async function probePreviewBuildHttp(origin = TARGET_PREVIEW_ORIGIN, deps
 
     if (res.ok && contentType.includes("application/json")) {
       const json = await res.json();
+      const sourceSha =
+        typeof json?.sourceSha === "string" && /^[a-f0-9]{40}$/.test(json.sourceSha)
+          ? json.sourceSha
+          : null;
+      const parserSha256 =
+        typeof json?.parserSha256 === "string" && /^[a-f0-9]{64}$/.test(json.parserSha256)
+          ? json.parserSha256
+          : null;
+      if (!sourceSha || !parserSha256) {
+        return {
+          status: "UNVERIFIED",
+          httpStatus: res.status,
+          redirectedToSso: false,
+          buildIdentity: { sourceSha, parserSha256 },
+          message: "Unexpected /api/build JSON shape (missing valid 40-char sourceSha or 64-char parserSha256).",
+        };
+      }
       return {
         status: "VERIFIED",
         httpStatus: res.status,
         redirectedToSso: false,
         buildIdentity: {
-          commit: json.commit ?? json.gitCommit ?? null,
-          branch: json.branch ?? null,
-          builtAt: json.builtAt ?? null,
+          sourceSha,
+          parserSha256,
         },
       };
     }
@@ -982,6 +1054,9 @@ export async function queryObjectPresence(client) {
                 ELSE has_function_privilege(r, p.oid, 'EXECUTE')
               END
             ) AS "executeRoles",
+            (position('60000' in coalesce(p.prosrc, '')) > 0) AS flag_pred_60s,
+            (position('1920000' in coalesce(p.prosrc, '')) > 0) AS flag_pred_1920k,
+            (position('current_demo_session_workspace' in coalesce(p.prosrc, '')) > 0) AS flag_demo_ws_scope,
             (position('180000' in coalesce(p.prosrc, '')) > 0) AS flag_180s,
             (position('interval ''1 millisecond''' in coalesce(p.prosrc, '')) > 0) AS flag_ms_lease,
             (position('5760000' in coalesce(p.prosrc, '')) > 0) AS flag_5760k,
@@ -1005,6 +1080,9 @@ export async function queryObjectPresence(client) {
     bodyMd5: r.bodyMd5,
     executeRoles: r.executeRoles,
     semanticFlags: {
+      hasPredecessor60sMark: Boolean(r.flag_pred_60s),
+      hasPredecessor1920kReceipt: Boolean(r.flag_pred_1920k),
+      hasDemoWorkspaceScope: Boolean(r.flag_demo_ws_scope),
       hasExtended180sMark: Boolean(r.flag_180s),
       hasMsLeaseInterval: Boolean(r.flag_ms_lease),
       hasExtended5760kReceipt: Boolean(r.flag_5760k),
@@ -1234,12 +1312,20 @@ export function buildSanitizedReconciliationSummary(report) {
     counts.UNKNOWN > 0;
 
   const connectionMode = report.databaseCheck?.connectionMode ?? "none";
+  const ledgerStatus =
+    report.databaseCheck?.ledgerStatus ??
+    (report.status === "INSPECTED"
+      ? report.databaseMeta?.hasMigrationLedger
+        ? "PRESENT"
+        : "ABSENT"
+      : "UNKNOWN");
 
   return {
     schemaVersion: "2",
     sourceSha: report.sourceSha ?? null,
     targetProjectRef: report.targetProjectRef,
     connectionMode,
+    ledgerStatus,
     remoteSchemaState:
       report.status === "INSPECTED" && connectionMode !== "none" ? "INSPECTED" : "NOT_VERIFIED",
     inspectedAt: report.inspectedAt,
@@ -1302,7 +1388,7 @@ export async function runReadOnlyPreviewReconciliation(env = process.env, option
       targetOrigin: TARGET_PREVIEW_ORIGIN,
       readOnlyEnforced: true,
       httpBuildCheck: httpCheck,
-      databaseCheck: { ok: false, code: dbCheck.code, connectionMode: "none", message: dbCheck.message },
+      databaseCheck: { ok: false, code: dbCheck.code, connectionMode: "none", ledgerStatus: "UNKNOWN", message: dbCheck.message },
       migrations: classifyForwardMigrations(rolloutPlan, null, null, "UNKNOWN"),
       securityAudit: null,
       /** @type {ReturnType<typeof buildSanitizedReconciliationSummary> | null} */
@@ -1340,7 +1426,7 @@ export async function runReadOnlyPreviewReconciliation(env = process.env, option
         hasPreviewProvisioning: Boolean(inspected.meta?.has_preview_provisioning),
       },
       httpBuildCheck: httpCheck,
-      databaseCheck: { ok: true, connectionMode: dbCheck.connectionMode, port: dbCheck.port },
+      databaseCheck: { ok: true, connectionMode: dbCheck.connectionMode, port: dbCheck.port, ledgerStatus: inspected.ledgerStatus },
       migrations,
       securityAudit: inspected.securityAudit,
       /** @type {ReturnType<typeof buildSanitizedReconciliationSummary> | null} */
@@ -1361,6 +1447,7 @@ export async function runReadOnlyPreviewReconciliation(env = process.env, option
         ok: false,
         code: "DB_INSPECTION_ERROR",
         connectionMode: dbCheck.connectionMode,
+        ledgerStatus: "UNKNOWN",
         message: sanitizeReconciliationError(err),
       },
       migrations: classifyForwardMigrations(rolloutPlan, null, null, "UNKNOWN"),

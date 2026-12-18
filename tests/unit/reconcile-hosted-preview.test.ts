@@ -641,4 +641,95 @@ describe("M8.4.1 complete hosted reconciliation manifest, classifier & connectio
     expect(noPrivEval.classification).toBe("UNKNOWN");
     expect(noPrivEval.unknownChecks.some((u: string) => u.includes("privilege_evidence_missing"))).toBe(true);
   });
+
+  it("distinguishes exact predecessor state (NOT_APPLIED) from true PARTIAL_UNTRACKED on orders 13, 18, and 19 and validates /api/build shape", async () => {
+    const base = buildRealisticDetectedCatalog();
+
+    // Order 13 with exact predecessor 202610260002 limits/bodies => NOT_APPLIED
+    const pred13Catalog = structuredClone(base);
+    for (const c of pred13Catalog.constraints) {
+      if (c.name === "speech_operations_duration_ms_check") c.definition = "CHECK (duration_ms <= 60000)";
+      if (c.name === "speech_operations_byte_count_check") c.definition = "CHECK (byte_count <= 1920044)";
+    }
+    for (const f of pred13Catalog.functions) {
+      if (f.name === "speech_stream_mark") {
+        f.semanticFlags = { ...f.semanticFlags, hasPredecessor60sMark: true, hasExtended180sMark: false, hasMsLeaseInterval: false };
+      }
+      if (f.name === "speech_stream_receipt") {
+        f.semanticFlags = { ...f.semanticFlags, hasPredecessor1920kReceipt: true, hasExtended5760kReceipt: false };
+      }
+    }
+    const probe13 = FORWARD_MIGRATION_PROBES.find((p) => p.order === 13)!;
+    expect(evaluateMigrationEvidence(probe13, "ABSENT", null, pred13Catalog).classification).toBe("NOT_APPLIED");
+
+    // If order 13 has mixed state (60s mark but missing predecessor constraint), retain PARTIAL_UNTRACKED
+    const mixed13 = structuredClone(pred13Catalog);
+    mixed13.constraints = mixed13.constraints.filter((c) => c.name !== "speech_operations_duration_ms_check");
+    expect(evaluateMigrationEvidence(probe13, "ABSENT", null, mixed13).classification).toBe("PARTIAL_UNTRACKED");
+
+    // Orders 18 & 19 with only 202610230001 baseline helpers and zero M7.1/M7.2 target objects => NOT_APPLIED
+    const pred18Catalog = structuredClone(base);
+    pred18Catalog.tables = pred18Catalog.tables.filter((t) => t.table !== "demo_storage_cleanup_queue");
+    pred18Catalog.columns = pred18Catalog.columns.filter(
+      (c) => !["auth_session_id", "retired_at", "patient_id", "demo_workspace_id", "claim_token", "claimed_by", "lease_until", "next_retry_at"].includes(c.column)
+    );
+    pred18Catalog.triggers = pred18Catalog.triggers.filter(
+      (t) => !["trg_protect_baseline_patients", "trg_protect_baseline_workspace"].includes(t.name)
+    );
+    pred18Catalog.constraints = pred18Catalog.constraints.filter(
+      (c) => !["demo_sessions_status_check", "demo_sessions_active_auth_session_chk"].includes(c.name)
+    );
+    pred18Catalog.indexes = pred18Catalog.indexes.filter(
+      (i) => !["idx_patients_demo_workspace", "idx_demo_sessions_active_owner_auth_uniq", "idx_demo_storage_cleanup_claim"].includes(i.name)
+    );
+    pred18Catalog.policies = pred18Catalog.policies.map((p) =>
+      p.name === "memberships_self" ? { ...p, qual: "(user_id = private.current_app_user_id())" } : p
+    );
+    const m7FnNames = new Set([
+      "protect_baseline_demo_records",
+      "is_demo_user",
+      "current_demo_session_workspace",
+      "_create_demo_sandbox",
+      "provision_demo_session",
+      "touch_demo_session",
+      "rotate_demo_session",
+      "retire_demo_session",
+      "cleanup_demo_session",
+      "complete_demo_storage_cleanup",
+    ]);
+    pred18Catalog.functions = pred18Catalog.functions
+      .filter((f) => !m7FnNames.has(f.name))
+      .map((f) =>
+        ["current_app_user_id", "has_workspace_role", "owns_patient"].includes(f.name)
+          ? { ...f, semanticFlags: { ...f.semanticFlags, hasDemoWorkspaceScope: false } }
+          : f
+      );
+
+    const probe18 = FORWARD_MIGRATION_PROBES.find((p) => p.order === 18)!;
+    const probe19 = FORWARD_MIGRATION_PROBES.find((p) => p.order === 19)!;
+    expect(evaluateMigrationEvidence(probe18, "ABSENT", null, pred18Catalog).classification).toBe("NOT_APPLIED");
+    expect(evaluateMigrationEvidence(probe19, "ABSENT", null, pred18Catalog).classification).toBe("NOT_APPLIED");
+
+    // /api/build validates actual sourceSha (40-hex) + parserSha256 (64-hex)
+    const validBuild = await probePreviewBuildHttp("https://cliniqplus.vercel.app", {
+      fetcher: vi.fn(async () =>
+        new Response(JSON.stringify({ sourceSha: "a".repeat(40), parserSha256: "b".repeat(64) }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      ),
+    });
+    expect(validBuild.status).toBe("VERIFIED");
+    expect(validBuild.buildIdentity).toEqual({ sourceSha: "a".repeat(40), parserSha256: "b".repeat(64) });
+
+    const invalidBuild = await probePreviewBuildHttp("https://cliniqplus.vercel.app", {
+      fetcher: vi.fn(async () =>
+        new Response(JSON.stringify({ sourceSha: "bad", parserSha256: "short" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      ),
+    });
+    expect(invalidBuild.status).toBe("UNVERIFIED");
+  });
 });
