@@ -227,8 +227,8 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
     const parsePendingVersions = (listOutput: string) =>
       listOutput
         .split(/\r?\n/)
-        .map((line) => line.split("|").map((c) => c.trim()))
-        .filter((cols) => cols.length >= 3 && cols[0] && !cols[0].startsWith("Local") && !cols[0].startsWith("-") && cols[1] === "")
+        .map((line) => line.split(/[|│]/).map((c) => c.trim()))
+        .filter((cols) => cols.length >= 3 && /^[0-9]+$/.test(cols[0]) && cols[1] === "")
         .map((cols) => cols[0]);
 
     sql(`DROP DATABASE IF EXISTS ${dbA};`);
