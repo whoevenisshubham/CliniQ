@@ -93,6 +93,7 @@ function buildRealisticDetectedCatalog({ seedMode = "complete" } = {}) {
     }
 
     for (const ip of probe.indexes ?? []) {
+      if ("supersededByIndex" in ip && ip.supersededByIndex) continue;
       const key = `${ip.schema}.${ip.name}`.toLowerCase();
       indexes.push({
         schema: ip.schema,
@@ -682,7 +683,7 @@ describe("M8.4.1 complete hosted reconciliation manifest, classifier & connectio
       (c) => !["demo_sessions_status_check", "demo_sessions_active_auth_session_chk"].includes(c.name)
     );
     pred18Catalog.indexes = pred18Catalog.indexes.filter(
-      (i) => !["idx_patients_demo_workspace", "idx_demo_sessions_active_owner_auth_uniq", "idx_demo_storage_cleanup_claim"].includes(i.name)
+      (i) => !["idx_patients_demo_workspace", "idx_demo_sessions_auth_session", "idx_demo_sessions_active_owner_auth_uniq", "idx_demo_storage_cleanup_claim"].includes(i.name)
     );
     pred18Catalog.policies = pred18Catalog.policies.map((p) =>
       p.name === "memberships_self" ? { ...p, qual: "(user_id = private.current_app_user_id())" } : p
