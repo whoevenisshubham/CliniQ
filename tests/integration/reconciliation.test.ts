@@ -227,7 +227,13 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
     const parsePendingVersions = (listOutput: string) =>
       listOutput
         .split(/\r?\n/)
-        .map((line) => line.split(/[|│]/).map((c) => c.trim()))
+        .map((line) => {
+          const raw = line.split(/[|│]/).map((c) => c.trim());
+          if (raw.length > 2 && raw[0] === "" && raw[raw.length - 1] === "") {
+            return raw.slice(1, -1);
+          }
+          return raw;
+        })
         .filter((cols) => cols.length >= 3 && /^[0-9]+$/.test(cols[0]) && cols[1] === "")
         .map((cols) => cols[0]);
 
