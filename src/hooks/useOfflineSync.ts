@@ -41,9 +41,7 @@ export function useOfflineSync({
   autoSave = true,
   autoSync = true,
 }: UseOfflineSyncOptions): UseOfflineSyncResult {
-  const [isOnline, setIsOnline] = useState<boolean>(
-    typeof navigator !== "undefined" ? navigator.onLine : true
-  );
+  const [isOnline, setIsOnline] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [stats, setStats] = useState<QueueStats>({ total: 0, pending: 0, synced: 0 });
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
@@ -91,6 +89,9 @@ export function useOfflineSync({
   // Listen to online/offline events
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (typeof navigator !== "undefined" && typeof navigator.onLine === "boolean") {
+      setIsOnline(navigator.onLine);
+    }
 
     const handleOnline = () => {
       setIsOnline(true);

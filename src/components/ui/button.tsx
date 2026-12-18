@@ -4,25 +4,25 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
         default:
-          "bg-blue-600 text-white hover:bg-blue-700 shadow-sm shadow-blue-900/30",
+          "bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] shadow-[var(--shadow-sm)]",
         destructive:
-          "bg-red-600 text-white hover:bg-red-700 shadow-sm shadow-red-900/30",
+          "bg-red-600 text-white hover:bg-red-700 shadow-sm shadow-red-900/20",
         outline:
-          "border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--surface-elevated)]",
+          "border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-elevated)] hover:border-[var(--border-strong)] shadow-[var(--shadow-xs)]",
         secondary:
-          "bg-[var(--surface-elevated)] text-[var(--foreground)] hover:bg-[var(--surface-elevated)]/80",
+          "bg-[var(--surface-elevated)] text-[var(--foreground)] hover:bg-[var(--border-subtle)] border border-[var(--border-subtle)]",
         ghost:
-          "text-[var(--foreground-muted)] hover:bg-[var(--surface)] hover:text-[var(--foreground)]",
-        link: "text-blue-400 underline-offset-4 hover:underline",
+          "text-[var(--foreground-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--foreground)]",
+        link: "text-[var(--primary)] underline-offset-4 hover:underline",
         success:
-          "bg-green-700 text-white hover:bg-green-800 shadow-sm shadow-green-900/30",
+          "bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm shadow-emerald-900/20",
         warning:
-          "bg-amber-600 text-white hover:bg-amber-700 shadow-sm shadow-amber-900/30",
+          "bg-amber-600 text-white hover:bg-amber-700 shadow-sm shadow-amber-900/20",
       },
       size: {
         default: "h-9 px-4 py-2",

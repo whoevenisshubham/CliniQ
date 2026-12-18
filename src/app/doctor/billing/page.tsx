@@ -1,10 +1,21 @@
 import { redirect } from "next/navigation";
-import { getServerUser } from "@/lib/auth";
+import { requirePrincipal } from "@/lib/server/auth/context";
 import { BillingClient } from "@/components/doctor/BillingClient";
 
-export default async function BillingPage() {
-  const user = await getServerUser();
-  if (!user) redirect("/login");
-  if (!["doctor", "nurse"].includes(user.role)) redirect("/login");
-  return <BillingClient user={user} />;
+export const dynamic = "force-dynamic";
+
+export default async function DoctorBillingPage() {
+  const principal = await requirePrincipal().catch(() => null);
+  if (!principal || principal.role !== "doctor") redirect("/login");
+
+  return (
+    <BillingClient
+      user={{
+        id: principal.id,
+        name: principal.name,
+        email: principal.email,
+        role: principal.role,
+      }}
+    />
+  );
 }

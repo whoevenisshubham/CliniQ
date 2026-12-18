@@ -14,20 +14,17 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
 import { getInitials } from "@/lib/utils";
 
-// ─── Mock data ─────────────────────────────────────────────────────────────────
-
-const MOCK_USERS = [
-    { id: "u1", name: "Dr. Arjun Sharma", email: "arjun.sharma@nexusmd.app", role: "doctor" as const, department: "Internal Medicine", status: "active" as const, last_active: "2 min ago", consultations: 342, joined: "Jan 2024" },
-    { id: "u2", name: "Dr. Neha Patel", email: "neha.patel@nexusmd.app", role: "doctor" as const, department: "General Medicine", status: "active" as const, last_active: "15 min ago", consultations: 287, joined: "Mar 2024" },
-    { id: "u3", name: "Dr. Rajesh Gupta", email: "rajesh.gupta@nexusmd.app", role: "doctor" as const, department: "Cardiology", status: "active" as const, last_active: "1 hr ago", consultations: 156, joined: "Jun 2024" },
-    { id: "u4", name: "Dr. Priya Desai", email: "priya.desai@nexusmd.app", role: "doctor" as const, department: "Endocrinology", status: "inactive" as const, last_active: "3 days ago", consultations: 89, joined: "Sep 2024" },
-    { id: "u5", name: "Nurse Kavita", email: "kavita@nexusmd.app", role: "nurse" as const, department: "General Ward", status: "active" as const, last_active: "5 min ago", consultations: 0, joined: "Feb 2024" },
-    { id: "u6", name: "Nurse Rajan", email: "rajan@nexusmd.app", role: "nurse" as const, department: "ICU", status: "active" as const, last_active: "30 min ago", consultations: 0, joined: "Apr 2024" },
-    { id: "u7", name: "Priya Sharma", email: "priya.sharma@email.com", role: "patient" as const, department: "—", status: "active" as const, last_active: "1 hr ago", consultations: 8, joined: "Oct 2025" },
-    { id: "u8", name: "Rajesh Kumar", email: "rajesh.kumar@email.com", role: "patient" as const, department: "—", status: "active" as const, last_active: "2 days ago", consultations: 3, joined: "Dec 2025" },
-    { id: "u9", name: "Dr. Meera Nair", email: "meera.nair@nexusmd.app", role: "research" as const, department: "Clinical Research", status: "active" as const, last_active: "4 hr ago", consultations: 0, joined: "Jul 2024" },
-    { id: "u10", name: "Admin User", email: "admin@nexusmd.app", role: "admin" as const, department: "Administration", status: "active" as const, last_active: "Just now", consultations: 0, joined: "Jan 2024" },
-];
+interface AdminUserItem {
+    id: string;
+    name: string;
+    email: string;
+    role: "doctor" | "nurse" | "patient" | "admin" | "research";
+    department: string;
+    status: "active" | "inactive";
+    last_active: string;
+    consultations: number;
+    joined: string;
+}
 
 const ROLE_CONFIG = {
     doctor: { icon: Stethoscope, color: "text-blue-400", bg: "bg-blue-500/10", label: "Doctor" },
@@ -41,35 +38,46 @@ interface AdminUsersClientProps {
     user: { id: string; name: string; email: string; role: string };
 }
 
+async function loadUsers() {
+    try {
+        const res = await fetch('/api/admin/users');
+        const data = await res.json();
+        if (data.users?.length > 0) {
+            const mapped = data.users.map((u: Record<string, unknown>) => ({
+                id: u.id as string,
+                name: (u.name ?? 'User') as string,
+                email: (u.email ?? '') as string,
+                role: (u.role ?? 'patient') as 'doctor' | 'nurse' | 'patient' | 'admin' | 'research',
+                department: (u.department ?? '—') as string,
+                status: (u.is_active !== false ? 'active' : 'inactive') as 'active' | 'inactive',
+                last_active: u.updated_at ? new Date(u.updated_at as string).toLocaleDateString() : 'Unknown',
+                consultations: 0,
+                joined: new Date(u.created_at as string).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }),
+            }));
+            return mapped;
+        }
+    } catch { /* keep mock data */ }
+    return null;
+}
+
+
 export function AdminUsersClient({ user }: AdminUsersClientProps) {
     const [search, setSearch] = useState("");
     const [roleFilter, setRoleFilter] = useState<string>("all");
     const [showAddUser, setShowAddUser] = useState(false);
     const [newUser, setNewUser] = useState({ name: "", email: "", role: "doctor", department: "" });
-    const [users, setUsers] = useState(MOCK_USERS);
+    const [users, setUsers] = useState<AdminUserItem[]>([]);
 
     const fetchUsers = useCallback(async () => {
-        try {
-            const res = await fetch('/api/admin/users');
-            const data = await res.json();
-            if (data.users?.length > 0) {
-                const mapped = data.users.map((u: Record<string, unknown>) => ({
-                    id: u.id as string,
-                    name: (u.name ?? 'User') as string,
-                    email: (u.email ?? '') as string,
-                    role: (u.role ?? 'patient') as 'doctor' | 'nurse' | 'patient' | 'admin' | 'research',
-                    department: (u.department ?? '—') as string,
-                    status: (u.is_active !== false ? 'active' : 'inactive') as 'active' | 'inactive',
-                    last_active: u.updated_at ? new Date(u.updated_at as string).toLocaleDateString() : 'Unknown',
-                    consultations: 0,
-                    joined: new Date(u.created_at as string).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }),
-                }));
-                setUsers(mapped);
-            }
-        } catch { /* keep mock data */ }
+        const rows = await loadUsers();
+        if (rows) setUsers(rows);
     }, []);
 
-    useEffect(() => { fetchUsers(); }, [fetchUsers]);
+    useEffect(() => {
+        let active = true;
+        loadUsers().then(rows => { if (active && rows) setUsers(rows); });
+        return () => { active = false; };
+    }, []);
 
     const handleCreateUser = async () => {
         try {
@@ -127,7 +135,7 @@ export function AdminUsersClient({ user }: AdminUsersClientProps) {
                                 </CardTitle>
                             </CardHeader>
                             <CardContent>
-                                <div className="grid grid-cols-4 gap-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                                     <div>
                                         <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">Full Name</label>
                                         <input value={newUser.name} onChange={(e) => setNewUser({ ...newUser, name: e.target.value })} placeholder="Dr. Jane Doe" className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50" />
@@ -157,7 +165,7 @@ export function AdminUsersClient({ user }: AdminUsersClientProps) {
             </AnimatePresence>
 
             {/* Role tabs + Search */}
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
                 <div className="flex bg-[var(--surface)] rounded-lg p-0.5 border border-[var(--border)] overflow-x-auto">
                     {[
                         { key: "all", label: "All" },
@@ -187,7 +195,8 @@ export function AdminUsersClient({ user }: AdminUsersClientProps) {
 
             {/* Users Table */}
             <Card>
-                <CardContent className="p-0">
+                <CardContent className="p-0 overflow-x-auto">
+                    <div className="min-w-[680px]">
                     <div className="grid grid-cols-[1fr_1fr_100px_100px_100px_80px] gap-2 px-4 py-2.5 border-b border-[var(--border)] text-[9px] text-[var(--foreground-subtle)] uppercase tracking-wider font-semibold">
                         <span>User</span>
                         <span>Email</span>
@@ -230,6 +239,7 @@ export function AdminUsersClient({ user }: AdminUsersClientProps) {
                             </motion.div>
                         );
                     })}
+                    </div>
                 </CardContent>
             </Card>
         </div>

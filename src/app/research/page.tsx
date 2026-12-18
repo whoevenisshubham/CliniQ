@@ -1,12 +1,11 @@
 import { redirect } from "next/navigation";
-import { getServerUser } from "@/lib/auth";
+import { requirePrincipal } from "@/lib/server/auth/context";
 import { ResearchDashboardClient } from "@/components/research/ResearchDashboardClient";
 
-export default async function ResearchDashboardPage() {
-  const user = await getServerUser();
+export const dynamic = "force-dynamic";
 
-  if (!user) redirect("/login");
-  if (!["research", "admin"].includes(user.role)) redirect("/login");
-
-  return <ResearchDashboardClient user={user} />;
+export default async function ResearchPage() {
+  const p = await requirePrincipal().catch(() => null);
+  if (!p || !["research", "admin"].includes(p.role)) redirect("/login");
+  return <ResearchDashboardClient user={{ id: p.id, name: p.name, email: p.email, role: p.role }} view="overview" />;
 }

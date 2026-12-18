@@ -1,56 +1,33 @@
-import { NextResponse } from "next/server";
-import Groq from "groq-sdk";
+import { runGroqChatCompletion } from "@/lib/server/ai/groq-chat";
+import { z } from "zod";
 import { buildEpidemiologyContext } from "@/lib/epidemiology";
+import { EXTRACTION_SYSTEM_PROMPT } from "@/lib/server/ai/prompts";
+import { errorResponse, HttpError, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
+import { parseZod, requireAuthContext, requireRole, resolveAuthorizedConsultation, UUID_REGEX } from "@/lib/server/scope";
 
-function getGroq() {
-  if (!process.env.GROQ_API_KEY) throw new Error("Missing GROQ_API_KEY");
-  return new Groq({ apiKey: process.env.GROQ_API_KEY });
-}
-
-const EXTRACTION_SYSTEM_PROMPT = `You are a clinical NLP engine for an Indian EMR system. Extract structured medical data from doctor-patient consultation transcripts.
-
-Rules:
-- Only extract what is explicitly mentioned in the transcript
-- Never infer or hallucinate medical data
-- Return valid JSON matching the schema exactly
-- For ICD codes, use ICD-10-CM codes
-- Confidence scores: 0.0 to 1.0 based on how clearly the condition was stated
-- Missing fields should be empty arrays or null, not omitted
-- gap_prompts: If a symptom is mentioned WITHOUT duration OR severity, add a prompt like "Duration of [symptom] not mentioned — please clarify"
-- If allergy history, travel history, or vaccination status is not mentioned, add gap prompts for those too
-
-Output schema:
-{
-  "vitals": {
-    "bp_systolic": number|null, "bp_diastolic": number|null,
-    "heart_rate": number|null, "temperature": number|null,
-    "spo2": number|null, "weight": number|null, "height": number|null
-  },
-  "chief_complaint": "string",
-  "symptoms": ["string"],
-  "diagnosis": ["string"],
-  "icd_codes": [{"code": "string", "description": "string", "confidence": number}],
-  "medications": [{"name": "string", "dosage": "string", "frequency": "string", "duration": "string", "brand_name": "string|null", "generic_name": "string|null"}],
-  "lab_tests_ordered": ["string"],
-  "physical_examination": "string",
-  "missing_fields": ["string - what critical info is absent"],
-  "gap_prompts": ["string - passive prompt to doctor for missing details"]
-}`;
+const ExtractRequestSchema = z.object({
+  transcript: z.string().trim().min(20).max(100_000),
+  consultationId: z.string().optional(),
+  existingEMR: z.record(z.string(), z.unknown()).optional(),
+  location: z.string().trim().max(60).optional(),
+});
 
 export async function POST(request: Request) {
-  const groq = getGroq();
   try {
-    const { transcript, consultationId, existingEMR, location } = await request.json();
+    requireSameOrigin(request);
+    const { admin, principal } = await requireAuthContext();
+    requireRole(principal, ["doctor"]);
 
-    if (!transcript || transcript.length < 20) {
-      return NextResponse.json(
-        { error: "Transcript too short for extraction" },
-        { status: 400 }
-      );
+    const input = parseZod(ExtractRequestSchema, await readJson(request, 131_072));
+    if (input.consultationId && UUID_REGEX.test(input.consultationId)) {
+      await resolveAuthorizedConsultation(admin, principal, input.consultationId, "doctor_write");
     }
 
-    // Build epidemiology context (default: Pune)
-    const epiCtx = buildEpidemiologyContext(location ?? "pune");
+    if (!process.env.GROQ_API_KEY) {
+      throw new HttpError(503, "AI_UNCONFIGURED", "GROQ_API_KEY is not configured. Continue with manual clinical entry.");
+    }
+
+    const epiCtx = buildEpidemiologyContext(input.location ?? "pune");
 
     const differentialsPrompt = `You are a clinical differential diagnosis engine for Indian healthcare.
 Based on the patient's symptoms and transcript, generate a ranked differential diagnosis list.
@@ -60,43 +37,47 @@ ${epiCtx.llmContextBlock}
 INSTRUCTIONS:
 - Return a JSON object with key "differentials" containing an array
 - Max 5 differentials, ranked by probability (highest first)
-- Seasonal/endemic conditions consistent with symptoms should be weighted HIGHER per the epidemiological context above
 - Each entry: {"condition": string, "probability": number 0-100, "reasoning": string, "suggested_tests": [string], "icd_code": string|null}
 - The "reasoning" field MUST explain if seasonal weighting was applied`;
 
-    // Run extraction and differentials in parallel
     const [extractionResponse, differentialsResponse] = await Promise.all([
-      groq.chat.completions.create({
-        model: "llama-3.3-70b-versatile",
+      runGroqChatCompletion({
+        json: true,
         temperature: 0.1,
-        response_format: { type: "json_object" },
+        maxTokens: 2500,
+        timeoutMs: 30000,
         messages: [
           { role: "system", content: EXTRACTION_SYSTEM_PROMPT },
           {
             role: "user",
-            content: `Extract medical data from this consultation transcript:\n\n---\n${transcript}\n---\n\n${existingEMR ? `Existing EMR context: ${JSON.stringify(existingEMR)}` : ""}`,
+            content: `Extract medical data from this consultation transcript:\n\n---\n${input.transcript}\n---\n\n${
+              input.existingEMR ? `Existing EMR context: ${JSON.stringify(input.existingEMR)}` : ""
+            }`,
           },
         ],
       }),
-      groq.chat.completions.create({
-        model: "llama-3.3-70b-versatile",
+      runGroqChatCompletion({
+        json: true,
         temperature: 0.2,
-        response_format: { type: "json_object" },
+        maxTokens: 1500,
+        timeoutMs: 30000,
         messages: [
           { role: "system", content: differentialsPrompt },
-          {
-            role: "user",
-            content: `Consultation transcript:\n${transcript}`,
-          },
+          { role: "user", content: `Consultation transcript:\n${input.transcript}` },
         ],
       }),
     ]);
 
-    const emr = JSON.parse(extractionResponse.choices[0]?.message?.content ?? "{}");
-    let differentials: unknown[] = [];
-
+    let emr: Record<string, unknown> = {};
     try {
-      const diffRaw = JSON.parse(differentialsResponse.choices[0]?.message?.content ?? "{}");
+      emr = JSON.parse(extractionResponse?.content ?? "{}") as Record<string, unknown>;
+    } catch {
+      throw new HttpError(502, "INVALID_AI_OUTPUT", "AI returned malformed extraction JSON.");
+    }
+
+    let differentials: unknown[] = [];
+    try {
+      const diffRaw = JSON.parse(differentialsResponse?.content ?? "{}");
       differentials = Array.isArray(diffRaw)
         ? diffRaw
         : Array.isArray(diffRaw.differentials)
@@ -106,22 +87,19 @@ INSTRUCTIONS:
       differentials = [];
     }
 
-    return NextResponse.json({
+    return privateJson({
       emr,
       differentials,
-      consultationId,
+      consultationId: input.consultationId ?? null,
       epidemiology: {
         season: epiCtx.seasonLabel,
         location: epiCtx.location,
         alert_note: epiCtx.alertNote,
       },
       extracted_at: new Date().toISOString(),
+      requires_review: true,
     });
   } catch (error) {
-    console.error("[Extract API] Error:", error);
-    return NextResponse.json(
-      { error: "Extraction failed", details: error instanceof Error ? error.message : "Unknown error" },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

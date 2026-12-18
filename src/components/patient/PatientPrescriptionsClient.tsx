@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocalStorageState } from "@/lib/use-local-storage";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -41,110 +42,42 @@ interface ScanResult {
 // ─── localStorage helpers ───────────────────────────────────────────────────
 
 const SCANNED_RX_KEY = "cliniq_scanned_prescriptions";
+const EMPTY_SCANS: ScanResult[] = [];
 
-function loadScannedPrescriptions(): ScanResult[] {
-    if (typeof window === "undefined") return [];
-    try {
-        const raw = localStorage.getItem(SCANNED_RX_KEY);
-        return raw ? JSON.parse(raw) : [];
-    } catch { return []; }
+interface ActivePrescriptionItem {
+    id: string;
+    name: string;
+    generic_name: string;
+    frequency: string;
+    duration: string;
+    prescribed_by: string;
+    prescribed_date: string;
+    brand_price: number;
+    generic_price: number;
+    jan_aushadhi_price: number;
+    jan_aushadhi_available: boolean;
+    jan_aushadhi_store: string;
+    jan_aushadhi_distance: string;
+    adherence: number;
+    adherence_history?: Array<{ date: string; status: "taken" | "missed" | "unlogged" }>;
+    refill_days: number;
+    instructions: string;
 }
 
-function saveScannedPrescriptions(data: ScanResult[]): void {
-    if (typeof window === "undefined") return;
-    localStorage.setItem(SCANNED_RX_KEY, JSON.stringify(data));
+interface PastPrescriptionItem {
+    id: string;
+    name: string;
+    generic_name: string;
+    frequency: string;
+    duration: string;
+    prescribed_by: string;
+    prescribed_date: string;
+    brand_price: number;
+    generic_price: number;
+    jan_aushadhi_price: number;
+    jan_aushadhi_available: boolean;
+    status: string;
 }
-
-// ─── Mock data ─────────────────────────────────────────────────────────────────
-
-const MOCK_ACTIVE_PRESCRIPTIONS = [
-    {
-        id: "rx1",
-        name: "Metformin 500mg",
-        generic_name: "Metformin Hydrochloride",
-        frequency: "Twice daily (morning & night)",
-        duration: "Ongoing",
-        prescribed_by: "Dr. Arjun Sharma",
-        prescribed_date: "Oct 5, 2025",
-        brand_price: 180,
-        generic_price: 45,
-        jan_aushadhi_price: 22,
-        jan_aushadhi_available: true,
-        jan_aushadhi_store: "Jan Aushadhi Kendra, Sector 15",
-        jan_aushadhi_distance: "2.3 km",
-        adherence: 92,
-        refill_days: 12,
-        instructions: "Take with food. Do not skip doses.",
-    },
-    {
-        id: "rx2",
-        name: "Amlodipine 5mg",
-        generic_name: "Amlodipine Besylate",
-        frequency: "Once daily (morning)",
-        duration: "Ongoing",
-        prescribed_by: "Dr. Arjun Sharma",
-        prescribed_date: "Jan 20, 2026",
-        brand_price: 250,
-        generic_price: 60,
-        jan_aushadhi_price: 28,
-        jan_aushadhi_available: true,
-        jan_aushadhi_store: "Jan Aushadhi Kendra, Sector 15",
-        jan_aushadhi_distance: "2.3 km",
-        adherence: 98,
-        refill_days: 8,
-        instructions: "Take at the same time each day.",
-    },
-    {
-
-        id: "rx3",
-        name: "Atorvastatin 10mg",
-        generic_name: "Atorvastatin Calcium",
-        frequency: "Once at night",
-        duration: "Ongoing",
-        prescribed_by: "Dr. Arjun Sharma",
-        prescribed_date: "Jan 20, 2026",
-        brand_price: 320,
-        generic_price: 78,
-        jan_aushadhi_price: 35,
-        jan_aushadhi_available: true,
-        jan_aushadhi_store: "Jan Aushadhi Kendra, Sector 15",
-        jan_aushadhi_distance: "2.3 km",
-        adherence: 85,
-        refill_days: 21,
-        instructions: "Take after dinner. Avoid grapefruit juice.",
-    },
-];
-
-const MOCK_PAST_PRESCRIPTIONS = [
-    {
-        id: "rx4",
-        name: "Paracetamol 500mg",
-        generic_name: "Paracetamol",
-        frequency: "As needed (max 3/day)",
-        duration: "5 days",
-        prescribed_by: "Dr. Neha Patel",
-        prescribed_date: "Dec 10, 2025",
-        brand_price: 45,
-        generic_price: 12,
-        jan_aushadhi_price: 8,
-        jan_aushadhi_available: true,
-        status: "completed",
-    },
-    {
-        id: "rx5",
-        name: "Cetirizine 10mg",
-        generic_name: "Cetirizine Hydrochloride",
-        frequency: "Once daily",
-        duration: "7 days",
-        prescribed_by: "Dr. Neha Patel",
-        prescribed_date: "Dec 10, 2025",
-        brand_price: 95,
-        generic_price: 20,
-        jan_aushadhi_price: 10,
-        jan_aushadhi_available: true,
-        status: "completed",
-    },
-];
 
 // ─── Prescription Scanner Component ─────────────────────────────────────────
 
@@ -484,14 +417,10 @@ interface PatientPrescriptionsClientProps {
 export function PatientPrescriptionsClient({ user }: PatientPrescriptionsClientProps) {
     const [activeTab, setActiveTab] = useState<"active" | "scanned" | "past">("active");
     const [searchQuery, setSearchQuery] = useState("");
-    const [activePrescriptions, setActivePrescriptions] = useState(MOCK_ACTIVE_PRESCRIPTIONS);
-    const [pastPrescriptions, setPastPrescriptions] = useState(MOCK_PAST_PRESCRIPTIONS);
-    const [scannedPrescriptions, setScannedPrescriptions] = useState<ScanResult[]>([]);
-
-    // Load scanned prescriptions from localStorage
-    useEffect(() => {
-        setScannedPrescriptions(loadScannedPrescriptions());
-    }, []);
+    const [activePrescriptions, setActivePrescriptions] = useState<ActivePrescriptionItem[]>([]);
+    const [pastPrescriptions, setPastPrescriptions] = useState<PastPrescriptionItem[]>([]);
+    const [loggingRxId, setLoggingRxId] = useState<string | null>(null);
+    const [scannedPrescriptions, setScannedPrescriptions] = useLocalStorageState<ScanResult[]>(`${SCANNED_RX_KEY}:${user.id}`, EMPTY_SCANS);
 
     // Fetch from API (fallback to mock)
     useEffect(() => {
@@ -502,24 +431,36 @@ export function PatientPrescriptionsClient({ user }: PatientPrescriptionsClientP
                 if (data.prescriptions?.length > 0) {
                     const active = data.prescriptions
                         .filter((rx: Record<string, unknown>) => rx.status === 'active')
-                        .map((rx: Record<string, unknown>) => ({
-                            id: rx.id as string,
-                            name: rx.medication_name as string,
-                            generic_name: (rx.generic_name ?? '') as string,
-                            frequency: (rx.frequency ?? '') as string,
-                            duration: (rx.duration ?? 'Ongoing') as string,
-                            prescribed_by: ((rx.doctor as { name?: string })?.name ?? 'Doctor') as string,
-                            prescribed_date: new Date(rx.prescribed_at as string).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' }),
-                            brand_price: Number(rx.brand_price ?? 0),
-                            generic_price: Number(rx.generic_price ?? 0),
-                            jan_aushadhi_price: Number(rx.jan_aushadhi_price ?? 0),
-                            jan_aushadhi_available: Boolean(rx.jan_aushadhi_available),
-                            jan_aushadhi_store: 'Jan Aushadhi Kendra, Sector 15',
-                            jan_aushadhi_distance: '2.3 km',
-                            adherence: Math.floor(Math.random() * 15) + 85,
-                            refill_days: Math.floor(Math.random() * 20) + 5,
-                            instructions: (rx.instructions ?? '') as string,
-                        }));
+                        .map((rx: Record<string, unknown>) => {
+                            const durationText = String(rx.duration ?? "Ongoing");
+                            const daysMatch = durationText.match(/(\d+)\s*d/i);
+                            const totalDays = daysMatch ? Number(daysMatch[1]) : 30;
+                            const prescribedTime = rx.prescribed_at ? new Date(String(rx.prescribed_at)).getTime() : Date.now();
+                            const elapsedDays = Math.max(0, Math.floor((Date.now() - prescribedTime) / 86_400_000));
+                            const computedRefillDays = Math.max(1, totalDays - (elapsedDays % totalDays));
+
+                            return {
+                                id: rx.id as string,
+                                name: rx.medication_name as string,
+                                generic_name: (rx.generic_name ?? "") as string,
+                                frequency: (rx.frequency ?? "") as string,
+                                duration: durationText,
+                                prescribed_by: ((rx.doctor as { name?: string })?.name ?? "Doctor") as string,
+                                prescribed_date: new Date(rx.prescribed_at as string).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
+                                brand_price: Number(rx.brand_price ?? 0),
+                                generic_price: Number(rx.generic_price ?? 0),
+                                jan_aushadhi_price: Number(rx.jan_aushadhi_price ?? 0),
+                                jan_aushadhi_available: Boolean(rx.jan_aushadhi_available),
+                                jan_aushadhi_store: (rx.jan_aushadhi_store ?? "PM Janaushadhi Kendra") as string,
+                                jan_aushadhi_distance: rx.jan_aushadhi_store ? "Nearest Kendra" : "",
+                                adherence: typeof rx.adherence_percent === "number" ? rx.adherence_percent : 100,
+                                adherence_history: Array.isArray(rx.adherence_history)
+                                    ? (rx.adherence_history as Array<{ date: string; status: "taken" | "missed" | "unlogged" }>)
+                                    : [],
+                                refill_days: computedRefillDays,
+                                instructions: (rx.instructions ?? "") as string,
+                            };
+                        });
                     const past = data.prescriptions
                         .filter((rx: Record<string, unknown>) => rx.status !== 'active')
                         .map((rx: Record<string, unknown>) => ({
@@ -544,23 +485,50 @@ export function PatientPrescriptionsClient({ user }: PatientPrescriptionsClientP
         fetchData();
     }, [user.id]);
 
+    const logDose = useCallback(async (prescriptionId: string, action: "taken" | "missed") => {
+        setLoggingRxId(prescriptionId);
+        try {
+            const res = await fetch(`/api/patients/${user.id}/prescriptions`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ prescriptionId, action }),
+            });
+            if (!res.ok) return;
+            const json = (await res.json()) as {
+                adherence_percent?: number;
+                adherence_history?: Array<{ date: string; status: "taken" | "missed" | "unlogged" }>;
+            };
+            setActivePrescriptions((prev) =>
+                prev.map((item) =>
+                    item.id === prescriptionId
+                        ? {
+                              ...item,
+                              adherence: typeof json.adherence_percent === "number" ? json.adherence_percent : item.adherence,
+                              adherence_history: json.adherence_history ?? item.adherence_history,
+                          }
+                        : item
+                )
+            );
+        } finally {
+            setLoggingRxId(null);
+        }
+    }, [user.id]);
+
     // Scan completion handler
     const handleScanComplete = useCallback((result: ScanResult) => {
         setScannedPrescriptions((prev) => {
             const updated = [result, ...prev];
-            saveScannedPrescriptions(updated);
             return updated;
         });
         setActiveTab("scanned");
-    }, []);
+    }, [setScannedPrescriptions]);
 
     const handleDeleteScan = useCallback((index: number) => {
         setScannedPrescriptions((prev) => {
             const updated = prev.filter((_, i) => i !== index);
-            saveScannedPrescriptions(updated);
             return updated;
         });
-    }, []);
+    }, [setScannedPrescriptions]);
 
     const totalBrandCost = activePrescriptions.reduce((sum, rx) => sum + rx.brand_price, 0);
     const totalGenericCost = activePrescriptions.reduce((sum, rx) => sum + rx.generic_price, 0);
@@ -690,21 +658,56 @@ export function PatientPrescriptionsClient({ user }: PatientPrescriptionsClientP
                                         </div>
                                     </div>
 
-                                    {/* Adherence */}
-                                    <div className="space-y-1">
-                                        <div className="flex items-center justify-between">
-                                            <span className="text-[10px] text-[var(--foreground-subtle)]">Adherence</span>
-                                            <span className="text-xs font-semibold text-[var(--foreground)]">{rx.adherence}%</span>
+                                    {/* Adherence + 14-day Dose Heatmap & Live Check-off */}
+                                    <div className="space-y-2">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-[10px] text-[var(--foreground-subtle)]">14-Day Adherence</span>
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    disabled={loggingRxId === rx.id}
+                                                    onClick={() => void logDose(rx.id, "taken")}
+                                                    className="px-2 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-[10px] font-medium text-emerald-700 dark:text-emerald-300 transition-colors"
+                                                >
+                                                    {loggingRxId === rx.id ? "…" : "✓ Taken Today"}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={loggingRxId === rx.id}
+                                                    onClick={() => void logDose(rx.id, "missed")}
+                                                    className="px-2 py-0.5 rounded border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-[10px] font-medium text-red-700 dark:text-red-300 transition-colors"
+                                                >
+                                                    Skipped
+                                                </button>
+                                                <span className="text-xs font-semibold text-[var(--foreground)] ml-1">{rx.adherence}%</span>
+                                            </div>
                                         </div>
                                         <Progress
                                             value={rx.adherence}
                                             className="h-1.5"
                                             indicatorClassName={rx.adherence >= 90 ? "bg-green-500" : rx.adherence >= 70 ? "bg-amber-500" : "bg-red-500"}
                                         />
+                                        {rx.adherence_history && rx.adherence_history.length > 0 && (
+                                            <div className="flex items-center gap-1 pt-0.5" title="Last 14 days">
+                                                {rx.adherence_history.map((day) => (
+                                                    <span
+                                                        key={day.date}
+                                                        title={`${day.date}: ${day.status}`}
+                                                        className={`h-2 flex-1 rounded-sm ${
+                                                            day.status === "taken"
+                                                                ? "bg-emerald-500"
+                                                                : day.status === "missed"
+                                                                ? "bg-red-500"
+                                                                : "bg-[var(--surface-elevated)] border border-[var(--border)]"
+                                                        }`}
+                                                    />
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
 
                                     {/* Price comparison */}
-                                    <div className="grid grid-cols-3 gap-2">
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                         <div className="bg-[var(--surface)] rounded-lg p-2.5 text-center border border-[var(--border)]">
                                             <p className="text-[9px] text-[var(--foreground-subtle)] uppercase">Brand</p>
                                             <p className="text-sm font-bold text-[var(--foreground-muted)] line-through mt-0.5">₹{rx.brand_price}</p>

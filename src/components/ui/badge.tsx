@@ -3,22 +3,22 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors",
+  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tracking-tight transition-colors",
   {
     variants: {
       variant: {
         default:
-          "border-blue-500/30 bg-blue-500/10 text-blue-400",
+          "border-[var(--info-border)] bg-[var(--info-bg)] text-[var(--info)]",
         secondary:
           "border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--foreground-muted)]",
         success:
-          "border-green-500/30 bg-green-500/10 text-green-400",
+          "border-[var(--safe-border)] bg-[var(--safe-bg)] text-[var(--safe)]",
         warning:
-          "border-amber-500/30 bg-amber-500/10 text-amber-400",
+          "border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning)]",
         destructive:
-          "border-red-500/30 bg-red-500/10 text-red-400",
+          "border-[var(--critical-border)] bg-[var(--critical-bg)] text-[var(--critical)]",
         critical:
-          "border-red-500/50 bg-red-500/20 text-red-300 font-semibold",
+          "border-red-500/45 bg-red-500/15 text-[var(--critical)] font-semibold",
         outline:
           "border-[var(--border)] bg-transparent text-[var(--foreground-muted)]",
       },
@@ -30,12 +30,12 @@ const badgeVariants = cva(
 );
 
 export interface BadgeProps
-  extends React.HTMLAttributes<HTMLDivElement>,
+  extends React.HTMLAttributes<HTMLSpanElement>,
     VariantProps<typeof badgeVariants> {}
 
 function Badge({ className, variant, ...props }: BadgeProps) {
   return (
-    <div className={cn(badgeVariants({ variant }), className)} {...props} />
+    <span className={cn(badgeVariants({ variant }), className)} {...props} />
   );
 }
 

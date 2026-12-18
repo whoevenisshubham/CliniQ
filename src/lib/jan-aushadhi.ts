@@ -1,8 +1,7 @@
 /**
- * NexusMD Jan Aushadhi Price Engine
- * Looks up brand → generic → Jan Aushadhi pricing.
- * Jan Aushadhi (Pradhan Mantri Bhartiya Janaushadhi Pariyojana) stores offer
- * generic medicines at 50–90% off brand price.
+ * CliniQ+ Jan Aushadhi Reference Price Engine
+ * Static illustrative reference catalog (BPPI / PMBJP reference baseline)
+ * comparing brand, generic, and Jan Aushadhi prices. Not a live external price feed.
  */
 
 export interface DrugEntry {

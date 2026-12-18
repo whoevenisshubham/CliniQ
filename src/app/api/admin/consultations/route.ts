@@ -1,58 +1,63 @@
-import { NextResponse } from "next/server";
-import { getSupabaseAdminClient } from "@/lib/supabase-server";
+import { errorResponse, privateJson } from "@/lib/server/http";
+import { getActiveWorkspaceIds, requireAuthContext, requireRole } from "@/lib/server/scope";
 
 export async function GET(request: Request) {
-    const supabase = getSupabaseAdminClient();
-    const { searchParams } = new URL(request.url);
+  try {
+    const { admin, principal } = await requireAuthContext();
+    requireRole(principal, ["admin"]);
 
+    const workspaces = getActiveWorkspaceIds(principal);
+    if (!workspaces.length) return privateJson({ consultations: [] });
+
+    const { searchParams } = new URL(request.url);
     const status = searchParams.get("status");
     const type = searchParams.get("type");
-    const search = searchParams.get("search");
-    const limit = parseInt(searchParams.get("limit") ?? "50");
+    const search = searchParams.get("search")?.trim().toLowerCase() ?? "";
+    const parsedLimit = Number(searchParams.get("limit") ?? "50");
+    const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(1, Math.trunc(parsedLimit)), 100) : 50;
 
-    try {
-        let query = supabase
-            .from("consultations")
-            .select(`
-        *,
-        patient:patients!consultations_patient_id_fkey (name, abha_id, phone),
-        doctor:users!consultations_doctor_id_fkey (name, department),
+    let query = admin
+      .from("consultations")
+      .select(
+        `
+        id,patient_id,doctor_id,workspace_id,started_at,ended_at,status,consultation_type,chief_complaint,mode,duration_sec,revision,
+        patient:patients!consultations_patient_id_fkey (name,abha_id,phone),
+        doctor:users!consultations_doctor_id_fkey (name,department),
+        emr_versions!emr_versions_consultation_id_fkey (id,version_no,snapshot,icd_codes,reviewed_at),
         emr_entries (*),
-        billing:billing_drafts (total, status)
-      `)
-            .order("started_at", { ascending: false })
-            .limit(limit);
+        billing:billing_drafts (total,total_paise,status,payment_status)
+      `
+      )
+      .in("workspace_id", workspaces)
+      .order("started_at", { ascending: false })
+      .limit(limit);
 
-        if (status) query = query.eq("status", status);
-        if (type) query = query.eq("consultation_type", type);
-
-        const { data, error } = await query;
-
-        if (error) {
-            console.error("[Admin API] consultations error:", error);
-            return NextResponse.json({ consultations: [], error: error.message });
-        }
-
-        let results = data ?? [];
-
-        // Client-side search filter (patient name or doctor name)
-        if (search) {
-            const s = search.toLowerCase();
-            results = results.filter((c: Record<string, unknown>) => {
-                const patient = c.patient as { name?: string } | null;
-                const doctor = c.doctor as { name?: string } | null;
-                const complaint = c.chief_complaint as string | null;
-                return (
-                    patient?.name?.toLowerCase().includes(s) ||
-                    doctor?.name?.toLowerCase().includes(s) ||
-                    complaint?.toLowerCase().includes(s)
-                );
-            });
-        }
-
-        return NextResponse.json({ consultations: results });
-    } catch (err) {
-        console.error("[Admin API] consultations error:", err);
-        return NextResponse.json({ consultations: [], error: "Failed to fetch" });
+    if (status && ["active", "completed", "draft", "cancelled"].includes(status)) {
+      query = query.eq("status", status);
     }
+    if (type && ["general", "followup", "emergency", "triage", "teleconsult"].includes(type)) {
+      query = query.eq("consultation_type", type);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    let results = data ?? [];
+    if (search) {
+      results = results.filter((c: Record<string, unknown>) => {
+        const patient = c.patient as { name?: string } | null;
+        const doctor = c.doctor as { name?: string } | null;
+        const complaint = c.chief_complaint as string | null;
+        return (
+          patient?.name?.toLowerCase().includes(search) ||
+          doctor?.name?.toLowerCase().includes(search) ||
+          complaint?.toLowerCase().includes(search)
+        );
+      });
+    }
+
+    return privateJson({ consultations: results });
+  } catch (error) {
+    return errorResponse(error);
+  }
 }

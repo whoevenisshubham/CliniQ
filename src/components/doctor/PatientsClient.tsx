@@ -1,202 +1,56 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import {
   Users, Search, Plus, ChevronRight, Filter, Phone,
   Stethoscope, AlertTriangle, Calendar, Heart, Droplets,
   Shield, FileText, Activity, Clock, MapPin, X,
-  ChevronDown, ChevronUp, Eye, Edit3, Download
+  ChevronDown, ChevronUp, Eye, Edit3, Download, Loader2, RefreshCw
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { DataTable } from "@/components/ui/data-table";
+import { EmptyState, ErrorState, LoadingSkeletonGrid } from "@/components/ui/state-panels";
+import type { ColumnDef } from "@tanstack/react-table";
+import { PatientDigitalTwin } from "@/components/shared/PatientDigitalTwin";
 import { cn, formatDate, getInitials } from "@/lib/utils";
 
-// ─── Comprehensive Mock Data ─────────────────────────────────────────────────
+interface PatientType {
+  id: string;
+  name: string;
+  age: number;
+  gender: "M" | "F" | "Other";
+  phone: string;
+  blood_group: string;
+  dob: string;
+  abha_id: string;
+  address: string;
+  allergies: string[];
+  chronic_conditions: string[];
+  emergency_contact: string;
+  last_visit: string;
+  total_visits: number;
+  status: "active" | "inactive";
+  insurance: string;
+  vitals: { bp: string; sugar: string; weight: string };
+  upcoming_appointment: string | null;
+  risk_level: "low" | "high" | "critical";
+}
 
-const MOCK_PATIENTS = [
-  {
-    id: "p-001",
-    name: "Priya Sharma",
-    age: 45,
-    gender: "F" as const,
-    phone: "+91 98765 43210",
-    blood_group: "B+",
-    dob: "1981-03-15",
-    abha_id: "ABHA-1234-5678-9012",
-    address: "42, Defence Colony, New Delhi",
-    allergies: ["Penicillin", "Sulfa drugs"],
-    chronic_conditions: ["Type 2 Diabetes", "Hypertension"],
-    emergency_contact: "+91 98765 43211 (Husband - Rajesh Sharma)",
-    last_visit: "2026-02-20",
-    total_visits: 14,
-    status: "active" as const,
-    insurance: "Star Health - Gold",
-    vitals: { bp: "148/92", sugar: "186 mg/dL", weight: "72 kg" },
-    upcoming_appointment: "2026-02-28 10:00 AM",
-    risk_level: "high" as const,
-  },
-  {
-    id: "p-002",
-    name: "Ramesh Patel",
-    age: 62,
-    gender: "M" as const,
-    phone: "+91 87654 32109",
-    blood_group: "O+",
-    dob: "1964-07-22",
-    abha_id: "ABHA-2345-6789-0123",
-    address: "15, Jubilee Hills, Hyderabad",
-    allergies: ["Aspirin"],
-    chronic_conditions: ["Coronary Artery Disease", "Hyperlipidemia"],
-    emergency_contact: "+91 87654 32110 (Wife - Sunita Patel)",
-    last_visit: "2026-02-24",
-    total_visits: 22,
-    status: "active" as const,
-    insurance: "CGHS",
-    vitals: { bp: "138/88", sugar: "112 mg/dL", weight: "78 kg" },
-    upcoming_appointment: "2026-03-01 11:00 AM",
-    risk_level: "critical" as const,
-  },
-  {
-    id: "p-003",
-    name: "Anita Verma",
-    age: 34,
-    gender: "F" as const,
-    phone: "+91 76543 21098",
-    blood_group: "A+",
-    dob: "1992-11-08",
-    abha_id: "ABHA-3456-7890-1234",
-    address: "78, Koramangala, Bangalore",
-    allergies: [],
-    chronic_conditions: ["Migraine"],
-    emergency_contact: "+91 76543 21099 (Mother - Kanta Verma)",
-    last_visit: "2026-02-18",
-    total_visits: 6,
-    status: "active" as const,
-    insurance: "Ayushman Bharat",
-    vitals: { bp: "118/76", sugar: "94 mg/dL", weight: "58 kg" },
-    upcoming_appointment: null,
-    risk_level: "low" as const,
-  },
-  {
-    id: "p-004",
-    name: "Suresh Kumar",
-    age: 55,
-    gender: "M" as const,
-    phone: "+91 65432 10987",
-    blood_group: "AB+",
-    dob: "1971-01-30",
-    abha_id: "ABHA-4567-8901-2345",
-    address: "23, Salt Lake, Kolkata",
-    allergies: ["Ibuprofen", "Codeine"],
-    chronic_conditions: ["Hypertension", "Chronic Kidney Disease Stage 3"],
-    emergency_contact: "+91 65432 10988 (Son - Amit Kumar)",
-    last_visit: "2026-02-22",
-    total_visits: 18,
-    status: "active" as const,
-    insurance: "National Insurance - Mediclaim",
-    vitals: { bp: "156/98", sugar: "128 mg/dL", weight: "85 kg" },
-    upcoming_appointment: "2026-02-27 02:00 PM",
-    risk_level: "high" as const,
-  },
-  {
-    id: "p-005",
-    name: "Meera Singh",
-    age: 28,
-    gender: "F" as const,
-    phone: "+91 54321 09876",
-    blood_group: "O-",
-    dob: "1998-06-12",
-    abha_id: "ABHA-5678-9012-3456",
-    address: "56, Bandra West, Mumbai",
-    allergies: ["Latex"],
-    chronic_conditions: [],
-    emergency_contact: "+91 54321 09877 (Father - Harpreet Singh)",
-    last_visit: "2026-02-15",
-    total_visits: 3,
-    status: "active" as const,
-    insurance: "ICICI Lombard",
-    vitals: { bp: "110/70", sugar: "88 mg/dL", weight: "54 kg" },
-    upcoming_appointment: null,
-    risk_level: "low" as const,
-  },
-  {
-    id: "p-006",
-    name: "Vikram Malhotra",
-    age: 71,
-    gender: "M" as const,
-    phone: "+91 43210 98765",
-    blood_group: "B-",
-    dob: "1955-04-19",
-    abha_id: "ABHA-6789-0123-4567",
-    address: "9, Civil Lines, Lucknow",
-    allergies: ["Metformin", "ACE Inhibitors"],
-    chronic_conditions: ["COPD", "Atrial Fibrillation", "Type 2 Diabetes"],
-    emergency_contact: "+91 43210 98766 (Daughter - Kavita Malhotra)",
-    last_visit: "2026-02-25",
-    total_visits: 31,
-    status: "active" as const,
-    insurance: "ECHS",
-    vitals: { bp: "142/86", sugar: "210 mg/dL", weight: "68 kg" },
-    upcoming_appointment: "2026-02-26 09:00 AM",
-    risk_level: "critical" as const,
-  },
-  {
-    id: "p-007",
-    name: "Lakshmi Iyer",
-    age: 50,
-    gender: "F" as const,
-    phone: "+91 32109 87654",
-    blood_group: "A-",
-    dob: "1976-09-03",
-    abha_id: "ABHA-7890-1234-5678",
-    address: "14, T Nagar, Chennai",
-    allergies: ["Shellfish"],
-    chronic_conditions: ["Hypothyroidism", "Osteoarthritis"],
-    emergency_contact: "+91 32109 87655 (Husband - Ravi Iyer)",
-    last_visit: "2026-01-28",
-    total_visits: 9,
-    status: "inactive" as const,
-    insurance: "New India Assurance",
-    vitals: { bp: "126/82", sugar: "102 mg/dL", weight: "66 kg" },
-    upcoming_appointment: null,
-    risk_level: "low" as const,
-  },
-  {
-    id: "p-008",
-    name: "Arjun Reddy",
-    age: 38,
-    gender: "M" as const,
-    phone: "+91 21098 76543",
-    blood_group: "O+",
-    dob: "1988-12-25",
-    abha_id: "ABHA-8901-2345-6789",
-    address: "31, Banjara Hills, Hyderabad",
-    allergies: [],
-    chronic_conditions: ["Asthma"],
-    emergency_contact: "+91 21098 76544 (Wife - Divya Reddy)",
-    last_visit: "2026-02-10",
-    total_visits: 7,
-    status: "active" as const,
-    insurance: "Max Bupa",
-    vitals: { bp: "122/78", sugar: "96 mg/dL", weight: "76 kg" },
-    upcoming_appointment: "2026-03-05 03:30 PM",
-    risk_level: "low" as const,
-  },
-];
-
-type PatientType = typeof MOCK_PATIENTS[0];
-
-// ─── Patient stats ────────────────────────────────────────────────────────────
-
-const STATS = [
-  { label: "Total Patients", value: MOCK_PATIENTS.length.toString(), icon: Users, color: "text-blue-400", bg: "bg-blue-500/10" },
-  { label: "High Risk", value: MOCK_PATIENTS.filter(p => p.risk_level === "critical" || p.risk_level === "high").length.toString(), icon: AlertTriangle, color: "text-red-400", bg: "bg-red-500/10" },
-  { label: "Today's Appts", value: "3", icon: Calendar, color: "text-green-400", bg: "bg-green-500/10" },
-  { label: "Active Cases", value: MOCK_PATIENTS.filter(p => p.status === "active").length.toString(), icon: Activity, color: "text-amber-400", bg: "bg-amber-500/10" },
-];
+function getPatientStats(patients: PatientType[]) {
+  return [
+    { label: "Total Patients", value: patients.length.toString(), icon: Users, color: "text-blue-400", bg: "bg-blue-500/10" },
+    { label: "High Risk", value: patients.filter((p) => p.risk_level === "critical" || p.risk_level === "high").length.toString(), icon: AlertTriangle, color: "text-red-400", bg: "bg-red-500/10" },
+    { label: "Upcoming Appts", value: patients.filter((p) => Boolean(p.upcoming_appointment)).length.toString(), icon: Calendar, color: "text-green-400", bg: "bg-green-500/10" },
+    { label: "Active Cases", value: patients.filter((p) => p.status === "active").length.toString(), icon: Activity, color: "text-amber-400", bg: "bg-amber-500/10" },
+  ];
+}
 
 // ─── Risk level config ────────────────────────────────────────────────────────
 
@@ -271,17 +125,21 @@ function PatientDetail({ patient, onClose }: { patient: PatientType; onClose: ()
         <div className="px-6 py-4 space-y-5">
           {/* Quick Actions */}
           <div className="grid grid-cols-3 gap-2">
-            <Link href={`/doctor/consultation/new?patientId=${patient.id}`}>
+            <Link href={`/consultations?patient=${encodeURIComponent(patient.name)}`}>
               <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
                 <Stethoscope className="w-3.5 h-3.5" /> Consult
               </Button>
             </Link>
-            <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
-              <FileText className="w-3.5 h-3.5" /> EMR
-            </Button>
-            <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
-              <Phone className="w-3.5 h-3.5" /> Call
-            </Button>
+            <Link href="/doctor/emr">
+              <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
+                <FileText className="w-3.5 h-3.5" /> EMR
+              </Button>
+            </Link>
+            <a href={`tel:${patient.phone}`}>
+              <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
+                <Phone className="w-3.5 h-3.5" /> Call
+              </Button>
+            </a>
           </div>
 
           {/* Contact info */}
@@ -375,26 +233,19 @@ function PatientDetail({ patient, onClose }: { patient: PatientType; onClose: ()
             </div>
           </div>
 
-          {/* Recent consultations */}
+          {/* Visit Summary */}
           <div className="space-y-2">
-            <h3 className="text-xs font-semibold text-[var(--foreground-subtle)] uppercase tracking-wider">Recent Consultations</h3>
-            {[
-              { date: patient.last_visit, complaint: patient.chronic_conditions[0] || "General checkup", type: "Follow-up", doctor: "Dr. Arun Mehta" },
-              { date: "2026-01-20", complaint: "Routine blood work review", type: "Lab Review", doctor: "Dr. Arun Mehta" },
-              { date: "2025-12-15", complaint: "Medication adjustment", type: "Follow-up", doctor: "Dr. Arun Mehta" },
-            ].map((c, i) => (
-              <div key={i} className="flex items-center gap-3 p-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--surface-elevated)] transition-colors cursor-pointer">
-                <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
-                  <FileText className="w-3.5 h-3.5 text-blue-400" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-medium text-[var(--foreground)] truncate">{c.complaint}</p>
-                  <p className="text-[10px] text-[var(--foreground-subtle)]">{c.type} · {c.doctor}</p>
-                </div>
-                <span className="text-[10px] text-[var(--foreground-subtle)] shrink-0">{formatDate(c.date)}</span>
-              </div>
-            ))}
+            <h3 className="text-xs font-semibold text-[var(--foreground-subtle)] uppercase tracking-wider">Care Summary</h3>
+            <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--foreground-muted)] space-y-1">
+              <p>Visits recorded: <strong className="text-[var(--foreground)]">{patient.total_visits}</strong></p>
+              <p>Last visit: <strong className="text-[var(--foreground)]">{formatDate(patient.last_visit)}</strong></p>
+              {patient.upcoming_appointment && (
+                <p>Upcoming: <strong className="text-green-400">{patient.upcoming_appointment}</strong></p>
+              )}
+            </div>
           </div>
+
+          <PatientDigitalTwin patientId={patient.id} patientName={patient.name} />
         </div>
       </motion.div>
     </motion.div>
@@ -483,18 +334,178 @@ interface PatientsClientProps {
 }
 
 export function PatientsClient({ user }: PatientsClientProps) {
+  const [patients, setPatients] = useState<PatientType[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<FilterKey>("all");
   const [selectedPatient, setSelectedPatient] = useState<PatientType | null>(null);
   const [sortBy, setSortBy] = useState<"name" | "risk" | "lastVisit">("risk");
+  const [viewMode, setViewMode] = useState<"list" | "table">("table");
+
+  const loadPatients = useCallback(async () => {
+    setError(null);
+    try {
+      const res = await fetch("/api/patients", { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as {
+        patients?: Array<{
+          id: string;
+          name: string;
+          age?: number | null;
+          gender?: string | null;
+          phone?: string | null;
+          blood_group?: string | null;
+          dob?: string | null;
+          abha_id?: string | null;
+          address?: string | null;
+          allergies?: string[] | null;
+          chronic_conditions?: string[] | null;
+          emergency_contact?: string | null;
+          last_visit?: string | null;
+          total_visits?: number | null;
+          status?: string | null;
+          risk_level?: string | null;
+          latest_vitals?: Record<string, { value?: number; unit?: string }> | null;
+          upcoming_appointment?: { date?: string; time_slot?: string } | null;
+        }>;
+      };
+      const mapped: PatientType[] = (json.patients ?? []).map((p) => {
+        const lv = p.latest_vitals ?? {};
+        const bpStr =
+          lv.bp_systolic?.value != null
+            ? `${lv.bp_systolic.value}/${lv.bp_diastolic?.value ?? ""}`
+            : "—";
+        const sugarStr =
+          lv.glucose?.value != null
+            ? `${lv.glucose.value} ${lv.glucose.unit ?? "mg/dL"}`
+            : lv.hba1c?.value != null
+            ? `${lv.hba1c.value}% HbA1c`
+            : "—";
+        const weightStr =
+          lv.weight?.value != null ? `${lv.weight.value} ${lv.weight.unit ?? "kg"}` : "—";
+        const apptStr = p.upcoming_appointment?.date
+          ? [p.upcoming_appointment.date, p.upcoming_appointment.time_slot].filter(Boolean).join(" · ")
+          : null;
+        return {
+          id: p.id,
+          name: p.name,
+          age: p.age ?? 0,
+          gender: p.gender === "M" || p.gender === "F" ? p.gender : "Other",
+          phone: p.phone ?? "—",
+          blood_group: p.blood_group ?? "—",
+          dob: p.dob ?? "—",
+          abha_id: p.abha_id ?? "Pending ABHA",
+          address: p.address ?? "—",
+          allergies: p.allergies ?? [],
+          chronic_conditions: p.chronic_conditions ?? [],
+          emergency_contact: p.emergency_contact ?? "—",
+          last_visit: p.last_visit ?? new Date().toISOString().slice(0, 10),
+          total_visits: p.total_visits ?? 0,
+          status: p.status === "inactive" ? "inactive" : "active",
+          insurance: "Standard OPD",
+          vitals: { bp: bpStr, sugar: sugarStr, weight: weightStr },
+          upcoming_appointment: apptStr,
+          risk_level:
+            p.risk_level === "critical" || p.risk_level === "high"
+              ? p.risk_level
+              : (p.chronic_conditions?.length ?? 0) >= 2
+              ? "high"
+              : "low",
+        };
+      });
+      setPatients(mapped);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load patient registry.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPatients();
+  }, [loadPatients]);
+
+  const STATS = useMemo(() => getPatientStats(patients), [patients]);
+
+  const tableColumns = useMemo<ColumnDef<PatientType>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        header: "Patient",
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div className="flex items-center gap-2.5 min-w-[180px]">
+              <div className="w-8 h-8 rounded-xl bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center text-[11px] font-bold shrink-0">
+                {getInitials(p.name)}
+              </div>
+              <div className="min-w-0">
+                <p className="font-semibold text-[var(--foreground)] truncate">{p.name}</p>
+                <p className="text-[11px] font-mono text-[var(--foreground-subtle)]">
+                  {p.age}{p.gender} · {p.blood_group}
+                </p>
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "risk_level",
+        header: "Risk",
+        cell: ({ row }) => {
+          const risk = RISK_CONFIG[row.original.risk_level];
+          return <Badge variant={risk.variant}>{risk.label}</Badge>;
+        },
+      },
+      {
+        id: "conditions",
+        header: "Conditions & Allergies",
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div className="space-y-1 max-w-[240px]">
+              <p className="text-xs text-[var(--foreground-muted)] truncate">
+                {p.chronic_conditions.length > 0 ? p.chronic_conditions.join(", ") : "Routine OPD care"}
+              </p>
+              {p.allergies.length > 0 && (
+                <Badge variant="destructive" className="text-[10px]">
+                  Allergy: {p.allergies.slice(0, 2).join(", ")}
+                </Badge>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "vitals",
+        header: "Latest Vitals",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-[var(--foreground-muted)] tabular-clinical">
+            BP {row.original.vitals.bp} · {row.original.vitals.sugar}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "last_visit",
+        header: "Last Visit",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-[var(--foreground-muted)] tabular-clinical">
+            {formatDate(row.original.last_visit)}
+          </span>
+        ),
+      },
+    ],
+    []
+  );
 
   const filteredPatients = useMemo(() => {
-    let list = MOCK_PATIENTS.filter((p) => {
+    const list = patients.filter((p) => {
       const matchesSearch =
         p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         p.phone.includes(searchQuery) ||
         p.abha_id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        p.chronic_conditions.some(c => c.toLowerCase().includes(searchQuery.toLowerCase()));
+        p.chronic_conditions.some((c) => c.toLowerCase().includes(searchQuery.toLowerCase()));
       if (!matchesSearch) return false;
 
       switch (activeFilter) {
@@ -507,129 +518,152 @@ export function PatientsClient({ user }: PatientsClientProps) {
       }
     });
 
-    // Sort
     list.sort((a, b) => {
       if (sortBy === "name") return a.name.localeCompare(b.name);
       if (sortBy === "lastVisit") return new Date(b.last_visit).getTime() - new Date(a.last_visit).getTime();
-      // risk: critical > high > low
       const riskOrder = { critical: 0, high: 1, low: 2 };
       return riskOrder[a.risk_level] - riskOrder[b.risk_level];
     });
 
     return list;
-  }, [searchQuery, activeFilter, sortBy]);
+  }, [patients, searchQuery, activeFilter, sortBy]);
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--foreground)] flex items-center gap-2">
-            <Users className="w-5 h-5 text-blue-400" />
-            Patient Registry
-          </h1>
-          <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-            {MOCK_PATIENTS.length} patients · {MOCK_PATIENTS.filter(p => p.status === "active").length} active
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" className="gap-1.5 text-xs">
-            <Download className="w-3.5 h-3.5" />
-            Export
-          </Button>
-          <Button size="sm" className="gap-1.5 text-xs">
-            <Plus className="w-3.5 h-3.5" />
-            Add Patient
-          </Button>
-        </div>
-      </div>
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+      <PageHeader
+        eyebrow="Patient Directory & Digital Twin"
+        title="Patient Registry"
+        description={`${patients.length} clinical records · ${patients.filter((p) => p.status === "active").length} active care relationships`}
+        actions={
+          <>
+            <SegmentedControl
+              size="sm"
+              value={viewMode}
+              onChange={setViewMode}
+              options={[
+                { key: "table", label: "Table View" },
+                { key: "list", label: "Clinical Cards" },
+              ]}
+            />
+            <Button variant="outline" size="sm" onClick={() => void loadPatients()} className="gap-1.5 h-9 text-xs">
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
+            </Button>
+            <Link href="/receptionist">
+              <Button size="sm" className="gap-1.5 h-9 text-xs">
+                <Plus className="w-3.5 h-3.5" />
+                Check-In Patient
+              </Button>
+            </Link>
+          </>
+        }
+      />
+
+      {error && <ErrorState message={error} onRetry={() => void loadPatients()} />}
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {STATS.map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <motion.div
-              key={stat.label}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05 }}
-            >
-              <Card className="border-[var(--border)]">
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs text-[var(--foreground-subtle)]">{stat.label}</p>
-                      <p className="text-2xl font-bold text-[var(--foreground)] mt-0.5">{stat.value}</p>
-                    </div>
-                    <div className={cn("flex items-center justify-center w-9 h-9 rounded-lg", stat.bg)}>
-                      <Icon className={cn("w-4 h-4", stat.color)} />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          );
-        })}
+        <StatCard
+          index={0}
+          label="Total Patients"
+          value={patients.length}
+          loading={isLoading}
+          icon={Users}
+          tone="primary"
+          sublabel="Workspace registry"
+        />
+        <StatCard
+          index={1}
+          label="High & Critical Risk"
+          value={patients.filter((p) => p.risk_level === "critical" || p.risk_level === "high").length}
+          loading={isLoading}
+          icon={AlertTriangle}
+          tone="critical"
+          sublabel="Priority clinical tracking"
+        />
+        <StatCard
+          index={2}
+          label="Upcoming Appts"
+          value={patients.filter((p) => Boolean(p.upcoming_appointment)).length}
+          loading={isLoading}
+          icon={Calendar}
+          tone="safe"
+          sublabel="Scheduled follow-ups"
+        />
+        <StatCard
+          index={3}
+          label="Active Cases"
+          value={patients.filter((p) => p.status === "active").length}
+          loading={isLoading}
+          icon={Activity}
+          tone="warning"
+          sublabel={`${STATS[3]?.value ?? 0} open relationships`}
+        />
       </div>
 
-      {/* Search & Filters */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--foreground-subtle)]" />
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by name, phone, ABHA ID, or condition..."
-            className="w-full pl-9 pr-4 py-2 text-sm bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:border-blue-500/50 transition-colors"
-          />
-        </div>
-        <div className="flex items-center gap-1.5">
-          {FILTERS.map((f) => (
-            <button
-              key={f.key}
-              onClick={() => setActiveFilter(f.key)}
-              className={cn(
-                "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border",
-                activeFilter === f.key
-                  ? "bg-blue-500/15 border-blue-500/30 text-blue-400"
-                  : "bg-[var(--surface)] border-[var(--border)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
-              )}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-        <select
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-          className="px-3 py-1.5 rounded-lg text-xs bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground-muted)] focus:outline-none cursor-pointer"
-        >
-          <option value="risk">Sort: Risk Level</option>
-          <option value="name">Sort: Name</option>
-          <option value="lastVisit">Sort: Last Visit</option>
-        </select>
-      </div>
+      {/* Filters */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedControl
+          size="sm"
+          value={activeFilter}
+          onChange={setActiveFilter}
+          options={FILTERS.map((f) => ({ key: f.key, label: f.label }))}
+        />
 
-      {/* Patient List */}
-      <div className="space-y-2">
-        {filteredPatients.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-[var(--foreground-subtle)]">
-            <Users className="w-10 h-10 mb-3 opacity-30" />
-            <p className="text-sm">No patients match your search</p>
-            <p className="text-xs mt-1">Try adjusting your filters or search query</p>
+        {viewMode === "list" && (
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+            <div className="relative flex-1 sm:w-64">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--foreground-subtle)]" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search name, ABHA, condition..."
+                className="w-full h-9 pl-8 pr-3 text-xs bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--foreground)] placeholder-[var(--foreground-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/30"
+              />
+            </div>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              aria-label="Sort patients"
+              className="h-9 px-3 rounded-xl text-xs bg-[var(--surface)] border border-[var(--border)] text-[var(--foreground-muted)] focus:outline-none cursor-pointer"
+            >
+              <option value="risk">Sort: Risk Level</option>
+              <option value="name">Sort: Name</option>
+              <option value="lastVisit">Sort: Last Visit</option>
+            </select>
           </div>
-        ) : (
-          filteredPatients.map((patient, i) => (
+        )}
+      </div>
+
+      {/* Patient Directory Content */}
+      {isLoading ? (
+        <LoadingSkeletonGrid cards={0} rows={5} />
+      ) : filteredPatients.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="No patients match your criteria"
+          description="Adjust risk filters or register a walk-in patient from Front Desk."
+        />
+      ) : viewMode === "table" ? (
+        <DataTable
+          columns={tableColumns}
+          data={filteredPatients}
+          searchPlaceholder="Filter patients by name, condition, ABHA..."
+          onRowClick={(p) => setSelectedPatient(p)}
+          pageSize={8}
+        />
+      ) : (
+        <div className="space-y-2">
+          {filteredPatients.map((patient, i) => (
             <PatientRow
               key={patient.id}
               patient={patient}
               index={i}
               onClick={() => setSelectedPatient(patient)}
             />
-          ))
-        )}
-      </div>
+          ))}
+        </div>
+      )}
 
       {/* Patient Detail Drawer */}
       <AnimatePresence>

@@ -1,47 +1,109 @@
-import { NextResponse } from "next/server";
-import { getSupabaseAdminClient } from "@/lib/supabase-server";
+import { z } from "zod";
+import { errorResponse, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
+import { parseZod, requireAuthContext, resolveAuthorizedConsultation } from "@/lib/server/scope";
 
-// POST — Save billing draft for a consultation
-export async function POST(
-    request: Request,
-    { params }: { params: Promise<{ id: string }> }
-) {
-    try {
-        const { id: consultationId } = await params;
-        const body = await request.json();
+const BillingBodySchema = z.object({
+  line_items: z.array(z.record(z.string(), z.unknown())).max(60).default([]),
+  subtotal: z.number().min(0).max(10_000_000).default(0),
+  tax: z.number().min(0).max(10_000_000).default(0),
+  total: z.number().min(0).max(10_000_000).default(0),
+  discount: z.number().min(0).max(10_000_000).default(0),
+  insurance_eligible: z.boolean().default(false),
+  insurance_name: z.string().trim().max(120).optional().nullable(),
+  insurance_covered: z.number().min(0).max(10_000_000).default(0),
+  patient_payable: z.number().min(0).max(10_000_000).optional(),
+  payment_status: z.enum(["paid", "pending", "partial", "insurance-pending"]).default("pending"),
+  payment_method: z.string().trim().max(60).optional().nullable(),
+  receipt_no: z.string().trim().max(60).optional().nullable(),
+  status: z.enum(["draft", "finalized", "submitted"]).default("draft"),
+});
 
-        const supabase = getSupabaseAdminClient();
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await params;
+    const { admin, principal } = await requireAuthContext();
+    const consultation = await resolveAuthorizedConsultation(admin, principal, id, "read");
 
-        // Try billing_drafts first, then billing_records
-        const billingData = {
-            consultation_id: consultationId,
-            line_items: body.line_items ?? [],
-            subtotal: body.subtotal ?? 0,
-            tax: body.tax ?? 0,
-            total: body.total ?? 0,
-            status: body.status ?? "draft",
-            created_at: new Date().toISOString(),
-        };
+    const [{ data: billing }, { data: tariffs }] = await Promise.all([
+      admin.from("billing_drafts").select("*").eq("consultation_id", consultation.id).maybeSingle(),
+      consultation.workspace_id
+        ? admin.from("illustrative_tariffs").select("version,effective_on,items").eq("workspace_id", consultation.workspace_id)
+        : Promise.resolve({ data: [] }),
+    ]);
 
-        const { data, error } = await supabase
-            .from("billing_records")
-            .insert(billingData)
-            .select()
-            .single();
+    return privateJson({ billing: billing ?? null, tariffs: tariffs ?? [] });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
 
-        if (error) {
-            // Try alternate table name
-            const { data: d2, error: e2 } = await supabase
-                .from("billing_drafts")
-                .insert(billingData)
-                .select()
-                .single();
-            if (e2) return NextResponse.json({ error: e2.message }, { status: 500 });
-            return NextResponse.json({ billing: d2 });
-        }
+async function upsertBilling(request: Request, consultationId: string) {
+  requireSameOrigin(request);
+  const { admin, principal } = await requireAuthContext();
+  const consultation = await resolveAuthorizedConsultation(admin, principal, consultationId, "doctor_write");
+  const input = parseZod(BillingBodySchema, await readJson(request, 32768));
 
-        return NextResponse.json({ billing: data });
-    } catch {
-        return NextResponse.json({ error: "Failed to save billing" }, { status: 500 });
-    }
+  const { data: existing } = await admin
+    .from("billing_drafts")
+    .select("*")
+    .eq("consultation_id", consultation.id)
+    .maybeSingle();
+
+  const subtotalPaise = Math.max(0, Math.round(input.subtotal * 100));
+  const taxPaise = Math.max(0, Math.round(input.tax * 100));
+  const totalPaise = Math.max(0, Math.round(input.total * 100));
+  const patientPayable =
+    input.patient_payable !== undefined
+      ? input.patient_payable
+      : Math.max(0, input.total - input.discount - input.insurance_covered);
+
+  const payload = {
+    consultation_id: consultation.id,
+    line_items: input.line_items,
+    subtotal: input.subtotal,
+    tax: input.tax,
+    total: input.total,
+    subtotal_paise: subtotalPaise,
+    tax_paise: taxPaise,
+    total_paise: totalPaise,
+    discount: input.discount,
+    insurance_eligible: input.insurance_eligible,
+    insurance_name: input.insurance_name ?? null,
+    insurance_covered: input.insurance_covered,
+    patient_payable: patientPayable,
+    payment_status: input.payment_status,
+    payment_method: input.payment_method ?? null,
+    receipt_no: input.receipt_no ?? existing?.receipt_no ?? `CLQ-${consultation.id.slice(0, 8).toUpperCase()}`,
+    status: input.status,
+    revision: (typeof existing?.revision === "number" ? existing.revision : 0) + 1,
+    reviewed_by: principal.id,
+    reviewed_at: new Date().toISOString(),
+  };
+
+  const { data: billing, error } = await admin
+    .from("billing_drafts")
+    .upsert(payload, { onConflict: "consultation_id" })
+    .select("*")
+    .single();
+  if (error) throw error;
+
+  return privateJson({ billing });
+}
+
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await params;
+    return await upsertBilling(request, id);
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await params;
+    return await upsertBilling(request, id);
+  } catch (error) {
+    return errorResponse(error);
+  }
 }

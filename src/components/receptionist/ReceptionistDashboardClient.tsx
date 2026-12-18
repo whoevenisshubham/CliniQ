@@ -11,6 +11,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useClinicRealtime } from "@/hooks/useClinicRealtime";
 import { getInitials } from "@/lib/utils";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -44,8 +48,14 @@ interface PatientResult {
     chronic_conditions: string[];
 }
 
+interface DoctorOption {
+    id: string;
+    name: string;
+    department?: string | null;
+}
+
 interface ReceptionistDashboardClientProps {
-    user: { id: string; name: string; email: string; role: string };
+    user: { id: string; name: string; email: string; role: string; workspaceId?: string | null };
 }
 
 const PRIORITY_CONFIG = {
@@ -61,14 +71,33 @@ const STATUS_CONFIG: Record<string, { color: string; label: string }> = {
     "no-show": { color: "text-red-400 bg-red-500/10", label: "No Show" },
 };
 
-const DOCTORS = [
-    { id: "demo-doctor-001", name: "Dr. Arjun Sharma", department: "Internal Medicine" },
-    { id: "demo-doctor-002", name: "Dr. Neha Patel", department: "General Medicine" },
-];
+async function loadQueueWithDoctors(signal?: AbortSignal): Promise<{ ok: boolean; status?: number; data: { queue: QueueEntry[]; doctors: DoctorOption[] } | null }> {
+    try {
+        const response = await fetch("/api/queue?include=doctors", { cache: "no-store", signal });
+        if (!response.ok) return { ok: false, status: response.status, data: null };
+        const data = (await response.json()) as { queue?: QueueEntry[]; doctors?: DoctorOption[] };
+        return {
+            ok: true,
+            status: response.status,
+            data: {
+                queue: Array.isArray(data.queue) ? data.queue : [],
+                doctors: Array.isArray(data.doctors) ? data.doctors : [],
+            },
+        };
+    } catch {
+        return { ok: false, data: null };
+    }
+}
 
 export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClientProps) {
+    const [clock, setClock] = useState(() => Date.now());
+    useEffect(() => {
+        const timer = setInterval(() => setClock(Date.now()), 30000);
+        return () => clearInterval(timer);
+    }, []);
     const [activeTab, setActiveTab] = useState<"queue" | "register" | "vitals">("queue");
     const [queue, setQueue] = useState<QueueEntry[]>([]);
+    const [doctors, setDoctors] = useState<DoctorOption[]>([]);
     const [searchQuery, setSearchQuery] = useState("");
     const [searchResults, setSearchResults] = useState<PatientResult[]>([]);
     const [isSearching, setIsSearching] = useState(false);
@@ -81,8 +110,8 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
 
     // Queue form
     const [queueForm, setQueueForm] = useState({
-        patient_id: "", patient_name: "", doctor_id: DOCTORS[0].id,
-        doctor_name: DOCTORS[0].name, priority: "normal", reason: "", visit_type: "walk-in",
+        patient_id: "", patient_name: "", doctor_id: "",
+        doctor_name: "", priority: "normal", reason: "", visit_type: "walk-in",
     });
     const [showQueueForm, setShowQueueForm] = useState(false);
 
@@ -92,16 +121,46 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
     });
     const [vitalsQueueId, setVitalsQueueId] = useState<string | null>(null);
 
-    // Fetch queue
-    const fetchQueue = useCallback(async () => {
-        try {
-            const res = await fetch("/api/queue");
-            const data = await res.json();
-            if (data.queue) setQueue(data.queue);
-        } catch { /* fallback */ }
+    // Fetch queue + workspace doctors
+    const fetchQueue = useCallback(async (ctx?: { signal?: AbortSignal }) => {
+        const result = await loadQueueWithDoctors(ctx?.signal);
+        if (result.data) {
+            setQueue(result.data.queue);
+            if (result.data.doctors.length > 0) {
+                setDoctors(result.data.doctors);
+                setQueueForm((prev) =>
+                    prev.doctor_id
+                        ? prev
+                        : { ...prev, doctor_id: result.data!.doctors[0].id, doctor_name: result.data!.doctors[0].name }
+                );
+            }
+        }
+        return { ok: result.ok, status: result.status };
     }, []);
 
-    useEffect(() => { fetchQueue(); const interval = setInterval(fetchQueue, 10000); return () => clearInterval(interval); }, [fetchQueue]);
+    useEffect(() => {
+        let active = true;
+        void loadQueueWithDoctors().then((result) => {
+            if (!active || !result.data) return;
+            setQueue(result.data.queue);
+            if (result.data.doctors.length > 0) {
+                setDoctors(result.data.doctors);
+                setQueueForm((prev) =>
+                    prev.doctor_id
+                        ? prev
+                        : { ...prev, doctor_id: result.data!.doctors[0].id, doctor_name: result.data!.doctors[0].name }
+                );
+            }
+        });
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    const { mode: realtimeMode } = useClinicRealtime({
+        workspaceId: user.workspaceId ?? undefined,
+        onRefresh: fetchQueue,
+    });
 
     // Search patients
     const handleSearch = useCallback(async (q: string) => {
@@ -133,7 +192,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
             if (data.patient) {
                 setQueueForm(prev => ({
                     ...prev,
-                    patient_id: data.patient.user_id,
+                    patient_id: data.patient.id ?? data.patient.user_id ?? "",
                     patient_name: regForm.name,
                 }));
                 setShowQueueForm(true);
@@ -147,14 +206,28 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
     const handleAddToQueue = async () => {
         if (!queueForm.patient_name) return;
         try {
-            await fetch("/api/queue", {
+            const res = await fetch("/api/queue", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ...queueForm, registered_by: user.id }),
+                body: JSON.stringify({
+                    ...queueForm,
+                    doctor_id: queueForm.doctor_id ? queueForm.doctor_id : undefined,
+                    doctor_name: queueForm.doctor_name ? queueForm.doctor_name : undefined,
+                    registered_by: user.id,
+                }),
             });
+            if (!res.ok) return;
             setShowQueueForm(false);
-            setQueueForm({ patient_id: "", patient_name: "", doctor_id: DOCTORS[0].id, doctor_name: DOCTORS[0].name, priority: "normal", reason: "", visit_type: "walk-in" });
-            fetchQueue();
+            setQueueForm({
+                patient_id: "",
+                patient_name: "",
+                doctor_id: doctors[0]?.id ?? "",
+                doctor_name: doctors[0]?.name ?? "",
+                priority: "normal",
+                reason: "",
+                visit_type: "walk-in",
+            });
+            await fetchQueue();
         } catch { /* error */ }
     };
 
@@ -191,48 +264,38 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
     const completedCount = queue.filter(q => q.status === "completed").length;
 
     return (
-        <div className="p-6 space-y-6 max-w-6xl mx-auto">
-            {/* Header */}
-            <div className="flex items-start justify-between">
-                <div>
-                    <h1 className="text-xl font-bold text-[var(--foreground)]">Front Desk</h1>
-                    <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-                        Patient registration, queue management & vitals
-                    </p>
-                </div>
-                <div className="flex gap-2">
-                    <Button size="sm" className="gap-1.5" onClick={() => setShowQueueForm(true)}>
-                        <Plus className="w-3.5 h-3.5" /> Add to Queue
-                    </Button>
-                    <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setActiveTab("register")}>
-                        <UserPlus className="w-3.5 h-3.5" /> Register Patient
-                    </Button>
-                </div>
-            </div>
+        <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+            <PageHeader
+                eyebrow="OPD Intake & Triage Dispatch"
+                title="Front Desk Command Center"
+                description="Live walk-in registration, baseline vitals intake, and zero-refresh doctor queue synchronization"
+                liveBadge={
+                    realtimeMode === "broadcast" ? (
+                        <Badge variant="success" className="text-[10px]">Live (Realtime)</Badge>
+                    ) : realtimeMode === "polling" ? (
+                        <Badge variant="secondary" className="text-[10px]">Synced (Polling)</Badge>
+                    ) : realtimeMode === "auth_required" ? (
+                        <Badge variant="destructive" className="text-[10px]">Sync paused</Badge>
+                    ) : undefined
+                }
+                actions={
+                    <>
+                        <Button size="sm" className="gap-1.5 h-9" onClick={() => setShowQueueForm(true)}>
+                            <Plus className="w-3.5 h-3.5" /> Add to Queue
+                        </Button>
+                        <Button size="sm" variant="outline" className="gap-1.5 h-9" onClick={() => setActiveTab("register")}>
+                            <UserPlus className="w-3.5 h-3.5" /> Register Patient
+                        </Button>
+                    </>
+                }
+            />
 
             {/* Stats */}
-            <div className="grid grid-cols-4 gap-3">
-                {[
-                    { label: "Total Today", value: queue.length.toString(), color: "text-blue-400", bg: "bg-blue-500/10", icon: ClipboardList },
-                    { label: "Waiting", value: waitingCount.toString(), color: "text-amber-400", bg: "bg-amber-500/10", icon: Clock },
-                    { label: "In Consultation", value: inConsultCount.toString(), color: "text-green-400", bg: "bg-green-500/10", icon: Activity },
-                    { label: "Completed", value: completedCount.toString(), color: "text-purple-400", bg: "bg-purple-500/10", icon: Check },
-                ].map((stat) => {
-                    const Icon = stat.icon;
-                    return (
-                        <Card key={stat.label}>
-                            <CardContent className="p-3 flex items-center gap-3">
-                                <div className={`w-9 h-9 rounded-lg ${stat.bg} flex items-center justify-center shrink-0`}>
-                                    <Icon className={`w-4 h-4 ${stat.color}`} />
-                                </div>
-                                <div>
-                                    <p className="text-[10px] text-[var(--foreground-subtle)]">{stat.label}</p>
-                                    <p className={`text-lg font-bold ${stat.color}`}>{stat.value}</p>
-                                </div>
-                            </CardContent>
-                        </Card>
-                    );
-                })}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <StatCard index={0} label="Total Today" value={queue.length} icon={ClipboardList} tone="primary" sublabel="Checked in" />
+                <StatCard index={1} label="Waiting" value={waitingCount} icon={Clock} tone="warning" sublabel="Awaiting clinician" />
+                <StatCard index={2} label="In Consultation" value={inConsultCount} icon={Activity} tone="safe" sublabel="Active rooms" />
+                <StatCard index={3} label="Completed" value={completedCount} icon={Check} tone="violet" sublabel="Discharged today" />
             </div>
 
             {/* Patient Search */}
@@ -281,27 +344,14 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
             </Card>
 
             {/* Tabs */}
-            <div className="flex bg-[var(--surface)] rounded-lg p-0.5 border border-[var(--border)] w-fit">
-                {[
-                    { key: "queue", label: `Patient Queue (${waitingCount})`, icon: ClipboardList },
+            <SegmentedControl
+                value={activeTab === "vitals" ? "queue" : activeTab}
+                onChange={(val) => setActiveTab(val as "queue" | "register")}
+                options={[
+                    { key: "queue", label: "Patient Queue", count: waitingCount, icon: ClipboardList },
                     { key: "register", label: "Register New Patient", icon: UserPlus },
-                ].map((tab) => {
-                    const Icon = tab.icon;
-                    return (
-                        <button
-                            key={tab.key}
-                            onClick={() => setActiveTab(tab.key as "queue" | "register")}
-                            className={`flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium transition-all ${activeTab === tab.key
-                                    ? "bg-blue-600 text-white shadow"
-                                    : "text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
-                                }`}
-                        >
-                            <Icon className="w-3.5 h-3.5" />
-                            {tab.label}
-                        </button>
-                    );
-                })}
-            </div>
+                ]}
+            />
 
             {/* Add to Queue Form */}
             <AnimatePresence>
@@ -315,15 +365,19 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                                 </CardTitle>
                             </CardHeader>
                             <CardContent>
-                                <div className="grid grid-cols-4 gap-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                                     <div>
                                         <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">Patient Name</label>
                                         <input value={queueForm.patient_name} onChange={(e) => setQueueForm({ ...queueForm, patient_name: e.target.value })} placeholder="Patient name" className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50" />
                                     </div>
                                     <div>
                                         <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">Doctor</label>
-                                        <select value={queueForm.doctor_id} onChange={(e) => { const d = DOCTORS.find(d => d.id === e.target.value); setQueueForm({ ...queueForm, doctor_id: e.target.value, doctor_name: d?.name ?? "" }); }} className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50">
-                                            {DOCTORS.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                                        <select value={queueForm.doctor_id} onChange={(e) => { const d = doctors.find(doc => doc.id === e.target.value); setQueueForm({ ...queueForm, doctor_id: e.target.value, doctor_name: d?.name ?? "" }); }} className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50">
+                                            {doctors.length === 0 ? (
+                                                <option value="">No active doctors found</option>
+                                            ) : (
+                                                doctors.map(d => <option key={d.id} value={d.id}>{d.name}{d.department ? ` (${d.department})` : ""}</option>)
+                                            )}
                                         </select>
                                     </div>
                                     <div>
@@ -358,8 +412,9 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
             {/* Queue Tab */}
             {activeTab === "queue" && (
                 <Card>
-                    <CardContent className="p-0">
-                        <div className="grid grid-cols-[60px_1fr_1fr_100px_100px_100px_80px] gap-2 px-4 py-2.5 border-b border-[var(--border)] text-[9px] text-[var(--foreground-subtle)] uppercase tracking-wider font-semibold">
+                    <CardContent className="p-0 overflow-x-auto">
+                        <div className="min-w-[680px]">
+                        <div className="grid grid-cols-[60px_1fr_1fr_100px_115px_90px_80px] gap-2 px-4 py-3 border-b border-[var(--border)] bg-[var(--background-secondary)]/65 text-[10px] text-[var(--foreground-subtle)] uppercase tracking-wider font-semibold">
                             <span>#</span>
                             <span>Patient</span>
                             <span>Doctor</span>
@@ -377,7 +432,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                             queue.map((entry, i) => {
                                 const priorityCfg = PRIORITY_CONFIG[entry.priority as keyof typeof PRIORITY_CONFIG] ?? PRIORITY_CONFIG.normal;
                                 const statusCfg = STATUS_CONFIG[entry.status] ?? STATUS_CONFIG.waiting;
-                                const waitMinutes = Math.round((Date.now() - new Date(entry.check_in_time).getTime()) / 60000);
+                                const waitMinutes = Math.round((clock - new Date(entry.check_in_time).getTime()) / 60000);
                                 const hasVitals = Object.keys(entry.vitals_recorded ?? {}).length > 0;
 
                                 return (
@@ -386,7 +441,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                                         initial={{ opacity: 0 }}
                                         animate={{ opacity: 1 }}
                                         transition={{ delay: i * 0.03 }}
-                                        className="grid grid-cols-[60px_1fr_1fr_100px_100px_100px_80px] gap-2 px-4 py-3 border-b border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] transition-colors items-center"
+                                        className="grid grid-cols-[60px_1fr_1fr_100px_115px_90px_80px] gap-2 px-4 py-3 border-b border-[var(--border-subtle)] hover:bg-[var(--surface-elevated)] transition-colors items-center"
                                     >
                                         <span className="text-lg font-bold text-[var(--foreground)]">{entry.queue_number}</span>
                                         <div className="flex items-center gap-2 min-w-0">
@@ -427,6 +482,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                                 );
                             })
                         )}
+                        </div>
                     </CardContent>
                 </Card>
             )}
@@ -440,7 +496,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
-                        <div className="grid grid-cols-3 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                             <div>
                                 <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">Full Name *</label>
                                 <input value={regForm.name} onChange={(e) => setRegForm({ ...regForm, name: e.target.value })} placeholder="Patient's full name" className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50" />
@@ -472,7 +528,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                                 <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">ABHA ID</label>
                                 <input value={regForm.abha_id} onChange={(e) => setRegForm({ ...regForm, abha_id: e.target.value })} placeholder="14-digit ABHA" className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50" />
                             </div>
-                            <div className="col-span-3 grid grid-cols-3 gap-4">
+                            <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-1 sm:grid-cols-3 gap-4">
                                 <div>
                                     <label className="text-[10px] text-[var(--foreground-subtle)] uppercase">Allergies (comma-separated)</label>
                                     <input value={regForm.allergies} onChange={(e) => setRegForm({ ...regForm, allergies: e.target.value })} placeholder="Penicillin, Sulfa" className="w-full mt-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:border-blue-500/50" />
@@ -509,7 +565,7 @@ export function ReceptionistDashboardClient({ user }: ReceptionistDashboardClien
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
-                        <div className="grid grid-cols-4 gap-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                             {[
                                 { key: "bp_systolic", label: "BP Systolic", unit: "mmHg", icon: Activity, placeholder: "120" },
                                 { key: "bp_diastolic", label: "BP Diastolic", unit: "mmHg", icon: Activity, placeholder: "80" },

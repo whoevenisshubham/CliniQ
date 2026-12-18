@@ -35,40 +35,19 @@ const EVENT_CONFIG: Record<string, { icon: typeof Shield; color: string; label: 
     ALERT_OVERRIDDEN: { icon: AlertTriangle, color: "text-amber-400", label: "Alert Overridden" },
 };
 
-const MOCK_AUDIT_ENTRIES = Array.from({ length: 25 }, (_, i) => {
-    const events = Object.keys(EVENT_CONFIG);
-    const actors = [
-        { id: "d1", name: "Dr. Arjun Sharma", role: "doctor" },
-        { id: "d2", name: "Dr. Neha Patel", role: "doctor" },
-        { id: "sys", name: "System", role: "admin" },
-        { id: "n1", name: "Nurse Kavita", role: "nurse" },
-    ];
-    const patients = ["Priya Sharma", "Rajesh Kumar", "Anita Verma", "Mohan Das", "Sunita Rao"];
-    const eventType = events[i % events.length];
-    const actor = actors[i % actors.length];
-    const minutes = i * 7;
-    const hours = Math.floor(minutes / 60);
-
-    return {
-        id: `AUD-${String(i + 1).padStart(4, "0")}`,
-        event_type: eventType,
-        actor_id: actor.id,
-        actor_name: actor.name,
-        actor_role: actor.role,
-        consultation_id: `CON-${String((i % 10) + 1).padStart(3, "0")}`,
-        patient: patients[i % patients.length],
-        timestamp: hours > 0 ? `${hours}h ${minutes % 60}m ago` : `${minutes}m ago`,
-        hash: mockHash(i).substring(0, 16),
-        previous_hash: i === 0 ? "0000000000000000" : mockHash(i - 1).substring(0, 16),
-        payload: {
-            details: eventType === "SAFETY_ALERT_TRIGGERED" ? "Drug interaction: Metformin + Contrast Dye" :
-                eventType === "ICD_CODE_MAPPED" ? "E11.9 — Type 2 Diabetes Mellitus without complications" :
-                    eventType === "PRESCRIPTION_ADDED" ? "Metformin 500mg — Twice daily" :
-                        eventType === "CONSENT_RECORDED" ? "Voice consent recorded, OTP eSign completed" :
-                            `Event details for ${eventType.toLowerCase().replace(/_/g, " ")}`,
-        },
-    };
-});
+interface AdminAuditItem {
+    id: string;
+    event_type: string;
+    actor_id: string;
+    actor_name: string;
+    actor_role: string;
+    consultation_id: string;
+    patient: string;
+    timestamp: string;
+    hash: string;
+    previous_hash: string;
+    payload: Record<string, unknown>;
+}
 
 interface AdminAuditClientProps {
     user: { id: string; name: string; email: string; role: string };
@@ -78,7 +57,7 @@ export function AdminAuditClient({ user }: AdminAuditClientProps) {
     const [search, setSearch] = useState("");
     const [eventFilter, setEventFilter] = useState("all");
     const [expandedId, setExpandedId] = useState<string | null>(null);
-    const [auditEntries, setAuditEntries] = useState(MOCK_AUDIT_ENTRIES);
+    const [auditEntries, setAuditEntries] = useState<AdminAuditItem[]>([]);
 
     useEffect(() => {
         async function fetchData() {
@@ -125,7 +104,7 @@ export function AdminAuditClient({ user }: AdminAuditClientProps) {
                 <div>
                     <h1 className="text-xl font-bold text-[var(--foreground)]">Audit Trail</h1>
                     <p className="text-sm text-[var(--foreground-muted)] mt-0.5">
-                        Immutable, tamper-proof log of all system events
+                        Immutable, tamper-evident log of all system events
                     </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -224,7 +203,7 @@ export function AdminAuditClient({ user }: AdminAuditClientProps) {
                                     animate={{ opacity: 1, height: "auto" }}
                                     className="ml-12 mr-4 mb-2 bg-[var(--surface)] border border-[var(--border)] rounded-lg p-3 space-y-2"
                                 >
-                                    <div className="grid grid-cols-3 gap-3 text-xs">
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                                         <div>
                                             <p className="text-[9px] text-[var(--foreground-subtle)] uppercase">Event ID</p>
                                             <p className="font-mono text-[var(--foreground)]">{entry.id}</p>
@@ -240,7 +219,7 @@ export function AdminAuditClient({ user }: AdminAuditClientProps) {
                                     </div>
                                     <div>
                                         <p className="text-[9px] text-[var(--foreground-subtle)] uppercase">Payload</p>
-                                        <p className="text-xs text-[var(--foreground-muted)] mt-0.5">{entry.payload.details}</p>
+                                        <p className="text-xs text-[var(--foreground-muted)] mt-0.5">{String(entry.payload?.details ?? JSON.stringify(entry.payload ?? {}))}</p>
                                     </div>
                                     <div className="flex items-center gap-4 pt-1 border-t border-[var(--border-subtle)]">
                                         <div>

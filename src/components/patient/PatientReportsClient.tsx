@@ -5,12 +5,13 @@ import { motion } from "framer-motion";
 import {
     FileText, Search, Calendar, ChevronDown, ChevronRight,
     Activity, Pill, TrendingUp, Download, Filter, Heart,
-    Thermometer, Droplets, Scale, Loader2
+    Thermometer, Droplets, Scale, Loader2, Upload, CheckCircle2, Sparkles
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import Link from "next/link";
 import {
     LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
     ResponsiveContainer, Area, AreaChart
@@ -31,79 +32,64 @@ interface ConsultationReport {
     lab_tests: string[];
     summary: string;
     status: "completed" | "active" | "draft";
+    emr_version_id?: string | null;
+    verification_hash?: string | null;
 }
 
-// ─── Fallback mock data ─────────────────────────────────────────────────────
-const MOCK_CONSULTATIONS: ConsultationReport[] = [
-    {
-        id: "c1", date: "Feb 15, 2026", doctor: "Dr. Arjun Sharma",
-        department: "Internal Medicine", type: "followup",
-        diagnosis: ["Type 2 Diabetes - Follow-up"], icd_codes: ["E11.9"],
-        chief_complaint: "Uncontrolled blood sugar, fatigue",
-        vitals: { bp: "138/88", hr: 78, temp: 98.4, spo2: 97, weight: 68 },
-        medications: ["Metformin 500mg — Twice daily", "Amlodipine 5mg — Once daily"],
-        lab_tests: ["HbA1c — 7.2%", "Fasting glucose — 142 mg/dL", "Lipid panel — Normal"],
-        summary: "Patient's blood sugar levels remain above target. Metformin dosage maintained, lifestyle modifications emphasized.",
-        status: "completed",
-    },
-    {
-        id: "c2", date: "Jan 20, 2026", doctor: "Dr. Arjun Sharma",
-        department: "Internal Medicine", type: "followup",
-        diagnosis: ["Hypertension Management"], icd_codes: ["I10"],
-        chief_complaint: "BP monitoring, dizziness",
-        vitals: { bp: "144/92", hr: 82, temp: 98.2, spo2: 98, weight: 69 },
-        medications: ["Amlodipine 5mg — Once daily", "Atorvastatin 10mg — Once at night"],
-        lab_tests: ["Serum Creatinine — 0.9 mg/dL", "Electrolytes — Normal"],
-        summary: "Blood pressure elevated. Amlodipine dose maintained, added dietary sodium restriction counseling.",
-        status: "completed",
-    },
-    {
-        id: "c3", date: "Dec 10, 2025", doctor: "Dr. Neha Patel",
-        department: "General Medicine", type: "general",
-        diagnosis: ["Seasonal Flu", "Viral Upper Respiratory Infection"], icd_codes: ["J06.9", "J11.1"],
-        chief_complaint: "Fever, body ache, cough for 3 days",
-        vitals: { bp: "130/84", hr: 88, temp: 100.8, spo2: 96, weight: 68.5 },
-        medications: ["Paracetamol 500mg — As needed", "Cetirizine 10mg — Once daily"],
-        lab_tests: ["CBC — Mild lymphocytosis", "CRP — 12 mg/L (elevated)"],
-        summary: "Viral illness, symptomatic management prescribed. Advised rest and hydration.",
-        status: "completed",
-    },
-];
-
-const HEALTH_TRENDS = [
-    { month: "Aug", bp_systolic: 132, bp_diastolic: 84, blood_sugar: 168, weight: 71 },
-    { month: "Sep", bp_systolic: 134, bp_diastolic: 85, blood_sugar: 172, weight: 70.5 },
-    { month: "Oct", bp_systolic: 136, bp_diastolic: 86, blood_sugar: 186, weight: 70 },
-    { month: "Nov", bp_systolic: 140, bp_diastolic: 88, blood_sugar: 162, weight: 69.5 },
-    { month: "Dec", bp_systolic: 130, bp_diastolic: 84, blood_sugar: 155, weight: 68.5 },
-    { month: "Jan", bp_systolic: 144, bp_diastolic: 92, blood_sugar: 148, weight: 69 },
-    { month: "Feb", bp_systolic: 138, bp_diastolic: 88, blood_sugar: 142, weight: 68 },
-];
+interface HealthTrendPoint {
+    month: string;
+    bp_systolic: number;
+    bp_diastolic: number;
+    blood_sugar: number;
+    weight: number;
+}
 
 interface PatientReportsClientProps {
     user: { id: string; name: string; email: string; role: string };
 }
 
 export function PatientReportsClient({ user }: PatientReportsClientProps) {
-    const [consultations, setConsultations] = useState<ConsultationReport[]>(MOCK_CONSULTATIONS);
+    const [consultations, setConsultations] = useState<ConsultationReport[]>([]);
+    const [healthTrends, setHealthTrends] = useState<HealthTrendPoint[]>([]);
+    const [uploadedDocs, setUploadedDocs] = useState<Array<{ id: string; title: string; status: string; created_at: string }>>([]);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState("");
     const [expandedId, setExpandedId] = useState<string | null>(null);
     const [activeChart, setActiveChart] = useState<"bp" | "sugar" | "weight">("bp");
+    const [uploadTitle, setUploadTitle] = useState("");
+    const [uploadFile, setUploadFile] = useState<File | null>(null);
+    const [uploadStage, setUploadStage] = useState<"idle" | "uploading" | "parsing" | "indexed" | "error">("idle");
+    const [uploadMessage, setUploadMessage] = useState<string | null>(null);
 
-    // Fetch from real API, fall back to mock data
     useEffect(() => {
         async function fetchData() {
             try {
-                const res = await fetch(`/api/patients/${user.id}/consultations`);
+                const [res, docsRes] = await Promise.all([
+                    fetch(`/api/patients/${user.id}/consultations`, { cache: "no-store" }),
+                    fetch("/api/documents", { cache: "no-store" }).catch(() => null),
+                ]);
+                if (docsRes && docsRes.ok) {
+                    const docsJson = (await docsRes.json()) as {
+                        data?: { documents?: Array<{ id: string; title: string; status: string; created_at: string }> };
+                        documents?: Array<{ id: string; title: string; status: string; created_at: string }>;
+                    };
+                    setUploadedDocs(docsJson.data?.documents ?? docsJson.documents ?? []);
+                }
                 const data = await res.json();
                 if (data.consultations?.length > 0) {
-                    // Transform DB format to component format
                     const mapped: ConsultationReport[] = data.consultations.map((c: Record<string, unknown>) => {
-                        const emr = Array.isArray(c.emr_entries) && c.emr_entries.length > 0 ? c.emr_entries[0] : null;
+                        const latestVer = Array.isArray(c.emr_versions) && c.emr_versions.length > 0
+                            ? (c.emr_versions[0] as { id?: string; verification_hash?: string | null; snapshot?: Record<string, unknown> })
+                            : null;
+                        const emr = Array.isArray(c.emr_entries) && c.emr_entries.length > 0
+                            ? c.emr_entries[0]
+                            : (latestVer?.snapshot ?? null);
                         const doctor = c.doctor as { name?: string; department?: string } | null;
-                        const vitals = (emr?.vitals ?? {}) as Record<string, number>;
-                        const meds = (emr?.medications ?? []) as Array<{ name: string; dosage: string; frequency: string }>;
+                        const vitalsArr = Array.isArray(emr?.vitals) ? emr.vitals as Array<{ name: string; value: number }> : [];
+                        const vitalsMap: Record<string, number> = !Array.isArray(emr?.vitals) && emr?.vitals
+                            ? (emr.vitals as Record<string, number>)
+                            : Object.fromEntries(vitalsArr.map((v) => [v.name, v.value]));
+                        const meds = (emr?.medications ?? []) as Array<{ name: string; dose?: string; dosage?: string; frequency?: string }>;
                         return {
                             id: c.id as string,
                             date: new Date(c.started_at as string).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
@@ -114,22 +100,41 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                             icd_codes: ((emr?.icd_codes ?? []) as Array<{ code: string }>).map((ic) => ic.code),
                             chief_complaint: (emr?.chief_complaint ?? c.chief_complaint ?? "") as string,
                             vitals: {
-                                bp: `${vitals.bp_systolic ?? "-"}/${vitals.bp_diastolic ?? "-"}`,
-                                hr: vitals.heart_rate ?? 0,
-                                temp: vitals.temperature ?? 0,
-                                spo2: vitals.spo2 ?? 0,
-                                weight: vitals.weight ?? 0,
+                                bp: `${vitalsMap.bp_systolic ?? "-"}/${vitalsMap.bp_diastolic ?? "-"}`,
+                                hr: vitalsMap.heart_rate ?? 0,
+                                temp: vitalsMap.temperature ?? 0,
+                                spo2: vitalsMap.spo2 ?? 0,
+                                weight: vitalsMap.weight ?? 0,
                             },
-                            medications: meds.map((m) => `${m.name} ${m.dosage} — ${m.frequency}`),
+                            medications: meds.map((m) => `${m.name} ${m.dose ?? m.dosage ?? ""} — ${m.frequency ?? ""}`),
                             lab_tests: (emr?.lab_tests_ordered ?? []) as string[],
-                            summary: (emr?.physical_examination ?? "") as string,
+                            summary: (emr?.clinical_summary ?? emr?.physical_examination ?? "") as string,
                             status: (c.status ?? "completed") as "completed" | "active" | "draft",
+                            emr_version_id: latestVer?.id ?? null,
+                            verification_hash: latestVer?.verification_hash ?? null,
                         };
                     });
                     setConsultations(mapped);
+                    const trends: HealthTrendPoint[] = mapped
+                        .map((m) => {
+                            const [sys, dia] = m.vitals.bp.split("/").map((n) => Number(n) || 0);
+                            return {
+                                month: m.date,
+                                bp_systolic: sys,
+                                bp_diastolic: dia,
+                                blood_sugar: 0,
+                                weight: m.vitals.weight || 0,
+                            };
+                        })
+                        .filter((t) => t.bp_systolic > 0 || t.weight > 0)
+                        .reverse();
+                    setHealthTrends(trends);
+                } else {
+                    setConsultations([]);
+                    setHealthTrends([]);
                 }
             } catch {
-                // Keep mock data on error
+                setConsultations([]);
             } finally {
                 setLoading(false);
             }
@@ -186,7 +191,7 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                     <div className="h-48">
                         <ResponsiveContainer width="100%" height="100%">
                             {activeChart === "bp" ? (
-                                <AreaChart data={HEALTH_TRENDS}>
+                                <AreaChart data={healthTrends}>
                                     <defs>
                                         <linearGradient id="bpGrad" x1="0" y1="0" x2="0" y2="1">
                                             <stop offset="5%" stopColor="#ef4444" stopOpacity={0.15} />
@@ -201,7 +206,7 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                                     <Line type="monotone" dataKey="bp_diastolic" stroke="#f97316" strokeWidth={2} dot={{ r: 3 }} name="Diastolic" />
                                 </AreaChart>
                             ) : activeChart === "sugar" ? (
-                                <AreaChart data={HEALTH_TRENDS}>
+                                <AreaChart data={healthTrends}>
                                     <defs>
                                         <linearGradient id="sugarGrad" x1="0" y1="0" x2="0" y2="1">
                                             <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.15} />
@@ -215,7 +220,7 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                                     <Area type="monotone" dataKey="blood_sugar" stroke="#3b82f6" fill="url(#sugarGrad)" strokeWidth={2} name="Fasting Glucose (mg/dL)" />
                                 </AreaChart>
                             ) : (
-                                <LineChart data={HEALTH_TRENDS}>
+                                <LineChart data={healthTrends}>
                                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                                     <XAxis dataKey="month" tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} />
                                     <YAxis tick={{ fill: "var(--foreground-subtle)", fontSize: 10 }} domain={[65, 75]} />
@@ -356,9 +361,28 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                                                 <p className="text-xs text-[var(--foreground-muted)] leading-relaxed">{c.summary}</p>
                                             </div>
 
-                                            <Button variant="outline" size="sm" className="gap-1.5 text-xs">
-                                                <Download className="w-3 h-3" /> Download Report
-                                            </Button>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                {c.emr_version_id && (
+                                                    <a
+                                                        href={`/api/clinical/approved/${c.emr_version_id}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] text-xs font-medium text-[var(--foreground)] transition-colors"
+                                                    >
+                                                        <Download className="w-3 h-3" /> Download Report / QR PDF
+                                                    </a>
+                                                )}
+                                                {c.verification_hash && (
+                                                    <a
+                                                        href={`/verify/${c.verification_hash}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-medium text-emerald-700 dark:text-emerald-300 transition-colors"
+                                                    >
+                                                        Verify QR Seal
+                                                    </a>
+                                                )}
+                                            </div>
                                         </CardContent>
                                     </motion.div>
                                 )}
@@ -367,6 +391,151 @@ export function PatientReportsClient({ user }: PatientReportsClientProps) {
                     );
                 })}
             </div>
+
+            {/* V2 Private Uploaded Documents & Live RAG Indexing */}
+            <Card className="border-[var(--border)]">
+                <CardHeader className="pb-2">
+                    <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                        <span className="flex items-center gap-2">
+                            <FileText className="w-4 h-4 text-blue-400" />
+                            Uploaded Reports &amp; AI RAG Indexing ({uploadedDocs.length})
+                        </span>
+                        <div className="flex items-center gap-2">
+                            <Link
+                                href="/patient/chat"
+                                className="inline-flex items-center gap-1 rounded-lg px-2.5 h-7 text-xs font-medium text-blue-600 dark:text-blue-300 hover:bg-blue-500/10 transition-colors"
+                            >
+                                <Sparkles className="w-3 h-3" /> Ask AI Assistant
+                            </Link>
+                            <Link
+                                href="/records"
+                                className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-elevated)] px-2.5 h-7 text-xs font-medium text-[var(--foreground)] transition-colors"
+                            >
+                                Manage Access Grants
+                            </Link>
+                        </div>
+                    </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                    {/* Self-service upload form */}
+                    <form
+                        onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!uploadFile || !uploadTitle.trim()) return;
+                            setUploadStage("uploading");
+                            setUploadMessage(null);
+                            try {
+                                const fd = new FormData();
+                                fd.set("title", uploadTitle.trim());
+                                fd.set("file", uploadFile);
+                                setUploadStage("parsing");
+                                const res = await fetch("/api/documents", {
+                                    method: "POST",
+                                    headers: { "idempotency-key": crypto.randomUUID() },
+                                    body: fd,
+                                });
+                                const json = (await res.json()) as { document_id?: string; error?: { message?: string } };
+                                if (!res.ok) throw new Error(json.error?.message || `Upload failed (${res.status})`);
+                                setUploadStage("indexed");
+                                setUploadMessage("Report uploaded & indexed for AI Health Chat.");
+                                setUploadTitle("");
+                                setUploadFile(null);
+                                const docsRes = await fetch("/api/documents", { cache: "no-store" });
+                                if (docsRes.ok) {
+                                    const docsJson = (await docsRes.json()) as {
+                                        data?: { documents?: Array<{ id: string; title: string; status: string; created_at: string }> };
+                                        documents?: Array<{ id: string; title: string; status: string; created_at: string }>;
+                                    };
+                                    setUploadedDocs(docsJson.data?.documents ?? docsJson.documents ?? []);
+                                }
+                            } catch (err) {
+                                setUploadStage("error");
+                                setUploadMessage(err instanceof Error ? err.message : "Could not upload document.");
+                            }
+                        }}
+                        className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--background-secondary)]/50 p-3.5 space-y-2.5"
+                    >
+                        <div className="flex flex-wrap items-center gap-2">
+                            <input
+                                type="text"
+                                value={uploadTitle}
+                                onChange={(e) => setUploadTitle(e.target.value)}
+                                placeholder="Report title (e.g., Thyroid Panel Dec 2026)"
+                                maxLength={160}
+                                required
+                                className="flex-1 min-w-[180px] rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--foreground)] placeholder:text-[var(--foreground-subtle)] focus:outline-none focus:border-blue-500"
+                            />
+                            <input
+                                type="file"
+                                accept=".pdf,.txt,.png,.jpg,.jpeg,application/pdf,text/plain,image/png,image/jpeg"
+                                onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+                                required
+                                className="text-[11px] text-[var(--foreground-muted)] file:mr-2 file:rounded-md file:border-0 file:bg-blue-500/15 file:px-2.5 file:py-1 file:text-[11px] file:font-medium file:text-blue-600 dark:file:text-blue-300"
+                            />
+                            <Button
+                                type="submit"
+                                size="sm"
+                                disabled={!uploadFile || !uploadTitle.trim() || uploadStage === "uploading" || uploadStage === "parsing"}
+                                className="gap-1.5 text-xs h-8"
+                            >
+                                {uploadStage === "uploading" || uploadStage === "parsing" ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                    <Upload className="w-3.5 h-3.5" />
+                                )}
+                                Upload &amp; Index
+                            </Button>
+                        </div>
+
+                        {uploadStage !== "idle" && (
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] pt-1">
+                                <Badge variant={uploadStage === "error" ? "destructive" : uploadStage === "indexed" ? "success" : "secondary"} className="text-[10px]">
+                                    {uploadStage === "uploading"
+                                        ? "1/3 Uploading encrypted bytes…"
+                                        : uploadStage === "parsing"
+                                        ? "2/3 Parsing & indexing chunks…"
+                                        : uploadStage === "indexed"
+                                        ? "3/3 Indexed for RAG Citations"
+                                        : "Upload Issue"}
+                                </Badge>
+                                {uploadMessage && (
+                                    <span className={uploadStage === "error" ? "text-red-400" : "text-emerald-600 dark:text-emerald-300"}>
+                                        {uploadMessage}
+                                    </span>
+                                )}
+                                {uploadStage === "indexed" && (
+                                    <Link href="/patient/chat" className="text-blue-500 dark:text-blue-300 underline font-medium inline-flex items-center gap-1">
+                                        <CheckCircle2 className="w-3 h-3" /> Query in AI Chat
+                                    </Link>
+                                )}
+                            </div>
+                        )}
+                    </form>
+
+                    {uploadedDocs.length === 0 ? (
+                        <p className="text-xs text-[var(--foreground-subtle)] py-2">
+                            No external PDFs or lab reports uploaded yet.
+                        </p>
+                    ) : (
+                        uploadedDocs.slice(0, 8).map((doc) => (
+                            <div
+                                key={doc.id}
+                                className="flex items-center justify-between px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] text-xs"
+                            >
+                                <span className="font-medium text-[var(--foreground)] truncate">{doc.title}</span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <Badge variant="outline" className="text-[10px] capitalize">
+                                        {doc.status}
+                                    </Badge>
+                                    <span className="text-[10px] text-[var(--foreground-subtle)]">
+                                        {new Date(doc.created_at).toLocaleDateString("en-IN")}
+                                    </span>
+                                </div>
+                            </div>
+                        ))
+                    )}
+                </CardContent>
+            </Card>
         </div>
     );
 }

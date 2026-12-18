@@ -205,7 +205,7 @@ export function ConsentRecorder({
           </p>
           <p className="text-[10px] text-[var(--foreground-subtle)]">
             {state === "idle" ? "5-second clip will be encrypted and linked to EMR" :
-             state === "done" ? "Tamper-evident record stored in ABDM-compliant storage" :
+             state === "done" ? "Tamper-evident consent metadata recorded" :
              ""}
           </p>
         </div>
@@ -221,10 +221,8 @@ export function ConsentRecorder({
             className="flex items-end justify-center gap-0.5 h-10 px-4"
           >
             {Array.from({ length: 20 }).map((_, i) => {
-              const barHeight = Math.max(
-                4,
-                (audioLevel + Math.sin(Date.now() / 100 + i) * 10) * (0.5 + Math.random() * 0.7)
-              );
+              const factor = 0.55 + 0.45 * Math.abs(Math.sin(i * 1.7 + audioLevel * 0.12));
+              const barHeight = Math.max(4, (audioLevel + 12) * factor);
               return (
                 <motion.div
                   key={i}

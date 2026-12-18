@@ -1,75 +1,140 @@
-import { NextResponse } from "next/server";
-import { getSupabaseAdminClient } from "@/lib/supabase-server";
+import { z } from "zod";
+import { errorResponse, HttpError, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
+import { parseZod, requireAuthContext, resolveAuthorizedConsultation, UUID_REGEX } from "@/lib/server/scope";
 
-/**
- * POST /api/consent
- * Receives base64-encoded audio blob and stores it in Supabase Storage.
- * Returns the public URL linked to the consultation.
- */
+const ConsentJsonSchema = z.object({
+  consultationId: z.string().regex(UUID_REGEX),
+  consentType: z.enum(["voice", "otp_esign", "written"]).default("written"),
+  otpVerified: z.boolean().default(false),
+});
+
+export async function GET(request: Request) {
+  try {
+    const { admin, principal } = await requireAuthContext();
+    const { searchParams } = new URL(request.url);
+    const consultationId = searchParams.get("consultationId");
+    if (!consultationId || !UUID_REGEX.test(consultationId)) {
+      throw new HttpError(400, "INVALID_ID", "Valid consultationId query param is required.");
+    }
+
+    await resolveAuthorizedConsultation(admin, principal, consultationId, "read");
+    const { data, error } = await admin
+      .from("consent_records")
+      .select("*")
+      .eq("consultation_id", consultationId)
+      .order("recorded_at", { ascending: false });
+    if (error) throw error;
+
+    return privateJson({ records: data ?? [] });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
 export async function POST(request: Request) {
   try {
-    const formData = await request.formData();
-    const audioBlob = formData.get("audio") as Blob | null;
-    const consultationId = formData.get("consultationId") as string;
-    const actorId = formData.get("actorId") as string | null;
+    requireSameOrigin(request);
+    const { admin, principal } = await requireAuthContext();
+    const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
 
-    if (!audioBlob || !consultationId) {
-      return NextResponse.json({ error: "audio and consultationId are required" }, { status: 400 });
-    }
+    let consultationId = "";
+    let consentType: "voice" | "otp_esign" | "written" = "voice";
+    let otpVerified = false;
+    let audioUrl: string | null = null;
+    let filename: string | null = null;
+    let storagePersisted = false;
 
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const filename = `consent_${consultationId}_${timestamp}.webm`;
-
-    try {
-      const supabase = getSupabaseAdminClient();
-      const arrayBuffer = await audioBlob.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-
-      const { data, error } = await supabase.storage
-        .from("consent-recordings")
-        .upload(filename, buffer, {
-          contentType: "audio/webm",
-          upsert: false,
-        });
-
-      if (error) {
-        // Storage bucket may not exist in demo — return simulated URL
-        console.warn("[Consent] Storage upload failed:", error.message);
-        const simulatedUrl = `consent://${consultationId}/${filename}`;
-        return NextResponse.json({
-          ok: true,
-          persisted: false,
-          consent_url: simulatedUrl,
-          filename,
-          warning: "Storage bucket not available in demo mode",
-        });
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await request.formData();
+      const cid = formData.get("consultationId");
+      const audioBlob = formData.get("audio");
+      const rawType = formData.get("consentType");
+      if (typeof cid !== "string" || !UUID_REGEX.test(cid)) {
+        throw new HttpError(400, "INVALID_ID", "Valid consultationId is required.");
+      }
+      consultationId = cid;
+      if (rawType === "otp_esign" || rawType === "written" || rawType === "voice") {
+        consentType = rawType;
       }
 
-      const { data: publicData } = supabase.storage
-        .from("consent-recordings")
-        .getPublicUrl(data.path);
+      const consultation = await resolveAuthorizedConsultation(admin, principal, consultationId, "read");
 
-      return NextResponse.json({
+      if (audioBlob instanceof Blob && audioBlob.size > 0) {
+        if (audioBlob.size > 5 * 1024 * 1024) {
+          throw new HttpError(413, "FILE_TOO_LARGE", "Consent audio exceeds 5 MiB limit.");
+        }
+        const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+        filename = `consent_${consultation.id}_${timestamp}.webm`;
+        const buffer = Buffer.from(await audioBlob.arrayBuffer());
+        const upload = await admin.storage.from("consent-recordings").upload(filename, buffer, {
+          contentType: audioBlob.type || "audio/webm",
+          upsert: false,
+        });
+        if (!upload.error) {
+          storagePersisted = true;
+          audioUrl = `storage://consent-recordings/${upload.data.path}`;
+        } else {
+          audioUrl = `consent://${consultation.id}/${filename}`;
+        }
+      }
+
+      const now = new Date().toISOString();
+      const { data: record, error: insErr } = await admin
+        .from("consent_records")
+        .insert({
+          consultation_id: consultation.id,
+          patient_id: consultation.patient_id,
+          consent_type: consentType,
+          audio_url: audioUrl,
+          otp_verified: otpVerified,
+          recorded_at: now,
+        })
+        .select("*")
+        .single();
+      if (insErr) throw insErr;
+
+      await admin
+        .from("consultations")
+        .update({ consent_recorded: true, consent_timestamp: now })
+        .eq("id", consultation.id);
+
+      return privateJson({
         ok: true,
         persisted: true,
-        consent_url: publicData.publicUrl,
+        storage_persisted: storagePersisted,
+        consent_url: audioUrl,
         filename,
-      });
-    } catch (storageErr) {
-      console.warn("[Consent] Storage skipped:", storageErr);
-      const simulatedUrl = `consent://${consultationId}/${filename}`;
-      return NextResponse.json({
-        ok: true,
-        persisted: false,
-        consent_url: simulatedUrl,
-        filename,
+        record,
       });
     }
+
+    const input = parseZod(ConsentJsonSchema, await readJson(request));
+    consultationId = input.consultationId;
+    consentType = input.consentType;
+    otpVerified = input.otpVerified;
+
+    const consultation = await resolveAuthorizedConsultation(admin, principal, consultationId, "read");
+    const now = new Date().toISOString();
+    const { data: record, error } = await admin
+      .from("consent_records")
+      .insert({
+        consultation_id: consultation.id,
+        patient_id: consultation.patient_id,
+        consent_type: consentType,
+        otp_verified: otpVerified,
+        recorded_at: now,
+      })
+      .select("*")
+      .single();
+    if (error) throw error;
+
+    await admin
+      .from("consultations")
+      .update({ consent_recorded: true, consent_timestamp: now })
+      .eq("id", consultation.id);
+
+    return privateJson({ ok: true, persisted: true, record }, 201);
   } catch (error) {
-    console.error("[Consent API] Error:", error);
-    return NextResponse.json(
-      { error: "Consent upload failed", details: error instanceof Error ? error.message : "Unknown" },
-      { status: 500 }
-    );
+    return errorResponse(error);
   }
 }

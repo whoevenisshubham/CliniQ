@@ -1,12 +1,22 @@
 import { redirect } from "next/navigation";
-import { getServerUser } from "@/lib/auth";
+import { requirePrincipal } from "@/lib/server/auth/context";
 import { DoctorDashboardClient } from "@/components/doctor/DoctorDashboardClient";
 
+export const dynamic = "force-dynamic";
+
 export default async function DoctorDashboardPage() {
-  const user = await getServerUser();
+  const principal = await requirePrincipal().catch(() => null);
+  if (!principal || principal.role !== "doctor") redirect("/login");
 
-  if (!user) redirect("/login");
-  if (!["doctor", "nurse"].includes(user.role)) redirect("/login");
-
-  return <DoctorDashboardClient user={user} />;
+  return (
+    <DoctorDashboardClient
+      user={{
+        id: principal.id,
+        name: principal.name,
+        email: principal.email,
+        role: principal.role,
+        workspaceId: principal.memberships?.[0]?.workspace_id ?? null,
+      }}
+    />
+  );
 }

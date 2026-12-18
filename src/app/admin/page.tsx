@@ -1,12 +1,11 @@
 import { redirect } from "next/navigation";
-import { getServerUser } from "@/lib/auth";
+import { requirePrincipal } from "@/lib/server/auth/context";
 import { AdminDashboardClient } from "@/components/admin/AdminDashboardClient";
 
-export default async function AdminDashboardPage() {
-  const user = await getServerUser();
+export const dynamic = "force-dynamic";
 
-  if (!user) redirect("/login");
-  if (user.role !== "admin") redirect("/login");
-
-  return <AdminDashboardClient user={user} />;
+export default async function AdminOverviewPage() {
+  const p = await requirePrincipal().catch(() => null);
+  if (!p || p.role !== "admin") redirect("/login");
+  return <AdminDashboardClient user={{ id: p.id, name: p.name, email: p.email, role: p.role }} />;
 }

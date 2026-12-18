@@ -9,46 +9,28 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useClinicRealtime } from "@/hooks/useClinicRealtime";
 
-// ─── Mock data ─────────────────────────────────────────────────────────────────
+interface AppointmentItem {
+    id: string;
+    doctor: string;
+    department: string;
+    date: string;
+    time: string;
+    type: "general" | "followup" | "emergency" | "teleconsult";
+    mode: "in-person" | "teleconsult";
+    status: "confirmed" | "completed" | "cancelled";
+    reason: string;
+}
 
-const MOCK_UPCOMING = [
-    {
-        id: "a1",
-        doctor: "Dr. Arjun Sharma",
-        department: "Internal Medicine",
-        date: "Mar 5, 2026",
-        time: "10:00 AM",
-        type: "followup" as const,
-        mode: "in-person" as const,
-        status: "confirmed" as const,
-        reason: "Diabetes follow-up — HbA1c recheck",
-    },
-    {
-        id: "a2",
-        doctor: "Dr. Neha Patel",
-        department: "General Medicine",
-        date: "Mar 18, 2026",
-        time: "2:30 PM",
-        type: "general" as const,
-        mode: "teleconsult" as const,
-        status: "confirmed" as const,
-        reason: "Annual health checkup",
-    },
-];
+interface DoctorOption {
+    id: string;
+    name: string;
+    department: string;
+    available_slots: string[];
+}
 
-const MOCK_PAST_APPOINTMENTS = [
-    { id: "a3", doctor: "Dr. Arjun Sharma", date: "Feb 15, 2026", time: "10:00 AM", type: "followup" as const, mode: "in-person" as const, status: "completed" as const, reason: "Diabetes follow-up" },
-    { id: "a4", doctor: "Dr. Arjun Sharma", date: "Jan 20, 2026", time: "11:00 AM", type: "followup" as const, mode: "in-person" as const, status: "completed" as const, reason: "Hypertension management" },
-    { id: "a5", doctor: "Dr. Neha Patel", date: "Dec 10, 2025", time: "3:00 PM", type: "general" as const, mode: "in-person" as const, status: "completed" as const, reason: "Seasonal flu" },
-];
-
-const AVAILABLE_DOCTORS = [
-    { id: "d1", name: "Dr. Arjun Sharma", department: "Internal Medicine", available_slots: ["10:00 AM", "11:00 AM", "2:00 PM", "4:00 PM"] },
-    { id: "d2", name: "Dr. Neha Patel", department: "General Medicine", available_slots: ["9:00 AM", "11:30 AM", "2:30 PM", "5:00 PM"] },
-    { id: "d3", name: "Dr. Rajesh Gupta", department: "Cardiology", available_slots: ["10:30 AM", "1:00 PM", "3:30 PM"] },
-    { id: "d4", name: "Dr. Priya Desai", department: "Endocrinology", available_slots: ["9:30 AM", "12:00 PM", "3:00 PM"] },
-];
+const DEFAULT_SLOTS = ["10:00 AM", "11:00 AM", "2:00 PM", "4:00 PM"];
 
 const CONSULTATION_TYPES = [
     { value: "general", label: "General Consultation" },
@@ -61,47 +43,104 @@ interface PatientAppointmentsClientProps {
     user: { id: string; name: string; email: string; role: string };
 }
 
+interface QueuePositionInfo {
+    id: string;
+    queue_number: number;
+    status: string;
+    priority: string;
+    doctor_name: string;
+    workspace_id: string;
+}
+
+async function loadAppointments(userId: string, signal?: AbortSignal) {
+    try {
+        const res = await fetch(`/api/patients/${userId}/appointments`, { cache: "no-store", signal });
+        if (!res.ok) return { ok: false as const, status: res.status, data: null };
+        const data = await res.json();
+        const mapAppt = (a: Record<string, unknown>): AppointmentItem => ({
+            id: a.id as string,
+            doctor: ((a.doctor as { name?: string })?.name ?? "Doctor") as string,
+            department: ((a.doctor as { department?: string })?.department ?? "") as string,
+            date: new Date(a.date as string).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
+            time: (a.time_slot ?? "") as string,
+            type: (a.type ?? "general") as AppointmentItem["type"],
+            mode: (a.mode ?? "in-person") as AppointmentItem["mode"],
+            status: (a.status ?? "confirmed") as AppointmentItem["status"],
+            reason: (a.reason ?? "") as string,
+        });
+        const doctors: DoctorOption[] = Array.isArray(data.doctors)
+            ? data.doctors.map((doc: { id: string; name: string; department?: string | null }) => ({
+                  id: doc.id,
+                  name: doc.name,
+                  department: doc.department || "General Medicine",
+                  available_slots: DEFAULT_SLOTS,
+              }))
+            : [];
+        return {
+            ok: true as const,
+            status: res.status,
+            data: {
+                upcoming: (data.upcoming ?? []).map(mapAppt),
+                past: (data.past ?? []).map(mapAppt),
+                queue_position: (data.queue_position ?? null) as QueuePositionInfo | null,
+                doctors,
+            },
+        };
+    } catch {
+        return { ok: false as const, status: undefined, data: null };
+    }
+}
+
 export function PatientAppointmentsClient({ user }: PatientAppointmentsClientProps) {
     const [showBooking, setShowBooking] = useState(false);
+    const [doctors, setDoctors] = useState<DoctorOption[]>([]);
+    const [queuePosition, setQueuePosition] = useState<QueuePositionInfo | null>(null);
+    const [bookingError, setBookingError] = useState<string | null>(null);
     const [selectedDoctor, setSelectedDoctor] = useState("");
     const [selectedDate, setSelectedDate] = useState("");
     const [selectedSlot, setSelectedSlot] = useState("");
     const [selectedType, setSelectedType] = useState("general");
     const [reason, setReason] = useState("");
     const [bookingSuccess, setBookingSuccess] = useState(false);
-    const [upcoming, setUpcoming] = useState(MOCK_UPCOMING);
-    const [past, setPast] = useState(MOCK_PAST_APPOINTMENTS);
+    const [upcoming, setUpcoming] = useState<AppointmentItem[]>([]);
+    const [past, setPast] = useState<AppointmentItem[]>([]);
 
-    const fetchAppointments = useCallback(async () => {
-        try {
-            const res = await fetch(`/api/patients/${user.id}/appointments`);
-            const data = await res.json();
-            if (data.upcoming?.length > 0 || data.past?.length > 0) {
-                const mapAppt = (a: Record<string, unknown>) => ({
-                    id: a.id as string,
-                    doctor: ((a.doctor as { name?: string })?.name ?? 'Doctor') as string,
-                    department: ((a.doctor as { department?: string })?.department ?? '') as string,
-                    date: new Date(a.date as string).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' }),
-                    time: (a.time_slot ?? '') as string,
-                    type: (a.type ?? 'general') as 'general' | 'followup' | 'emergency' | 'teleconsult',
-                    mode: (a.mode ?? 'in-person') as 'in-person' | 'teleconsult',
-                    status: (a.status ?? 'confirmed') as 'confirmed' | 'completed' | 'cancelled',
-                    reason: (a.reason ?? '') as string,
-                });
-                if (data.upcoming?.length > 0) setUpcoming(data.upcoming.map(mapAppt));
-                if (data.past?.length > 0) setPast(data.past.map(mapAppt));
-            }
-        } catch { /* keep mock data */ }
+    const fetchAppointments = useCallback(async (ctx?: { signal?: AbortSignal }) => {
+        const result = await loadAppointments(user.id, ctx?.signal);
+        if (result.data) {
+            setUpcoming(result.data.upcoming);
+            setPast(result.data.past);
+            setQueuePosition(result.data.queue_position);
+            if (result.data.doctors.length > 0) setDoctors(result.data.doctors);
+        }
+        return { ok: result.ok, status: result.status };
     }, [user.id]);
 
-    useEffect(() => { fetchAppointments(); }, [fetchAppointments]);
+    const { mode: realtimeMode } = useClinicRealtime({
+        workspaceId: queuePosition?.workspace_id ?? undefined,
+        onRefresh: fetchAppointments,
+    });
 
-    const selectedDoctorData = AVAILABLE_DOCTORS.find((d) => d.id === selectedDoctor);
+    useEffect(() => {
+        let active = true;
+        loadAppointments(user.id).then(result => {
+            if (active && result.data) {
+                setUpcoming(result.data.upcoming);
+                setPast(result.data.past);
+                setQueuePosition(result.data.queue_position);
+                if (result.data.doctors.length > 0) setDoctors(result.data.doctors);
+            }
+        });
+        return () => { active = false; };
+    }, [user.id]);
+
+    const selectedDoctorData = doctors.find((d) => d.id === selectedDoctor);
 
     const handleBook = async () => {
+        setBookingError(null);
         try {
-            const doc = AVAILABLE_DOCTORS.find((d) => d.id === selectedDoctor);
-            await fetch(`/api/patients/${user.id}/appointments`, {
+            const doc = doctors.find((d) => d.id === selectedDoctor);
+            const res = await fetch(`/api/patients/${user.id}/appointments`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -113,7 +152,15 @@ export function PatientAppointmentsClient({ user }: PatientAppointmentsClientPro
                     reason,
                 }),
             });
-        } catch { /* fallback to local success */ }
+            if (!res.ok) {
+                const errJson = await res.json().catch(() => ({}));
+                setBookingError(errJson?.error?.message || `Booking failed (HTTP ${res.status})`);
+                return;
+            }
+        } catch {
+            setBookingError("Unable to reach booking endpoint. Please try again.");
+            return;
+        }
 
         setBookingSuccess(true);
         setTimeout(() => {
@@ -151,6 +198,46 @@ export function PatientAppointmentsClient({ user }: PatientAppointmentsClientPro
                     <Plus className="w-3.5 h-3.5" /> Book Appointment
                 </Button>
             </div>
+
+            {/* Live Waiting Room Tracker */}
+            {queuePosition && (
+                <Card className="border-emerald-500/30 bg-emerald-500/5">
+                    <CardContent className="p-4 flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center font-bold text-emerald-300">
+                                #{queuePosition.queue_number}
+                            </div>
+                            <div>
+                                <p className="text-xs font-semibold text-emerald-300 uppercase tracking-wider">
+                                    Live Waiting Room
+                                </p>
+                                <p className="text-sm font-medium text-[var(--foreground)]">
+                                    {queuePosition.doctor_name} · <span className="capitalize">{queuePosition.status}</span>
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-300 capitalize">
+                                {queuePosition.priority}
+                            </Badge>
+                            {realtimeMode === "broadcast" ? (
+                                <Badge variant="success" className="text-[10px]">Live</Badge>
+                            ) : realtimeMode === "polling" ? (
+                                <Badge variant="secondary" className="text-[10px]">Polling</Badge>
+                            ) : realtimeMode === "auth_required" ? (
+                                <Badge variant="destructive" className="text-[10px]">Sign in required</Badge>
+                            ) : null}
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
+
+            {bookingError && (
+                <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-xs text-red-300 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{bookingError}</span>
+                </div>
+            )}
 
             {/* Booking Form (Modal-like overlay) */}
             <AnimatePresence>
@@ -191,7 +278,7 @@ export function PatientAppointmentsClient({ user }: PatientAppointmentsClientPro
                                         <div>
                                             <label className="text-[10px] text-[var(--foreground-subtle)] uppercase tracking-wider">Select Doctor</label>
                                             <div className="grid grid-cols-2 gap-2 mt-1.5">
-                                                {AVAILABLE_DOCTORS.map((doc) => (
+                                                {doctors.map((doc) => (
                                                     <button
                                                         key={doc.id}
                                                         onClick={() => { setSelectedDoctor(doc.id); setSelectedSlot(""); }}

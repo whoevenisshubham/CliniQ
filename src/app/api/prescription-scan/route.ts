@@ -1,141 +1,129 @@
-import { NextResponse } from "next/server";
 import Groq from "groq-sdk";
+import { z } from "zod";
+import { errorResponse, HttpError, privateJson, readJson, requireSameOrigin } from "@/lib/server/http";
+import { parseZod, requireAuthContext, requireRole } from "@/lib/server/scope";
 
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+const ScanRequestSchema = z
+  .object({
+    image_base64: z.string().min(10).max(5_000_000).optional(),
+    image_url: z
+      .string()
+      .url()
+      .refine((u) => u.startsWith("https://"), "Only HTTPS image URLs are allowed.")
+      .optional(),
+  })
+  .refine((v) => Boolean(v.image_base64 || v.image_url), "Either image_base64 or image_url is required.");
+
+const ScanResultSchema = z.object({
+  doctor_name: z.string().nullable().default(null),
+  clinic_name: z.string().nullable().default(null),
+  date: z.string().nullable().default(null),
+  patient_name: z.string().nullable().default(null),
+  medications: z
+    .array(
+      z.object({
+        name: z.string(),
+        dose: z.string().nullable().default(null),
+        frequency: z.string().nullable().default(null),
+        duration: z.string().nullable().default(null),
+        route: z.string().nullable().default(null),
+        notes: z.string().nullable().default(null),
+      })
+    )
+    .default([]),
+  diagnosis: z.array(z.string()).default([]),
+  notes: z.string().nullable().default(null),
+  confidence: z.enum(["high", "medium", "low"]).default("low"),
+});
 
 const PRESCRIPTION_EXTRACTION_PROMPT = `You are a medical prescription OCR and extraction engine for an Indian healthcare platform.
-
-You will receive an image of a medical prescription. Extract ALL medication details and doctor information from it.
-
-RULES:
-- Extract EVERY medication mentioned, do NOT skip any
-- For each medication, extract: name (brand or generic), dose/strength, frequency, duration, route
-- If handwriting is unclear, provide your best interpretation with a confidence note
-- Extract doctor name, clinic name, date if visible
-- Extract patient name if visible
-- If any field is not visible or unclear, use null
-
-Return ONLY valid JSON matching this schema:
+Extract visible medication details and metadata from this prescription image. Never guess unclear handwriting—write null or "[unclear]".
+Return ONLY valid JSON:
 {
   "doctor_name": "string | null",
-  "clinic_name": "string | null", 
+  "clinic_name": "string | null",
   "date": "string | null",
   "patient_name": "string | null",
-  "medications": [
-    {
-      "name": "string - medication name",
-      "dose": "string - e.g. 500mg",
-      "frequency": "string - e.g. Twice daily",
-      "duration": "string - e.g. 7 days",
-      "route": "string - e.g. Oral",
-      "notes": "string | null - any additional instructions"
-    }
-  ],
-  "diagnosis": ["string - if mentioned on prescription"],
-  "notes": "string | null - any additional notes from prescription",
-  "confidence": "high | medium | low - overall extraction confidence"
+  "medications": [{ "name": "string", "dose": "string | null", "frequency": "string | null", "duration": "string | null", "route": "string | null", "notes": "string | null" }],
+  "diagnosis": ["string"],
+  "notes": "string | null",
+  "confidence": "high | medium | low"
 }`;
 
-// Llama 3.2 vision models were decommissioned April 2025
-// Replacement: Llama 4 Scout (multimodal, supports vision)
-const VISION_MODELS = [
-    "meta-llama/llama-4-scout-17b-16e-instruct",
-];
-
 export async function POST(request: Request) {
-    try {
-        const { image_base64, image_url } = await request.json();
+  try {
+    requireSameOrigin(request);
+    const { principal } = await requireAuthContext();
+    requireRole(principal, ["patient", "doctor"]);
 
-        if (!image_base64 && !image_url) {
-            return NextResponse.json(
-                { error: "No image provided. Send either image_base64 or image_url." },
-                { status: 400 }
-            );
-        }
-
-        // Check image size — Groq has limits on payload size (~4MB)
-        if (image_base64 && image_base64.length > 5_000_000) {
-            return NextResponse.json(
-                { error: "Image too large. Please use an image under 4MB." },
-                { status: 400 }
-            );
-        }
-
-        // Build image content for Groq Vision
-        const imageContent = image_base64
-            ? { type: "image_url" as const, image_url: { url: `data:image/jpeg;base64,${image_base64}` } }
-            : { type: "image_url" as const, image_url: { url: image_url } };
-
-        // Try each model until one works
-        let response;
-        let usedModel = "";
-        let lastError: unknown = null;
-
-        for (const model of VISION_MODELS) {
-            try {
-                console.log(`[Prescription Scan] Trying model: ${model}`);
-                response = await groq.chat.completions.create({
-                    model,
-                    temperature: 0.1,
-                    max_tokens: 2048,
-                    messages: [
-                        {
-                            role: "user",
-                            content: [
-                                { type: "text", text: PRESCRIPTION_EXTRACTION_PROMPT },
-                                imageContent,
-                            ],
-                        },
-                    ],
-                });
-                usedModel = model;
-                console.log(`[Prescription Scan] Success with model: ${model}`);
-                break;
-            } catch (err) {
-                console.error(`[Prescription Scan] Model ${model} failed:`, err instanceof Error ? err.message : err);
-                lastError = err;
-            }
-        }
-
-        if (!response) {
-            const errMsg = lastError instanceof Error ? lastError.message : "All vision models failed";
-            console.error("[Prescription Scan] All models failed. Last error:", errMsg);
-            return NextResponse.json(
-                { error: `Vision model error: ${errMsg}` },
-                { status: 500 }
-            );
-        }
-
-        const rawContent = response.choices[0]?.message?.content ?? "{}";
-        console.log("[Prescription Scan] Raw response length:", rawContent.length);
-
-        // Try to parse as JSON — the model sometimes wraps in markdown code blocks
-        let parsed;
-        try {
-            const jsonMatch = rawContent.match(/```(?:json)?\s*([\s\S]*?)```/) || [null, rawContent];
-            parsed = JSON.parse(jsonMatch[1]?.trim() ?? rawContent);
-        } catch {
-            console.error("[Prescription Scan] JSON parse failed. Raw:", rawContent.substring(0, 500));
-            return NextResponse.json({
-                error: "Could not parse extraction result",
-                raw_response: rawContent,
-                medications: [],
-                confidence: "low",
-            });
-        }
-
-        return NextResponse.json({
-            ...parsed,
-            extracted_at: new Date().toISOString(),
-            source: "prescription_scan",
-            model: usedModel,
-        });
-    } catch (error) {
-        console.error("[Prescription Scan API] Error:", error instanceof Error ? error.message : error);
-        console.error("[Prescription Scan API] Stack:", error instanceof Error ? error.stack : "N/A");
-        return NextResponse.json(
-            { error: "Prescription scan failed", details: error instanceof Error ? error.message : "Unknown error" },
-            { status: 500 }
-        );
+    const input = parseZod(ScanRequestSchema, await readJson(request, 6_000_000));
+    if (!process.env.GROQ_API_KEY) {
+      throw new HttpError(503, "OCR_UNCONFIGURED", "GROQ_API_KEY is not configured for vision prescription scanning.");
     }
+
+    const configuredModel = process.env.OCR_VISION_MODEL;
+    const models = [
+      ...new Set([configuredModel, "meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct"].filter((m): m is string => Boolean(m))),
+    ];
+
+    const imageContent = input.image_base64
+      ? { type: "image_url" as const, image_url: { url: `data:image/jpeg;base64,${input.image_base64}` } }
+      : { type: "image_url" as const, image_url: { url: input.image_url! } };
+
+    const groq = new Groq({ apiKey: process.env.GROQ_API_KEY, maxRetries: 0, timeout: 45000 });
+    let response;
+    let usedModel = "";
+
+    for (const model of models) {
+      try {
+        response = await groq.chat.completions.create({
+          model,
+          temperature: 0.1,
+          max_completion_tokens: 2048,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "user",
+              content: [{ type: "text", text: PRESCRIPTION_EXTRACTION_PROMPT }, imageContent],
+            },
+          ],
+        });
+        usedModel = model;
+        break;
+      } catch (err) {
+        console.warn(`[prescription-scan] Vision model ${model} unavailable:`, err instanceof Error ? err.message : err);
+      }
+    }
+
+    if (!response) {
+      throw new HttpError(
+        503,
+        "OCR_MODEL_UNAVAILABLE",
+        "Prescription vision OCR is unavailable on the current Groq API key/org. Enable a multimodal vision model (such as OCR_VISION_MODEL) or use Document Upload under Records."
+      );
+    }
+
+    const rawContent = response.choices[0]?.message?.content ?? "{}";
+    const jsonMatch = rawContent.match(/```(?:json)?\s*([\s\S]*?)```/) || [null, rawContent];
+    const parsedJson = JSON.parse(jsonMatch[1]?.trim() ?? rawContent);
+    const validated = ScanResultSchema.safeParse(parsedJson);
+    if (!validated.success) {
+      return privateJson({
+        error: "Could not parse extraction result",
+        medications: [],
+        confidence: "low",
+        requires_review: true,
+      });
+    }
+
+    return privateJson({
+      ...validated.data,
+      extracted_at: new Date().toISOString(),
+      source: "prescription_scan",
+      model: usedModel,
+      requires_review: true,
+    });
+  } catch (error) {
+    return errorResponse(error);
+  }
 }
