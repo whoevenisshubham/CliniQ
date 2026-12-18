@@ -171,7 +171,7 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
 
       // (e) Permission error on restricted role
       expect(() =>
-        runOnDb(testDb, "SET LOCAL ROLE anon; SELECT * FROM pg_authid;")
+        runOnDb(testDb, "BEGIN; SET LOCAL ROLE anon; SELECT * FROM pg_authid; ROLLBACK;")
       ).toThrow(/permission denied/i);
     } finally {
       sql(`DROP DATABASE IF EXISTS ${testDb};`);
