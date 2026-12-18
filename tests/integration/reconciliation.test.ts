@@ -205,4 +205,64 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
       sql(`DROP DATABASE IF EXISTS ${testDb};`);
     }
   });
+
+  it("rehearses Test A (14-version Group A) and Test B (13 baseline + 14 forward = 27 versions) with Supabase CLI migration list on disposable local DBs", () => {
+    const dbA = "cliniq_m86_test_a";
+    const dbB = "cliniq_m86_test_b";
+    const baseline13 = [
+      "202610230001", "202610230002", "202610230003", "202610230004", "202610230005",
+      "202610230006", "202610230007", "202610230008", "202610230009", "202610230010",
+      "202610230011", "202610230012", "202610240001",
+    ];
+    const forward14 = [
+      "202610250001", "202610250002", "202610260001", "202610260002", "202610260003",
+      "202610270001", "202610270002", "202610280001", "202610290001", "202610290002",
+      "202610290003", "202610290004", "202612140001", "202612140002",
+    ];
+    const expectedPending9 = [
+      "202610290005", "202612150001", "202612160001", "202612160002",
+      "202612160003", "202612170001", "202612170002", "202612170003", "202612180001",
+    ];
+
+    const parsePendingVersions = (listOutput: string) =>
+      listOutput
+        .split(/\r?\n/)
+        .map((line) => line.split("|").map((c) => c.trim()))
+        .filter((cols) => cols.length >= 3 && cols[0] && !cols[0].startsWith("Local") && !cols[0].startsWith("-") && cols[1] === "")
+        .map((cols) => cols[0]);
+
+    sql(`DROP DATABASE IF EXISTS ${dbA};`);
+    sql(`DROP DATABASE IF EXISTS ${dbB};`);
+    sql(`CREATE DATABASE ${dbA};`);
+    sql(`CREATE DATABASE ${dbB};`);
+    try {
+      const urlA = `postgresql://postgres:postgres@127.0.0.1:54322/${dbA}`;
+      execFileSync("npx", ["supabase", "migration", "repair", "--status", "applied", "--db-url", urlA, ...forward14], {
+        cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      });
+      const listA = execFileSync("npx", ["supabase", "migration", "list", "--db-url", urlA], {
+        cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      });
+      const pendingA = parsePendingVersions(listA);
+      // Test A proves the 13 accepted-baseline versions remain pending if omitted from Group A
+      for (const b of baseline13) {
+        expect(pendingA).toContain(b);
+      }
+
+      const urlB = `postgresql://postgres:postgres@127.0.0.1:54322/${dbB}`;
+      execFileSync("npx", ["supabase", "migration", "repair", "--status", "applied", "--db-url", urlB, ...baseline13, ...forward14], {
+        cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      });
+      const listB = execFileSync("npx", ["supabase", "migration", "list", "--db-url", urlB], {
+        cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      });
+      const pendingB = parsePendingVersions(listB);
+      console.log("M8_6_TEST_B_LIST:\n" + listB);
+      console.log("M8_6_TEST_B_PENDING:", JSON.stringify(pendingB));
+      expect(pendingB).toEqual(expectedPending9);
+    } finally {
+      sql(`DROP DATABASE IF EXISTS ${dbA};`);
+      sql(`DROP DATABASE IF EXISTS ${dbB};`);
+    }
+  });
 });

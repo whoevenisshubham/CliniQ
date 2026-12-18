@@ -35,7 +35,12 @@ See [`docs/rollout/M8_4_HOSTED_RECONCILIATION.md`](M8_4_HOSTED_RECONCILIATION.md
 2. **Deterministic Rollout Disposition Plan (Owner Review Gate — Not Execution Authorization):**
    - Run `npm run plan:rollout -- --write-report --summary` to validate the `schemaVersion: "2"` reconciliation summary and manual dashboard checks (`hostedExecutionAuthorized: false`).
    - Only `APPLY_CANDIDATE` (`NOT_APPLIED`), `REMEDIATION_CANDIDATE` (narrowly proven order-23 closure of order-16 `anon`/`authenticated` `EXECUTE` drift), and separate `SEED_CANDIDATE` (order 15) may be proposed; `APPLIED_UNTRACKED`, `PARTIAL_UNTRACKED`, `LEDGER_ONLY`, `UNKNOWN`, and unrelated `APPLIED_DRIFT` block rollout.
-3. **Backup:** Take a Supabase dashboard backup / `pg_dump --schema-only` of `vjlbulywfkixfdsibqgc` before applying any migration.
+3. **Backup (Complete Logical Export Outside Repo — Not Schema-Only):**
+   - Check Supabase Dashboard backups; if on Free tier (`No backups`), export outside the repo to `%LOCALAPPDATA%\CliniQBackups\pre-m8-6\`:
+     - Schema: `npx supabase db dump --db-url "$env:CLINIQ_PREVIEW_DATABASE_URL" -f "$env:LOCALAPPDATA\CliniQBackups\pre-m8-6\schema.sql"`
+     - Data: `npx supabase db dump --db-url "$env:CLINIQ_PREVIEW_DATABASE_URL" --data-only --use-copy -f "$env:LOCALAPPDATA\CliniQBackups\pre-m8-6\data.sql"`
+     - Roles: `npx supabase db dump --db-url "$env:CLINIQ_PREVIEW_DATABASE_URL" --role-only -f "$env:LOCALAPPDATA\CliniQBackups\pre-m8-6\roles.sql"`
+   - *(Note: `supabase db dump` excludes Supabase-managed `auth`/`storage` internals and Storage file objects, which require separate export if needed. A preservation hash snapshot is not a restorable backup.)*
 4. **Environment Variables (Names Only):**
    - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
    - `APP_ORIGIN`, `NEXT_PUBLIC_APP_URL`, `DEMO_SESSION_SECRET` (`>= 32` chars), `CRON_SECRET` (`>= 16` chars)
@@ -44,9 +49,10 @@ See [`docs/rollout/M8_4_HOSTED_RECONCILIATION.md`](M8_4_HOSTED_RECONCILIATION.md
    - **Realtime:** Disable *Allow public access* in Realtime Settings so only private channels (`clinic_queue_private_read`, `extension = 'broadcast'`) are allowed.
    - **Auth:** Configure Google OAuth redirect URI (`https://<preview-domain>/auth/callback`) if `GOOGLE_AUTH_ENABLED=true`.
 6. **Apply & Link (Only After Explicit Owner Approval Gate):**
-   - **Group A (History-Only Adoption, zero SQL execution):** Run `npx supabase migration repair --status applied --db-url <session-url> 202610250001 ... 202612140002` for the 14 verified `APPLIED_UNTRACKED` / `SEED_COMPLETE` versions (`1..12, 14, 15`). Never rerun order 15 (`202612140002_rich_portfolio_seed.sql`) or `npm run seed:demo` when `SEED_COMPLETE`.
-   - **Group B (Ordered Schema Migrations):** Apply only the 9 `NOT_APPLIED` schema migrations (`202610290005` + `202612150001..202612180001`) via verified Supabase CLI (`migration up --include-all` after confirming `migration list` shows exactly those 9 pending).
-   - Run [`scripts/optional-rollout-postflight.sql`](../../scripts/optional-rollout-postflight.sql) (read-only, including `create_consultation_atomic` privilege matrix) and re-run `npm run reconcile:preview -- --write-report --summary` to confirm all 23 classify as `APPLIED_MATCH`.
+   - **Group A (History-Only Adoption — `27` versions, zero SQL execution):** Run `npx supabase migration repair --status applied --db-url "$env:CLINIQ_PREVIEW_DATABASE_URL"` for all **13** accepted-baseline versions (`202610230001`..`202610240001`) plus the **14** verified `APPLIED_UNTRACKED` / `SEED_COMPLETE` forward versions (`202610250001`..`202610290004`, `202612140001`, `202612140002`). Never rerun order 15 (`202612140002_rich_portfolio_seed.sql`) or `npm run seed:demo` when `SEED_COMPLETE`.
+   - **Verify Pending Set:** Run `npx supabase migration list --db-url "$env:CLINIQ_PREVIEW_DATABASE_URL"` and confirm the pending list is **exclusively** the 9 Group B versions (`202610290005`, `202612150001`..`202612180001`).
+   - **Group B (Ordered Schema Migrations):** Apply only those 9 pending schema migrations via `npx supabase migration up --include-all --db-url "$env:CLINIQ_PREVIEW_DATABASE_URL"`.
+   - Run [`scripts/optional-rollout-postflight.sql`](../../scripts/optional-rollout-postflight.sql) (read-only, including `create_consultation_atomic` privilege matrix) and re-run `npm run reconcile:preview -- --write-report --summary` to confirm all 23 forward migrations classify as `APPLIED_MATCH`.
 7. **Preflight, Smoke & Gated Live Acceptance Commands:**
    - `npm run provider:acceptance -- --dry-run` (configuration preflight; `0` external calls)
    - `npm run provider:acceptance -- --checklist` (operator status checklist; live & E2E capabilities reported as `NOT_RUN`)
