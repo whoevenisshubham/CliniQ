@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { container, localConfiguration, root, sql } from "../../scripts/local-supabase.mjs";
 import {
@@ -279,10 +280,28 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
         cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       });
       const pendingC = parsePendingVersions(listC);
-      if (pendingC.length !== expectedPending9.length) {
-        throw new Error(`UNEXPECTED_PENDING_C(${JSON.stringify(pendingC)}):\n${listC}`);
+      // Proves duplicate 002 prefix leaves one 002 permanently pending even after repairing 001..004
+      expect(pendingC).toEqual(["002", ...expectedPending9]);
+
+      // Clean-workdir staging (36 timestamped 2026*.sql files, excluding 001..004) against dbB (27 applied)
+      const cleanWorkdir = mkdtempSync(path.join(tmpdir(), "cliniq-m86-"));
+      try {
+        const cleanMigDir = path.join(cleanWorkdir, "supabase", "migrations");
+        mkdirSync(cleanMigDir, { recursive: true });
+        const srcMigDir = path.join(root, "supabase", "migrations");
+        for (const f of readdirSync(srcMigDir)) {
+          if (f.startsWith("2026") && f.endsWith(".sql")) {
+            cpSync(path.join(srcMigDir, f), path.join(cleanMigDir, f));
+          }
+        }
+        const listClean = execFileSync("npx", ["supabase", "migration", "list", "--workdir", cleanWorkdir, "--db-url", urlB], {
+          cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+        });
+        const pendingClean = parsePendingVersions(listClean);
+        expect(pendingClean).toEqual(expectedPending9);
+      } finally {
+        rmSync(cleanWorkdir, { recursive: true, force: true });
       }
-      expect(pendingC).toEqual(expectedPending9);
     } finally {
       sql(`DROP DATABASE IF EXISTS ${dbA};`);
       sql(`DROP DATABASE IF EXISTS ${dbB};`);
