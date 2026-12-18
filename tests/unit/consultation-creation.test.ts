@@ -165,4 +165,32 @@ describe("POST /api/consultations atomic creation & workspace membership", () =>
     expect(res.status).toBe(201);
     expect(rpcMock.mock.calls[0][1].p_idempotency_key).toBe("retry-key-123");
   });
+
+  it("rejects unauthorized roles before calling admin.rpc(create_consultation_atomic) and never uses user-scoped client.rpc", async () => {
+    const userClientRpc = vi.fn();
+    vi.mocked(requireAuthContext).mockResolvedValueOnce({
+      admin: { rpc: rpcMock } as never,
+      client: { rpc: userClientRpc } as never,
+      principal: {
+        id: PATIENT_ID,
+        authUserId: "auth-patient",
+        name: "Priya Sharma",
+        email: "priya.sharma@cliniq.demo",
+        role: "patient",
+        memberships: [{ workspace_id: WORKSPACE_A, role: "patient", status: "active" }],
+        workspaces: [WORKSPACE_A],
+      } as never,
+    });
+
+    const denied = await POST(
+      makeRequest({
+        patient_id: PATIENT_ID,
+        workspace_id: WORKSPACE_A,
+        chief_complaint: "Fever",
+      })
+    );
+    expect(denied.status).toBe(403);
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(userClientRpc).not.toHaveBeenCalled();
+  });
 });

@@ -659,17 +659,25 @@ export function evaluateMigrationEvidence(probe, ledgerStatus, ledgerVersions, d
         failed.push(`fn:${matchedSig}:missing_search_path`);
       }
     }
-    const execRoles = new Set((row.executeRoles ?? []).map((r) => r.toLowerCase()));
-    for (const reqRole of fp.allowedExecuteRoles ?? []) {
-      if (!execRoles.has(reqRole.toLowerCase())) {
-        ok = false;
-        failed.push(`fn:${matchedSig}:missing_grant(${reqRole})`);
+    const needsPrivilegeCheck = Boolean(
+      (fp.allowedExecuteRoles?.length ?? 0) > 0 || (fp.forbiddenExecuteRoles?.length ?? 0) > 0
+    );
+    if (needsPrivilegeCheck && !Array.isArray(row.executeRoles)) {
+      ok = false;
+      unknown.push(`fn:${matchedSig}:privilege_evidence_missing`);
+    } else {
+      const execRoles = new Set((row.executeRoles ?? []).map((r) => r.toLowerCase()));
+      for (const reqRole of fp.allowedExecuteRoles ?? []) {
+        if (!execRoles.has(reqRole.toLowerCase())) {
+          ok = false;
+          failed.push(`fn:${matchedSig}:missing_grant(${reqRole})`);
+        }
       }
-    }
-    for (const forbRole of fp.forbiddenExecuteRoles ?? []) {
-      if (execRoles.has(forbRole.toLowerCase())) {
-        ok = false;
-        failed.push(`fn:${matchedSig}:forbidden_grant(${forbRole})`);
+      for (const forbRole of fp.forbiddenExecuteRoles ?? []) {
+        if (execRoles.has(forbRole.toLowerCase())) {
+          ok = false;
+          failed.push(`fn:${matchedSig}:forbidden_grant(${forbRole})`);
+        }
       }
     }
     for (const flag of fp.semanticFlags ?? []) {

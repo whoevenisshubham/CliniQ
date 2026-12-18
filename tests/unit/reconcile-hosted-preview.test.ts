@@ -250,8 +250,8 @@ function buildRealisticDetectedCatalog({ seedMode = "complete" } = {}) {
 }
 
 describe("M8.4.1 complete hosted reconciliation manifest, classifier & connection guards", () => {
-  it("defines exact probe definitions for all 22 forward migrations matching generated-rollout-plan.json", () => {
-    expect(FORWARD_MIGRATION_PROBES).toHaveLength(22);
+  it("defines exact probe definitions for all 23 forward migrations matching generated-rollout-plan.json", () => {
+    expect(FORWARD_MIGRATION_PROBES).toHaveLength(23);
     expect(FORWARD_MIGRATION_PROBES.map((p) => ({ order: p.order, file: p.file }))).toEqual(
       rolloutPlan.executionOrder.map((m: { order: number; file: string }) => ({
         order: m.order,
@@ -305,11 +305,11 @@ describe("M8.4.1 complete hosted reconciliation manifest, classifier & connectio
     expect(direct5432.connectionMode).toBe("supabase-direct-session");
   });
 
-  it("classifies all 22 migrations APPLIED_MATCH only when full ledger + complete catalog + seed match", () => {
+  it("classifies all 23 migrations APPLIED_MATCH only when full ledger + complete catalog + seed match", () => {
     const catalog = buildRealisticDetectedCatalog({ seedMode: "complete" });
     const allVersions = new Set(FORWARD_MIGRATION_PROBES.map((p) => p.version));
     const results = classifyForwardMigrations(rolloutPlan, allVersions, catalog, "PRESENT");
-    expect(results).toHaveLength(22);
+    expect(results).toHaveLength(23);
     expect(results.every((r) => r.classification === "APPLIED_MATCH")).toBe(true);
 
     // Full signatures WITHOUT ledger => APPLIED_UNTRACKED (never APPLIED_MATCH!)
@@ -584,5 +584,61 @@ describe("M8.4.1 complete hosted reconciliation manifest, classifier & connectio
     for (let i = 1; i <= 15; i += 1) {
       expect(reconSql).toContain(`-- [${i}]`);
     }
+  });
+
+  it("enforces M8.4.2 migration-source invariants and evaluator privilege-matrix classifications for order 16 & 23", () => {
+    expect(FORWARD_MIGRATION_PROBES).toHaveLength(23);
+    const probe16 = FORWARD_MIGRATION_PROBES.find((p) => p.order === 16)!;
+    const probe23 = FORWARD_MIGRATION_PROBES.find((p) => p.order === 23)!;
+    expect(probe23.file).toBe("supabase/migrations/202612180001_revoke_public_consultation_rpc_execute.sql");
+
+    // Migration 16 remains byte-for-byte unchanged
+    const m16Order = rolloutPlan.executionOrder.find((e: { order: number }) => e.order === 16);
+    expect(m16Order?.committedSha256).toBe("b8bc664a2d97da0404cebee1eb9ae11c16ee70f886b7877f02b8f420c0c084c4");
+
+    // Migration 23 source invariants
+    const m23Sql = readFileSync(path.join(process.cwd(), probe23.file), "utf8");
+    expect(m23Sql).toMatch(/^\s*(?:--[^\n]*\r?\n\s*)*BEGIN;/);
+    expect(m23Sql).toMatch(/COMMIT;\s*$/);
+    expect(m23Sql).toMatch(/REVOKE ALL ON FUNCTION public\.create_consultation_atomic\(/);
+    expect(m23Sql).toMatch(/uuid,\s*uuid,\s*uuid,\s*text,\s*text,\s*text,\s*uuid,\s*text,\s*jsonb,\s*uuid,\s*text,\s*text,\s*timestamptz,\s*text/);
+    expect(m23Sql).toMatch(/FROM PUBLIC,\s*anon,\s*authenticated;/);
+    expect(m23Sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.create_consultation_atomic\(/);
+    expect(m23Sql).toMatch(/TO service_role;/);
+    expect(m23Sql).toContain("NOTIFY pgrst, 'reload schema';");
+    expect(m23Sql).not.toMatch(/\b(CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION|CREATE\s+TABLE|ALTER\s+TABLE|SECURITY\s+INVOKER)\b/i);
+
+    // Evaluator: ledger present + forbidden anon/authenticated grants => APPLIED_DRIFT
+    const driftedCatalog = buildRealisticDetectedCatalog();
+    const driftedFn = driftedCatalog.functions.find((f) => f.name === "create_consultation_atomic")!;
+    driftedFn.executeRoles = ["anon", "authenticated", "service_role"];
+    const ledgerWithAll = new Set(FORWARD_MIGRATION_PROBES.map((p) => p.version));
+    expect(evaluateMigrationEvidence(probe16, "PRESENT", ledgerWithAll, driftedCatalog).classification).toBe("APPLIED_DRIFT");
+    expect(evaluateMigrationEvidence(probe23, "PRESENT", ledgerWithAll, driftedCatalog).classification).toBe("APPLIED_DRIFT");
+
+    // Evaluator: ledger absent + forbidden grants => PARTIAL_UNTRACKED
+    expect(evaluateMigrationEvidence(probe16, "ABSENT", new Set(), driftedCatalog).classification).toBe("PARTIAL_UNTRACKED");
+    expect(evaluateMigrationEvidence(probe23, "ABSENT", new Set(), driftedCatalog).classification).toBe("PARTIAL_UNTRACKED");
+
+    // Evaluator: ledger absent + function missing => NOT_APPLIED (never APPLIED_MATCH)
+    const emptyCatalog = buildRealisticDetectedCatalog();
+    emptyCatalog.functions = emptyCatalog.functions.filter((f) => f.name !== "create_consultation_atomic");
+    expect(evaluateMigrationEvidence(probe23, "ABSENT", new Set(), emptyCatalog).classification).toBe("NOT_APPLIED");
+
+    // Evaluator: ledger absent + corrected privileges => APPLIED_UNTRACKED (never APPLIED_MATCH)
+    const fixedCatalog = buildRealisticDetectedCatalog();
+    expect(evaluateMigrationEvidence(probe23, "ABSENT", new Set(), fixedCatalog).classification).toBe("APPLIED_UNTRACKED");
+    expect(evaluateMigrationEvidence(probe23, "PRESENT", new Set(["202612150001"]), fixedCatalog).classification).toBe("APPLIED_UNTRACKED");
+
+    // Evaluator: ledger unreadable + corrected privileges => UNKNOWN
+    expect(evaluateMigrationEvidence(probe23, "UNREADABLE", new Set(), fixedCatalog).classification).toBe("UNKNOWN");
+
+    // Evaluator: missing executeRoles evidence must never silently pass
+    const missingPrivCatalog = buildRealisticDetectedCatalog();
+    const noPrivFn = missingPrivCatalog.functions.find((f) => f.name === "create_consultation_atomic")!;
+    delete (noPrivFn as { executeRoles?: string[] }).executeRoles;
+    const noPrivEval = evaluateMigrationEvidence(probe23, "PRESENT", ledgerWithAll, missingPrivCatalog);
+    expect(noPrivEval.classification).toBe("UNKNOWN");
+    expect(noPrivEval.unknownChecks.some((u: string) => u.includes("privilege_evidence_missing"))).toBe(true);
   });
 });

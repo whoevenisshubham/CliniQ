@@ -473,6 +473,7 @@ export const FORWARD_MIGRATION_PROBES = [
         requireSearchPath: true,
         allowedExecuteRoles: ["service_role"],
         forbiddenExecuteRoles: ["PUBLIC", "anon", "authenticated"],
+        note: "Order 16 creates the atomic consultation RPC; order 23 (202612180001) closes the effective anon/authenticated EXECUTE grants left open by order 16's PUBLIC-only revoke.",
       },
     ],
   },
@@ -627,6 +628,24 @@ export const FORWARD_MIGRATION_PROBES = [
     ],
     functions: [
       { schema: "private", name: "prevent_demo_cleanup_operator_audit_mutation", identityArgs: "", securityDefiner: false, requireSearchPath: true },
+    ],
+  },
+  {
+    order: 23,
+    file: "supabase/migrations/202612180001_revoke_public_consultation_rpc_execute.sql",
+    version: "202612180001",
+    summary: "Revoke PUBLIC, anon, and authenticated EXECUTE on create_consultation_atomic; retain service_role only",
+    functions: [
+      {
+        schema: "public",
+        name: "create_consultation_atomic",
+        identityArgs: "p_patient_id uuid, p_doctor_id uuid, p_workspace_id uuid, p_consultation_type text, p_chief_complaint text, p_mode text, p_actor_id uuid, p_actor_role text, p_snapshot jsonb, p_audit_id uuid, p_audit_hash text, p_previous_hash text, p_started_at timestamp with time zone, p_idempotency_key text",
+        securityDefiner: true,
+        requireSearchPath: true,
+        allowedExecuteRoles: ["service_role"],
+        forbiddenExecuteRoles: ["PUBLIC", "anon", "authenticated"],
+        note: "Remediates effective anon/authenticated EXECUTE grants left open by order 16 (202612150001).",
+      },
     ],
   },
 ];

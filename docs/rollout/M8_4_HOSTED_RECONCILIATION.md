@@ -4,13 +4,13 @@
 **Untouched Production Branch:** `main` (`d2fadb62a87137ff0f7920803cc06563dcce282a`)  
 **Documented Supabase Preview Target:** `vjlbulywfkixfdsibqgc` (`cliniqplus-v2-preview`, region `ap-south-1` per owner dashboard)  
 **Documented Vercel Preview Origin:** `https://cliniqplus.vercel.app`  
-**Generated Rollout Plan Baseline:** `docs/rollout/accepted-schema.json` (14 baseline/accepted files) + `docs/rollout/generated-rollout-plan.json` (22 forward migrations, `remoteSchemaState: "NOT_VERIFIED"`).
+**Generated Rollout Plan Baseline:** `docs/rollout/accepted-schema.json` (14 baseline/accepted files) + `docs/rollout/generated-rollout-plan.json` (23 forward migrations, `remoteSchemaState: "NOT_VERIFIED"`).
 
 ---
 
 ## 1. Release Verdict: `NO-GO (BLOCKED_CREDENTIALS + BLOCKED_VERCEL_SSO)`
 
-**Code & Reconciliation Mechanism Status:** M8.4.1 complete on `codex/v2-containment` (typed 22-migration manifest in [`scripts/migration-probes-manifest.mjs`](../../scripts/migration-probes-manifest.mjs), PostgreSQL catalog inspector in [`scripts/reconcile-hosted-preview.mjs`](../../scripts/reconcile-hosted-preview.mjs), and 15-section read-only SQL Editor export in [`scripts/hosted-reconciliation-readonly.sql`](../../scripts/hosted-reconciliation-readonly.sql)).  
+**Code & Reconciliation Mechanism Status:** M8.4.1/M8.4.2 complete on `codex/v2-containment` (typed 23-migration manifest in [`scripts/migration-probes-manifest.mjs`](../../scripts/migration-probes-manifest.mjs), PostgreSQL catalog inspector in [`scripts/reconcile-hosted-preview.mjs`](../../scripts/reconcile-hosted-preview.mjs), and 15-section read-only SQL Editor export in [`scripts/hosted-reconciliation-readonly.sql`](../../scripts/hosted-reconciliation-readonly.sql)).  
 **Hosted Rollout Readiness:** **BLOCKED** — M8.4.1 hardens the **inspection mechanism only**; no hosted SQL was run, no migrations/seeds/crons were executed, and the hosted database state remains **`UNKNOWN` / `NOT_VERIFIED`**. Both read-only CLI and SQL Editor outputs are **read-only inspection evidence, never deployment authorization**.
 
 ---
@@ -30,7 +30,7 @@ Reconciliation separates six distinct verification layers because a green ledger
 
 ## 3. Seven-State Migration Classification Model
 
-Every migration (`1..22`) in [`scripts/reconcile-hosted-preview.mjs`](../../scripts/reconcile-hosted-preview.mjs) classifies strictly as:
+Every migration (`1..23`) in [`scripts/reconcile-hosted-preview.mjs`](../../scripts/reconcile-hosted-preview.mjs) classifies strictly as:
 
 - `APPLIED_MATCH`: Ledger version exists AND every required material signature, security invariant, and (where applicable) semantic/seed check passed.
 - `NOT_APPLIED`: Ledger version absent AND all expected material objects/seed rows absent.
@@ -72,4 +72,4 @@ To obtain actual hosted preview evidence before authorizing any rollout:
 2. Execute [`scripts/hosted-reconciliation-readonly.sql`](../../scripts/hosted-reconciliation-readonly.sql) (produces 15 structured metadata/grant/policy/seed result sets inside `REPEATABLE READ READ ONLY; ... ROLLBACK;`).
 3. If `has_migration_ledger`, `pg_class`/`pg_proc` definitions, and `public.workspaces` checks match a pre-rollout baseline, run [`scripts/optional-preservation-snapshot.sql`](../../scripts/optional-preservation-snapshot.sql) privately before/after any future owner-authorized migration.
 4. Check `https://cliniqplus.vercel.app/api/build` in an authenticated browser session (behind Vercel SSO) plus Supabase Realtime Settings (*Allow public access* OFF) and Vercel Preview env vars (`DEMO_SESSION_SECRET`, `CRON_SECRET`).
-5. **Known Security Finding Identified by M8.4.1 Reconciliation:** `202612150001_atomic_consultation_create.sql` only ran `REVOKE ALL ... FROM PUBLIC` (without `anon, authenticated`), so Supabase default schema privileges leave `EXECUTE` granted to `anon` and `authenticated` on `SECURITY DEFINER` function `public.create_consultation_atomic`. After owner-authorized rollout, explicitly execute `REVOKE ALL ON FUNCTION public.create_consultation_atomic(uuid,uuid,uuid,text,text,text,uuid,text,jsonb,uuid,text,text,timestamptz,text) FROM PUBLIC, anon, authenticated;` and re-run reconciliation to confirm `APPLIED_MATCH`.
+5. **M8.4.2 Source-Level Privilege Remediation (Versioned Migration 23):** The `anon`/`authenticated` `EXECUTE` privilege defect on `public.create_consultation_atomic` (left open by order 16 `202612150001_atomic_consultation_create.sql` revoking `FROM PUBLIC` only) is remediated in source by forward-only migration 23 ([`202612180001_revoke_public_consultation_rpc_execute.sql`](../../supabase/migrations/202612180001_revoke_public_consultation_rpc_execute.sql)), which revokes `PUBLIC`, `anon`, and `authenticated` and grants `EXECUTE` to `service_role` only. Do **not** substitute a one-off SQL Editor mutation for versioned migration 23; the hosted database remains `NOT_VERIFIED` and no hosted migration is authorized until the owner runs read-only reconciliation (`goNoGoStatus: "NO_GO"`).

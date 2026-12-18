@@ -1,9 +1,9 @@
 {
   "generatorVersion": "2",
-  "inputFingerprint": "bae5eaf7d8dc04d13c38f701f639052b9e542580e92b41df7fa2f7d3c14451eb",
+  "inputFingerprint": "bb67ba3bde380da54afa27364a9a0510c527a4fcb49b3e04da81fe40c01cf94e",
   "targetProjectRef": "vjlbulywfkixfdsibqgc",
   "remoteSchemaState": "NOT_VERIFIED",
-  "forwardMigrationCount": 22,
+  "forwardMigrationCount": 23,
   "scope": "prepared only; no remote connection or enablement",
   "accepted": {
     "lastReconciledSource": "e04fbcabcd3d6555ac6aa186b61e55348843953c",
@@ -178,6 +178,13 @@
       "file": "supabase/migrations/202612170003_m8_2_immutable_cleanup_audit.sql",
       "committedSha256": "9e24dd841d9402f9db7a4c694e3b4b716121e4f2e261ea1906a4c6e591b70e8c",
       "executedLFNormalizedSha256": "9e24dd841d9402f9db7a4c694e3b4b716121e4f2e261ea1906a4c6e591b70e8c",
+      "matchesCommitted": true
+    },
+    {
+      "order": 23,
+      "file": "supabase/migrations/202612180001_revoke_public_consultation_rpc_execute.sql",
+      "committedSha256": "a4d9f55d1558bd731d5d453e0e6ec3853d798d71fe5b4e10b08d7a9417f7d134",
+      "executedLFNormalizedSha256": "a4d9f55d1558bd731d5d453e0e6ec3853d798d71fe5b4e10b08d7a9417f7d134",
       "matchesCommitted": true
     }
   ],

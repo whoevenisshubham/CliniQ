@@ -31,6 +31,7 @@ const expected = [
   'supabase/migrations/202612170001_m8_realtime_auth_and_cleanup.sql',
   'supabase/migrations/202612170002_m8_1_release_gate_hardening.sql',
   'supabase/migrations/202612170003_m8_2_immutable_cleanup_audit.sql',
+  'supabase/migrations/202612180001_revoke_public_consultation_rpc_execute.sql',
 ];
 
 function computeInputFingerprint({ accepted, executionOrder }) {
