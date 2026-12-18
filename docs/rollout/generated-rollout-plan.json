@@ -1,6 +1,6 @@
 {
   "generatorVersion": "2",
-  "inputFingerprint": "bb67ba3bde380da54afa27364a9a0510c527a4fcb49b3e04da81fe40c01cf94e",
+  "inputFingerprint": "a702663ee4bdf9a10342a82351dcef7f67b9bf0f1e907b827adb96d63bce4cdd",
   "targetProjectRef": "vjlbulywfkixfdsibqgc",
   "remoteSchemaState": "NOT_VERIFIED",
   "forwardMigrationCount": 23,
@@ -134,8 +134,8 @@
     {
       "order": 16,
       "file": "supabase/migrations/202612150001_atomic_consultation_create.sql",
-      "committedSha256": "b8bc664a2d97da0404cebee1eb9ae11c16ee70f886b7877f02b8f420c0c084c4",
-      "executedLFNormalizedSha256": "b8bc664a2d97da0404cebee1eb9ae11c16ee70f886b7877f02b8f420c0c084c4",
+      "committedSha256": "8bde8c8e5ef51bab57198a8f073eebd31e1084fae8ecefdf40fcbb930a969462",
+      "executedLFNormalizedSha256": "8bde8c8e5ef51bab57198a8f073eebd31e1084fae8ecefdf40fcbb930a969462",
       "matchesCommitted": true
     },
     {
