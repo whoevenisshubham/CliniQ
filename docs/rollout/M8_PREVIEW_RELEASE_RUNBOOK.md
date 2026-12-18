@@ -1,6 +1,6 @@
 # M8 — Hosted Preview Release Runbook (`vjlbulywfkixfdsibqgc`)
 
-**Status:** M8.5A.1 evidence-integrity planner & optional-object read-only SQL safety verified locally (`codex/v2-containment`), **hosted rollout `NO-GO` (`BLOCKED_CREDENTIALS + BLOCKED_VERCEL_SSO`)** until read-only evidence reconciliation and owner disposition review are completed. **No migrations, settings, or cron jobs have been applied to hosted preview `vjlbulywfkixfdsibqgc`.**
+**Status:** M8.6 source fixes & CLI history-adoption verification in progress (`codex/v2-containment`); M8.5B confirmed `vjlbulywfkixfdsibqgc` has `ledgerStatus: "ABSENT"`, `1..12` & `14` `APPLIED_UNTRACKED`, `15` `SEED_COMPLETE`, and `13`/`16..23` pending. **No hosted migrations have been executed yet (pending explicit owner approval gate).**
 
 See [`docs/rollout/M8_4_HOSTED_RECONCILIATION.md`](M8_4_HOSTED_RECONCILIATION.md) for the 6-layer verification model, 7-state migration classifications, and owner read-only inspection procedure. Note: CLI and SQL Editor outputs provide **read-only evidence only, never deployment authorization**.
 
@@ -43,10 +43,10 @@ See [`docs/rollout/M8_4_HOSTED_RECONCILIATION.md`](M8_4_HOSTED_RECONCILIATION.md
 5. **Manual Supabase Dashboard Settings:**
    - **Realtime:** Disable *Allow public access* in Realtime Settings so only private channels (`clinic_queue_private_read`, `extension = 'broadcast'`) are allowed.
    - **Auth:** Configure Google OAuth redirect URI (`https://<preview-domain>/auth/callback`) if `GOOGLE_AUTH_ENABLED=true`.
-6. **Apply & Link (Only After Explicit Owner Authorization):**
-   - Apply only the owner-approved `APPLY_CANDIDATE` / `REMEDIATION_CANDIDATE` schema migrations from `hosted-rollout-disposition-summary.json` in exact `order` (`1..23`), keeping order 15 (`SEED_CANDIDATE`) separate.
-   - If order 15 was executed as `SEED_CANDIDATE`, run `npm run seed:demo` to link synthetic `@cliniq.demo` Auth accounts.
-   - Run [`scripts/optional-rollout-postflight.sql`](../../scripts/optional-rollout-postflight.sql) (read-only, including `create_consultation_atomic` privilege matrix) and re-run `npm run reconcile:preview -- --write-report` to verify `APPLIED_MATCH`.
+6. **Apply & Link (Only After Explicit Owner Approval Gate):**
+   - **Group A (History-Only Adoption, zero SQL execution):** Run `npx supabase migration repair --status applied --db-url <session-url> 202610250001 ... 202612140002` for the 14 verified `APPLIED_UNTRACKED` / `SEED_COMPLETE` versions (`1..12, 14, 15`). Never rerun order 15 (`202612140002_rich_portfolio_seed.sql`) or `npm run seed:demo` when `SEED_COMPLETE`.
+   - **Group B (Ordered Schema Migrations):** Apply only the 9 `NOT_APPLIED` schema migrations (`202610290005` + `202612150001..202612180001`) via verified Supabase CLI (`migration up --include-all` after confirming `migration list` shows exactly those 9 pending).
+   - Run [`scripts/optional-rollout-postflight.sql`](../../scripts/optional-rollout-postflight.sql) (read-only, including `create_consultation_atomic` privilege matrix) and re-run `npm run reconcile:preview -- --write-report --summary` to confirm all 23 classify as `APPLIED_MATCH`.
 7. **Preflight, Smoke & Gated Live Acceptance Commands:**
    - `npm run provider:acceptance -- --dry-run` (configuration preflight; `0` external calls)
    - `npm run provider:acceptance -- --checklist` (operator status checklist; live & E2E capabilities reported as `NOT_RUN`)

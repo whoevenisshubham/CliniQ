@@ -173,6 +173,34 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
       expect(() =>
         runOnDb(testDb, "BEGIN; SET LOCAL ROLE anon; SELECT * FROM pg_authid; ROLLBACK;")
       ).toThrow(/permission denied/i);
+
+      // (f) M8.6: Order 16 closes PUBLIC/anon/authenticated EXECUTE immediately (before order 23)
+      const m16Sql = readFileSync(
+        path.join(root, "supabase/migrations/202612150001_atomic_consultation_create.sql"),
+        "utf8"
+      );
+      runOnDb(testDb, "DROP FUNCTION public.create_consultation_atomic(uuid,uuid,uuid,text,text,text,uuid,text,jsonb,uuid,text,text,timestamptz,text);");
+      runOnDb(testDb, m16Sql);
+      const m16Post = runOnDb(testDb, postflightSql);
+      expect(m16Post).toContain("|f|f|f|t");
+
+      // (g) M8.6: Verify Supabase CLI migration repair --status applied initializes missing ledger safely without rerunning SQL
+      const dbUrl = `postgresql://postgres:postgres@127.0.0.1:54322/${testDb}`;
+      const repairVersions = [
+        "202610250001", "202610250002", "202610260001", "202610260002", "202610260003",
+        "202610270001", "202610270002", "202610280001", "202610290001", "202610290002",
+        "202610290003", "202610290004", "202612140001", "202612140002",
+      ];
+      execFileSync(
+        "npx",
+        ["supabase", "migration", "repair", "--status", "applied", "--db-url", dbUrl, ...repairVersions],
+        { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+      );
+      const recordedCount = runOnDb(
+        testDb,
+        "SELECT count(*)::int FROM supabase_migrations.schema_migrations;"
+      );
+      expect(Number(recordedCount)).toBe(14);
     } finally {
       sql(`DROP DATABASE IF EXISTS ${testDb};`);
     }

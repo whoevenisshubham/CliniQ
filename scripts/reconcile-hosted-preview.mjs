@@ -274,12 +274,15 @@ export function classifySeedState(seedEvidence) {
   };
 }
 
-function verifyPredecessorState(pv, { tablesMap, colsMap, consByKey, triggersByKey, funcsBySig }) {
+function verifyPredecessorState(pv, { tablesMap, colsMap, consByKey, idxsByKey, triggersByKey, funcsBySig }) {
   for (const tbl of pv.absentTables ?? []) {
     if (tablesMap.has(tbl.toLowerCase())) return false;
   }
   for (const col of pv.absentColumns ?? []) {
     if (colsMap.has(col.toLowerCase())) return false;
+  }
+  for (const idx of pv.absentIndexes ?? []) {
+    if (idxsByKey.has(idx.toLowerCase())) return false;
   }
   for (const trg of pv.absentTriggers ?? []) {
     if (triggersByKey.has(trg.toLowerCase())) return false;
@@ -552,7 +555,10 @@ export function evaluateMigrationEvidence(probe, ledgerStatus, ledgerVersions, d
   // 5. Indexes + Absent superseded indexes
   for (const ip of probe.indexes ?? []) {
     const key = `${ip.schema}.${ip.name}`.toLowerCase();
-    const row = idxsByKey.get(key);
+    let row = idxsByKey.get(key);
+    if (!row && ip.supersededByIndex) {
+      row = idxsByKey.get(ip.supersededByIndex.toLowerCase());
+    }
     if (!row) {
       absentCount += 1;
       failed.push(`index:${key}:missing`);
@@ -747,6 +753,7 @@ export function evaluateMigrationEvidence(probe, ledgerStatus, ledgerVersions, d
   const totalEvaluated = passed.length + failed.length + unknown.length;
   let classification = "UNKNOWN";
 
+  let predecessorStateVerified = false;
   if (totalEvaluated === 0) {
     classification = "UNKNOWN";
   } else if (unknown.length > 0 && failed.length === 0) {
@@ -780,11 +787,13 @@ export function evaluateMigrationEvidence(probe, ledgerStatus, ledgerVersions, d
         tablesMap,
         colsMap,
         consByKey,
+        idxsByKey,
         triggersByKey,
         funcsBySig,
       })
     ) {
       classification = "NOT_APPLIED";
+      predecessorStateVerified = true;
     } else {
       classification = "PARTIAL_UNTRACKED";
     }
@@ -793,7 +802,7 @@ export function evaluateMigrationEvidence(probe, ledgerStatus, ledgerVersions, d
   const reason =
     failed.length === 0 && unknown.length === 0
       ? `All ${passed.length} material checks passed (${inLedger ? "recorded in schema_migrations" : "absent from schema_migrations"}).`
-      : classification === "NOT_APPLIED" && probe.predecessorVerification
+      : predecessorStateVerified && probe.predecessorVerification
         ? `Predecessor state verified (${probe.predecessorVerification.predecessorSummary}); zero target-specific effects present.`
         : `${passed.length} passed, ${failed.length} failed, ${unknown.length} unknown: ${[...failed, ...unknown].slice(0, 4).join("; ")}`;
 
@@ -803,6 +812,7 @@ export function evaluateMigrationEvidence(probe, ledgerStatus, ledgerVersions, d
     version,
     summary: probe.summary,
     classification,
+    predecessorStateVerified,
     inLedger: ledgerStatus === "PRESENT" ? inLedger : null,
     checksPassed: passed.length,
     checksFailed: failed.length,
@@ -1335,6 +1345,7 @@ export function buildSanitizedReconciliationSummary(report) {
       version: m.version,
       file: m.file,
       classification: m.classification,
+      predecessorStateVerified: Boolean(m.predecessorStateVerified),
       inLedger: m.inLedger ?? null,
       checksPassed: m.checksPassed ?? 0,
       checksFailed: m.checksFailed ?? 0,

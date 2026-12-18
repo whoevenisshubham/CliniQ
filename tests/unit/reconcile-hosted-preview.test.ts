@@ -592,9 +592,11 @@ describe("M8.4.1 complete hosted reconciliation manifest, classifier & connectio
     const probe23 = FORWARD_MIGRATION_PROBES.find((p) => p.order === 23)!;
     expect(probe23.file).toBe("supabase/migrations/202612180001_revoke_public_consultation_rpc_execute.sql");
 
-    // Migration 16 remains byte-for-byte unchanged
+    // Migration 16 updated in M8.6 to close PUBLIC, anon, authenticated EXECUTE before order 23
     const m16Order = rolloutPlan.executionOrder.find((e: { order: number }) => e.order === 16);
-    expect(m16Order?.committedSha256).toBe("b8bc664a2d97da0404cebee1eb9ae11c16ee70f886b7877f02b8f420c0c084c4");
+    expect(m16Order?.matchesCommitted).toBe(true);
+    const m16Sql = readFileSync(path.join(process.cwd(), probe16.file), "utf8");
+    expect(m16Sql).toMatch(/FROM PUBLIC,\s*anon,\s*authenticated;/);
 
     // Migration 23 source invariants
     const m23Sql = readFileSync(path.join(process.cwd(), probe23.file), "utf8");
@@ -709,6 +711,16 @@ describe("M8.4.1 complete hosted reconciliation manifest, classifier & connectio
     const probe19 = FORWARD_MIGRATION_PROBES.find((p) => p.order === 19)!;
     expect(evaluateMigrationEvidence(probe18, "ABSENT", null, pred18Catalog).classification).toBe("NOT_APPLIED");
     expect(evaluateMigrationEvidence(probe19, "ABSENT", null, pred18Catalog).classification).toBe("NOT_APPLIED");
+
+    // Mixed target/predecessor index (idx_demo_sessions_auth_session present while idx_patients_demo_workspace missing) => PARTIAL_UNTRACKED
+    const mixedIdx18 = structuredClone(pred18Catalog);
+    mixedIdx18.indexes.push({ schema: "public", table: "demo_sessions", name: "idx_demo_sessions_auth_session", isUnique: false, isValid: true, indexdef: "CREATE INDEX idx_demo_sessions_auth_session ON public.demo_sessions (auth_session_id)" });
+    expect(evaluateMigrationEvidence(probe18, "ABSENT", null, mixedIdx18).classification).toBe("PARTIAL_UNTRACKED");
+
+    // Target index present while required M7.2 columns absent => PARTIAL_UNTRACKED on order 19
+    const mixedIdx19 = structuredClone(pred18Catalog);
+    mixedIdx19.indexes.push({ schema: "public", table: "demo_storage_cleanup_queue", name: "idx_demo_storage_cleanup_claim", isUnique: false, isValid: true, indexdef: "CREATE INDEX idx_demo_storage_cleanup_claim ON public.demo_storage_cleanup_queue (status)" });
+    expect(evaluateMigrationEvidence(probe19, "ABSENT", null, mixedIdx19).classification).toBe("PARTIAL_UNTRACKED");
 
     // /api/build validates actual sourceSha (40-hex) + parserSha256 (64-hex)
     const validBuild = await probePreviewBuildHttp("https://cliniqplus.vercel.app", {

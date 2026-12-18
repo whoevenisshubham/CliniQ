@@ -524,6 +524,7 @@ export const FORWARD_MIGRATION_PROBES = [
     ],
     indexes: [
       { schema: "public", table: "patients", name: "idx_patients_demo_workspace", mustBeValid: true, defIncludes: ["demo_workspace_id IS NOT NULL"] },
+      { schema: "public", table: "demo_sessions", name: "idx_demo_sessions_auth_session", mustBeValid: true, supersededByIndex: "public.idx_demo_sessions_active_owner_auth_uniq" },
     ],
     triggers: [
       { schema: "public", table: "patients", name: "trg_protect_baseline_patients", functionSchema: "private", functionName: "protect_baseline_demo_records", timing: "BEFORE", events: ["UPDATE", "DELETE"] },
@@ -548,6 +549,10 @@ export const FORWARD_MIGRATION_PROBES = [
         "public.demo_sessions.retired_at",
         "public.demo_sessions.patient_id",
         "public.patients.demo_workspace_id",
+      ],
+      absentIndexes: [
+        "public.idx_patients_demo_workspace",
+        "public.idx_demo_sessions_auth_session",
       ],
       absentTriggers: [
         "public.patients:trg_protect_baseline_patients",
@@ -613,6 +618,10 @@ export const FORWARD_MIGRATION_PROBES = [
         "public.demo_storage_cleanup_queue.lease_until",
         "public.demo_storage_cleanup_queue.next_retry_at",
       ],
+      absentIndexes: [
+        "public.idx_demo_sessions_active_owner_auth_uniq",
+        "public.idx_demo_storage_cleanup_claim",
+      ],
       absentTriggers: [],
       absentFunctions: [
         "private.current_demo_session_workspace()",
@@ -630,7 +639,7 @@ export const FORWARD_MIGRATION_PROBES = [
       ],
       predecessorConstraints: [],
       predecessorFunctions: [
-        { schema: "private", name: "current_app_user_id", identityArgs: "", expectedFlags: { hasDemoWorkspaceScope: false } },
+        { schema: "private", name: "current_app_user_id", identityArgs: "", expectedFlags: {} },
       ],
     },
   },

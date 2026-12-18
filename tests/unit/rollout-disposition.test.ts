@@ -9,6 +9,11 @@ import {
   validateEvidenceBundle,
 } from "../../scripts/rollout-disposition.mjs";
 import {
+  buildSanitizedReconciliationSummary,
+  classifyForwardMigrations,
+} from "../../scripts/reconcile-hosted-preview.mjs";
+import { FORWARD_MIGRATION_PROBES } from "../../scripts/migration-probes-manifest.mjs";
+import {
   parsePlannerCliArgs,
   resolveSafeRepoPath,
   verifyRolloutProvenance,
@@ -693,5 +698,68 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     expect(
       validateEvidenceBundle({ summary: wrongHttp200, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
     ).toContain(`DEPLOYED_BUILD_SHA_MISMATCH(${"c".repeat(40)})`);
+  });
+
+  it("flows exact order-13 predecessor through classify -> sanitizedSummary -> validateEvidenceBundle -> evaluateRolloutDisposition while rejecting arbitrary drift", () => {
+    const manual = makeValidManualEvidence();
+    const detected = {
+      tables: [],
+      columns: [],
+      constraints: [
+        { schema: "public", table: "speech_operations", name: "speech_operations_duration_ms_check", contype: "c", confdeltype: " ", validated: true, definition: "CHECK (duration_ms <= 60000)" },
+        { schema: "public", table: "speech_operations", name: "speech_operations_byte_count_check", contype: "c", confdeltype: " ", validated: true, definition: "CHECK (byte_count <= 1920044)" },
+      ],
+      indexes: [],
+      triggers: [],
+      policies: [],
+      functions: [
+        { schema: "public", name: "speech_stream_mark", identityArgs: "oid uuid", securityDefiner: true, proconfig: ["search_path=public, pg_temp"], executeRoles: ["service_role"], semanticFlags: { hasPredecessor60sMark: true, hasExtended180sMark: false, hasMsLeaseInterval: false } },
+        { schema: "public", name: "speech_stream_receipt", identityArgs: "oid uuid, sha text, pcm_bytes integer, transcript text, request_id text, raw jsonb", securityDefiner: true, proconfig: ["search_path=public, pg_temp"], executeRoles: ["service_role"], semanticFlags: { hasPredecessor1920kReceipt: true, hasExtended5760kReceipt: false } },
+      ],
+      tableGrants: {},
+      extensions: [],
+      seedEvidence: { status: "INSPECTED", workspaceExists: true, workspaceIsDemo: true, usersMatched: 11, patientsMatched: 6, consultationsMatched: 6, emrVersionsMatched: 4, prescriptionsMatched: 3, documentsMatched: 2, familyMembersMatched: 6, tariffPresent: true, nonDemoConflictCount: 0 },
+      permissionErrors: [],
+    };
+
+    const classified = classifyForwardMigrations(rolloutPlan, null, detected, "ABSENT");
+    const order13 = classified.find((m) => m.order === 13)!;
+    expect(order13.classification).toBe("NOT_APPLIED");
+    expect(order13.predecessorStateVerified).toBe(true);
+    expect(order13.failedChecks).toHaveLength(5);
+
+    const summary = buildSanitizedReconciliationSummary({
+      status: "INSPECTED",
+      sourceSha: EXPECTED_SHA,
+      inspectedAt: "2026-12-18T11:00:00.000Z",
+      targetProjectRef: TARGET_PREVIEW_REF,
+      databaseMeta: { hasMigrationLedger: false },
+      databaseCheck: { connectionMode: "supabase-session-pooler", ledgerStatus: "ABSENT" },
+      httpBuildCheck: { status: "VERIFIED", httpStatus: 200, redirectedToSso: false, buildIdentity: { sourceSha: EXPECTED_SHA, parserSha256: "b".repeat(64) } },
+      migrations: classified.map((m) =>
+        m.order === 13
+          ? m
+          : m.order <= 15
+            ? { ...m, classification: "APPLIED_UNTRACKED", checksPassed: 1, checksFailed: 0, checksUnknown: 0, failedChecks: [], unknownChecks: [] }
+            : { ...m, classification: "NOT_APPLIED", checksPassed: 0, checksFailed: 1, checksUnknown: 0, failedChecks: [`fn:order_${m.order}:missing`], unknownChecks: [] }
+      ),
+      securityAudit: { tablesMissingRls: [], realtimeMessagesRls: true, realtimePolicies: [{}], securityDefinerMissingSearchPath: [], permissivePolicies: [], buckets: [] },
+    });
+
+    const validation = validateEvidenceBundle({ summary, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO });
+    expect(validation.errors).toEqual([]);
+
+    const disp = evaluateRolloutDisposition({ summary, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO });
+    const disp13 = disp.privateReport.migrations.find((m) => m.order === 13)!;
+    expect(disp13.disposition).toBe("APPLY_CANDIDATE");
+    expect(disp13.failedChecks).toHaveLength(5);
+
+    // Arbitrary semantic_drift without predecessorStateVerified is still rejected
+    const forgedSummary = structuredClone(summary);
+    forgedSummary.migrations[12].predecessorStateVerified = false;
+    expect(
+      validateEvidenceBundle({ summary: forgedSummary, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toContain("CONTRADICTORY_NOT_APPLIED_DRIFT(order=13)");
+    expect(FORWARD_MIGRATION_PROBES).toHaveLength(23);
   });
 });

@@ -157,6 +157,14 @@ function validateUniqueStringArray(arr, label, order, errors) {
   return true;
 }
 
+const ORDER_13_PREDECESSOR_ALLOWED_FAILURES = new Set([
+  "constraint:public.speech_operations:speech_operations_duration_ms_check:def_missing(180000)",
+  "constraint:public.speech_operations:speech_operations_byte_count_check:def_missing(5760044)",
+  "fn:public.speech_stream_mark(uuid):semantic_drift(hasExtended180sMark)",
+  "fn:public.speech_stream_mark(uuid):semantic_drift(hasMsLeaseInterval)",
+  "fn:public.speech_stream_receipt(uuid,text,int4,text,text,jsonb):semantic_drift(hasExtended5760kReceipt)",
+]);
+
 function isAbsenceCheckId(checkId) {
   return checkId.endsWith(":missing") || checkId.startsWith("seed:SEED_ABSENT");
 }
@@ -228,7 +236,15 @@ function validateMigrationEntry(m, exp, ledgerStatus, errors) {
       if (unk !== 0 || m.unknownChecks.length !== 0) {
         errors.push(`CONTRADICTORY_NOT_APPLIED_UNKNOWNS(order=${order})`);
       }
-      if (m.failedChecks.some((c) => !isAbsenceCheckId(c))) {
+      if (
+        m.failedChecks.some((c) => {
+          if (isAbsenceCheckId(c)) return false;
+          if (order === 13 && m.predecessorStateVerified === true && ORDER_13_PREDECESSOR_ALLOWED_FAILURES.has(c)) {
+            return false;
+          }
+          return true;
+        })
+      ) {
         errors.push(`CONTRADICTORY_NOT_APPLIED_DRIFT(order=${order})`);
       }
       break;
