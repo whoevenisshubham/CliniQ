@@ -1233,19 +1233,28 @@ export function buildSanitizedReconciliationSummary(report) {
     counts.LEDGER_ONLY > 0 ||
     counts.UNKNOWN > 0;
 
+  const connectionMode = report.databaseCheck?.connectionMode ?? "none";
+
   return {
+    schemaVersion: "2",
     sourceSha: report.sourceSha ?? null,
     targetProjectRef: report.targetProjectRef,
-    connectionMode: report.databaseCheck?.connectionMode ?? "none",
+    connectionMode,
+    remoteSchemaState:
+      report.status === "INSPECTED" && connectionMode !== "none" ? "INSPECTED" : "NOT_VERIFIED",
     inspectedAt: report.inspectedAt,
     classificationTotals: counts,
     migrations: (report.migrations ?? []).map((m) => ({
       order: m.order,
+      version: m.version,
       file: m.file,
       classification: m.classification,
+      inLedger: m.inLedger ?? null,
       checksPassed: m.checksPassed ?? 0,
       checksFailed: m.checksFailed ?? 0,
       checksUnknown: m.checksUnknown ?? 0,
+      failedChecks: Array.isArray(m.failedChecks) ? [...m.failedChecks] : [],
+      unknownChecks: Array.isArray(m.unknownChecks) ? [...m.unknownChecks] : [],
     })),
     securitySummary: report.securityAudit
       ? {

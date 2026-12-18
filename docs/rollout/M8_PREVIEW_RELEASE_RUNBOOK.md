@@ -1,6 +1,6 @@
 # M8 — Hosted Preview Release Runbook (`vjlbulywfkixfdsibqgc`)
 
-**Status:** M8.4.2 privilege remediation & read-only reconciliation verified locally (`codex/v2-containment`), **hosted rollout `NO-GO` (`BLOCKED_CREDENTIALS + BLOCKED_VERCEL_SSO`)** until read-only evidence reconciliation is completed by the owner. **No migrations, settings, or cron jobs have been applied to hosted preview `vjlbulywfkixfdsibqgc`.**
+**Status:** M8.5A deterministic rollout planner & read-only evidence gate verified locally (`codex/v2-containment`), **hosted rollout `NO-GO` (`BLOCKED_CREDENTIALS + BLOCKED_VERCEL_SSO`)** until read-only evidence reconciliation and owner disposition review are completed. **No migrations, settings, or cron jobs have been applied to hosted preview `vjlbulywfkixfdsibqgc`.**
 
 See [`docs/rollout/M8_4_HOSTED_RECONCILIATION.md`](M8_4_HOSTED_RECONCILIATION.md) for the 6-layer verification model, 7-state migration classifications, and owner read-only inspection procedure. Note: CLI and SQL Editor outputs provide **read-only evidence only, never deployment authorization**.
 
@@ -32,28 +32,31 @@ See [`docs/rollout/M8_4_HOSTED_RECONCILIATION.md`](M8_4_HOSTED_RECONCILIATION.md
    - Distinguish **ledger evidence**, **object existence**, **exact definition/overload/trigger/grant match**, **5-state seed integrity**, **security invariants**, and **hosted dashboard settings** before applying anything (`APPLIED_MATCH` vs `NOT_APPLIED` vs `APPLIED_UNTRACKED` vs `PARTIAL_UNTRACKED` vs `APPLIED_DRIFT` vs `LEDGER_ONLY` vs `UNKNOWN`).
    - Run [`scripts/optional-preservation-snapshot.sql`](../../scripts/optional-preservation-snapshot.sql) privately before/after any owner-authorized upgrade to capture canonical row digests cleanly across present and absent tables.
    - Note: `https://cliniqplus.vercel.app/api/build` currently redirects (`302`) to Vercel Deployment Protection (`vercel.com/sso-api`); verify deployed commit identity in an authenticated owner browser session before rollout.
-2. **Backup:** Take a Supabase dashboard backup / `pg_dump --schema-only` of `vjlbulywfkixfdsibqgc` before applying any migration.
-2. **Environment Variables (Names Only):**
+2. **Deterministic Rollout Disposition Plan (Owner Review Gate — Not Execution Authorization):**
+   - Run `npm run plan:rollout -- --write-report --summary` to validate the `schemaVersion: "2"` reconciliation summary and manual dashboard checks (`hostedExecutionAuthorized: false`).
+   - Only `APPLY_CANDIDATE` (`NOT_APPLIED`), `REMEDIATION_CANDIDATE` (narrowly proven order-23 closure of order-16 `anon`/`authenticated` `EXECUTE` drift), and separate `SEED_CANDIDATE` (order 15) may be proposed; `APPLIED_UNTRACKED`, `PARTIAL_UNTRACKED`, `LEDGER_ONLY`, `UNKNOWN`, and unrelated `APPLIED_DRIFT` block rollout.
+3. **Backup:** Take a Supabase dashboard backup / `pg_dump --schema-only` of `vjlbulywfkixfdsibqgc` before applying any migration.
+4. **Environment Variables (Names Only):**
    - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
    - `APP_ORIGIN`, `NEXT_PUBLIC_APP_URL`, `DEMO_SESSION_SECRET` (`>= 32` chars), `CRON_SECRET` (`>= 16` chars)
    - `DEEPGRAM_API_KEY`, `GROQ_API_KEY`, `AI_SPEECH_MODEL`, `AI_TEXT_MODEL`, `OCR_VISION_MODEL`
-3. **Manual Supabase Dashboard Settings:**
+5. **Manual Supabase Dashboard Settings:**
    - **Realtime:** Disable *Allow public access* in Realtime Settings so only private channels (`clinic_queue_private_read`, `extension = 'broadcast'`) are allowed.
    - **Auth:** Configure Google OAuth redirect URI (`https://<preview-domain>/auth/callback`) if `GOOGLE_AUTH_ENABLED=true`.
-4. **Apply & Link (Only After Owner Authorization):**
-   - Apply unapplied migrations from `docs/rollout/generated-rollout-plan.json` in exact `order` (`1..23`).
-   - Run `npm run seed:demo` to link synthetic `@cliniq.demo` Auth accounts.
-   - Run `scripts/optional-rollout-postflight.sql` (read-only) and inspect `realtime.messages` policies for any unexpected permissive `USING (true)`/`WITH CHECK (true)` rules.
-5. **Preflight, Smoke & Gated Live Acceptance Commands:**
+6. **Apply & Link (Only After Explicit Owner Authorization):**
+   - Apply only the owner-approved `APPLY_CANDIDATE` / `REMEDIATION_CANDIDATE` schema migrations from `hosted-rollout-disposition-summary.json` in exact `order` (`1..23`), keeping order 15 (`SEED_CANDIDATE`) separate.
+   - If order 15 was executed as `SEED_CANDIDATE`, run `npm run seed:demo` to link synthetic `@cliniq.demo` Auth accounts.
+   - Run [`scripts/optional-rollout-postflight.sql`](../../scripts/optional-rollout-postflight.sql) (read-only, including `create_consultation_atomic` privilege matrix) and re-run `npm run reconcile:preview -- --write-report` to verify `APPLIED_MATCH`.
+7. **Preflight, Smoke & Gated Live Acceptance Commands:**
    - `npm run provider:acceptance -- --dry-run` (configuration preflight; `0` external calls)
    - `npm run provider:acceptance -- --checklist` (operator status checklist; live & E2E capabilities reported as `NOT_RUN`)
    - `npm run preview:smoke` (verifies `/api/build` on allowlisted preview origin)
    - `ENABLE_REMOTE_REALTIME_ACCEPTANCE=true CONFIRM_REMOTE_SYNTHETIC_MUTATION=true npm run realtime:acceptance -- --live` (requires `vjlbulywfkixfdsibqgc`; verifies Broadcast delivery, explicit denial on cross-session/retired/public channels, and verified synthetic actor cleanup)
    - `ENABLE_LIVE_PROVIDER_ACCEPTANCE=true CONFIRM_LIVE_PROVIDER_SPEND=true npm run provider:acceptance -- --live` (requires `APP_ORIGIN=https://cliniqplus.vercel.app` and `vjlbulywfkixfdsibqgc`; runs bounded connectivity/metadata probes only — E2E STT/extraction/OCR and interactive Google OAuth remain separate manual checks)
-6. **Scheduled Cleanup (Disabled in `vercel.json` until Authorized):**
+8. **Scheduled Cleanup (Disabled in `vercel.json` until Authorized):**
    - **Vercel Cron Jobs:** invokes `GET /api/internal/demo-cleanup` with `Authorization: Bearer $CRON_SECRET`.
    - **External Scheduler (GitHub Actions / cron-job / curl):** invokes `POST /api/internal/demo-cleanup` (or `GET`) with `Authorization: Bearer $CRON_SECRET`.
    - **Failed Outbox Operator Recovery:**
      - Dry-run: `npm run demo:cleanup -- --project-ref=vjlbulywfkixfdsibqgc --dry-run`
      - Apply: `npm run demo:cleanup -- --project-ref=vjlbulywfkixfdsibqgc --confirm-ref=vjlbulywfkixfdsibqgc --apply --ids=<uuid1>`
-7. **Rollback:** Never run destructive down-migrations. Disable optional feature flags (`SPEECH_ENABLED=false`, `OCR_ENABLED=false`, `AI_ENABLED=false`) or pause the cleanup schedule.
+9. **Rollback:** Never run destructive down-migrations. Disable optional feature flags (`SPEECH_ENABLED=false`, `OCR_ENABLED=false`, `AI_ENABLED=false`) or pause the cleanup schedule.

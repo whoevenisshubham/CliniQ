@@ -73,3 +73,19 @@ To obtain actual hosted preview evidence before authorizing any rollout:
 3. If `has_migration_ledger`, `pg_class`/`pg_proc` definitions, and `public.workspaces` checks match a pre-rollout baseline, run [`scripts/optional-preservation-snapshot.sql`](../../scripts/optional-preservation-snapshot.sql) privately before/after any future owner-authorized migration.
 4. Check `https://cliniqplus.vercel.app/api/build` in an authenticated browser session (behind Vercel SSO) plus Supabase Realtime Settings (*Allow public access* OFF) and Vercel Preview env vars (`DEMO_SESSION_SECRET`, `CRON_SECRET`).
 5. **M8.4.2 Source-Level Privilege Remediation (Versioned Migration 23):** The `anon`/`authenticated` `EXECUTE` privilege defect on `public.create_consultation_atomic` (left open by order 16 `202612150001_atomic_consultation_create.sql` revoking `FROM PUBLIC` only) is remediated in source by forward-only migration 23 ([`202612180001_revoke_public_consultation_rpc_execute.sql`](../../supabase/migrations/202612180001_revoke_public_consultation_rpc_execute.sql)), which revokes `PUBLIC`, `anon`, and `authenticated` and grants `EXECUTE` to `service_role` only. Do **not** substitute a one-off SQL Editor mutation for versioned migration 23; the hosted database remains `NOT_VERIFIED` and no hosted migration is authorized until the owner runs read-only reconciliation (`goNoGoStatus: "NO_GO"`).
+
+---
+
+## 6. M8.5A Deterministic Rollout Planner & Nine-Stage Gate
+
+Run `npm run plan:rollout -- --write-report --summary` (using [`scripts/plan-preview-rollout.mjs`](../../scripts/plan-preview-rollout.mjs) and [`scripts/rollout-disposition.mjs`](../../scripts/rollout-disposition.mjs)) to convert `tests/infra/.runtime/hosted-reconciliation-summary.json` (`schemaVersion: "2"`) and manual dashboard evidence (`manualEvidenceSchemaVersion: "1"`) into `hosted-rollout-disposition.json` + `hosted-rollout-disposition-summary.json` (`hostedExecutionAuthorized: false`).
+
+1. **Nine Distinct Release Stages (Never Conflate):** (1) Read-only reconciliation -> (2) Evidence validation (target ref, exact SHA, <= 24h age, session-mode TLS, build SHA, zero secrets/PHI) -> (3) Migration disposition -> (4) Owner review -> (5) Backup and preservation snapshot -> (6) Explicit migration authorization -> (7) Hosted application -> (8) Postflight verification -> (9) Release acceptance.
+2. **Classification-to-Disposition Rules:**
+   - `APPLIED_MATCH` -> `SKIP_VERIFIED`.
+   - `NOT_APPLIED` -> `APPLY_CANDIDATE`.
+   - `APPLIED_UNTRACKED` -> `HOLD_MANUAL_REVIEW` (never safe to rerun automatically; never auto-insert ledger).
+   - `PARTIAL_UNTRACKED`, `LEDGER_ONLY`, `UNKNOWN` -> blocker (`HOLD_MANUAL_REVIEW` / `BLOCKED`).
+   - `APPLIED_DRIFT` -> blocker (`HOLD_MANUAL_REVIEW`), **except** the narrowly proven order-16 (`APPLIED_DRIFT` with exact `anon`/`authenticated` `EXECUTE` drift only) -> order-23 (`REMEDIATION_CANDIDATE`) pair when no unrelated migration has drift or partial/untracked state.
+   - Order 15 (`202612140002_rich_portfolio_seed.sql`) -> separate seed disposition (`SEED_CANDIDATE`, `SEED_VERIFIED`, `HOLD_MANUAL_REVIEW`, or `BLOCKED`), never merged into schema candidates.
+3. **Non-Authorization Guarantee:** Neither local CI rehearsal nor a `PLAN_READY_FOR_OWNER_REVIEW` output authorizes hosted execution (`hostedExecutionAuthorized: false`). `remoteSchemaState` remains `"NOT_VERIFIED"` until the owner runs real read-only inspection; no hosted migration has been applied by M8.5A.

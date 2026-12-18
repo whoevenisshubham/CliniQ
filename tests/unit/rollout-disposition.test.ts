@@ -1,0 +1,497 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  createDefaultManualDashboardEvidence,
+  evaluateRolloutDisposition,
+  EXPECTED_ORDER_16_PRIVILEGE_DRIFT,
+  TARGET_PREVIEW_REF,
+  validateEvidenceBundle,
+} from "../../scripts/rollout-disposition.mjs";
+import { parsePlannerCliArgs } from "../../scripts/plan-preview-rollout.mjs";
+
+const rolloutPlan = JSON.parse(
+  readFileSync(path.join(process.cwd(), "docs/rollout/generated-rollout-plan.json"), "utf8")
+);
+const EXPECTED_SHA = "314ff69fa8e5d951eb3535db39586822ffe41a50";
+const NOW_ISO = "2026-12-18T12:00:00.000Z";
+
+function makeValidManualEvidence(overrides: Record<string, unknown> = {}) {
+  const base = createDefaultManualDashboardEvidence(TARGET_PREVIEW_REF);
+  for (const key of Object.keys(base.checks)) {
+    (base.checks as Record<string, Record<string, unknown>>)[key] = {
+      status: "VERIFIED",
+      verifiedAt: "2026-12-18T11:30:00.000Z",
+      ...(key === "deployedPreviewCommitIdentityVerified" ? { observedSha: EXPECTED_SHA } : {}),
+    };
+  }
+  return { ...base, ...overrides };
+}
+
+function makeValidSummary(overrides: Record<string, unknown> = {}) {
+  const migrations = rolloutPlan.executionOrder.map((m: { order: number; file: string }) => {
+    const version = m.file.split("/").pop()!.split("_")[0];
+    return {
+      order: m.order,
+      version,
+      file: m.file,
+      classification: "APPLIED_MATCH",
+      inLedger: true,
+      checksPassed: 3,
+      checksFailed: 0,
+      checksUnknown: 0,
+      failedChecks: [],
+      unknownChecks: [],
+    };
+  });
+
+  return {
+    schemaVersion: "2",
+    sourceSha: EXPECTED_SHA,
+    targetProjectRef: TARGET_PREVIEW_REF,
+    connectionMode: "supabase-session-pooler",
+    remoteSchemaState: "INSPECTED",
+    inspectedAt: "2026-12-18T11:00:00.000Z",
+    classificationTotals: {
+      APPLIED_MATCH: 23,
+      NOT_APPLIED: 0,
+      APPLIED_DRIFT: 0,
+      PARTIAL_UNTRACKED: 0,
+      APPLIED_UNTRACKED: 0,
+      LEDGER_ONLY: 0,
+      UNKNOWN: 0,
+    },
+    migrations,
+    securitySummary: {
+      tablesMissingRlsCount: 0,
+      realtimeMessagesRls: true,
+      realtimePolicyCount: 1,
+      securityDefinerMissingSearchPathCount: 0,
+      permissivePoliciesCount: 0,
+    },
+    storageMetadata: [],
+    seedStatus: "SEED_COMPLETE",
+    httpBuildCheck: {
+      status: "VERIFIED",
+      httpStatus: 200,
+      redirectedToSso: false,
+      buildIdentity: { commit: EXPECTED_SHA, branch: "codex/v2-containment", builtAt: NOW_ISO },
+    },
+    unresolvedChecks: [],
+    goNoGoStatus: "READY_FOR_OWNER_REVIEW",
+    ...overrides,
+  };
+}
+
+describe("M8.5A deterministic rollout planner & evidence gate", () => {
+  it("validates evidence contract and rejects invalid, stale, future, mismatched, SSO-blocked, or secret/PHI-bearing inputs", () => {
+    const validManual = makeValidManualEvidence();
+
+    // Wrong project ref
+    expect(
+      evaluateRolloutDisposition({
+        summary: makeValidSummary({ targetProjectRef: "wrongref" }),
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).sanitizedSummary
+    ).toMatchObject({ overallStatus: "NO_GO", hostedExecutionAuthorized: false });
+
+    // Wrong source SHA
+    expect(
+      validateEvidenceBundle({
+        summary: makeValidSummary({ sourceSha: "deadbeef" }),
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toContain(`SOURCE_SHA_MISMATCH(deadbeef!=${EXPECTED_SHA})`);
+
+    // Stale > 24h & future timestamp
+    expect(
+      validateEvidenceBundle({
+        summary: makeValidSummary({ inspectedAt: "2026-12-17T10:00:00.000Z" }),
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toContain("STALE_EVIDENCE_OVER_24H");
+    expect(
+      validateEvidenceBundle({
+        summary: makeValidSummary({ inspectedAt: "2026-12-18T13:00:00.000Z" }),
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toContain("FUTURE_INSPECTED_AT");
+
+    // Missing / duplicate / wrong order or version / invalid check counts
+    const baseSummary = makeValidSummary();
+    expect(
+      validateEvidenceBundle({
+        summary: { ...baseSummary, migrations: baseSummary.migrations.slice(0, 22) },
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toEqual(expect.arrayContaining(["MIGRATION_COUNT_MISMATCH(22!=23)", "MISSING_MIGRATION_ORDER(23)"]));
+
+    const dupMigs = [...baseSummary.migrations];
+    dupMigs[22] = { ...dupMigs[0] };
+    expect(
+      validateEvidenceBundle({
+        summary: { ...baseSummary, migrations: dupMigs },
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toEqual(expect.arrayContaining(["DUPLICATE_MIGRATION_ORDER(1)", "MISSING_MIGRATION_ORDER(23)"]));
+
+    const badCountMigs = [...baseSummary.migrations];
+    badCountMigs[0] = { ...badCountMigs[0], checksPassed: -1 };
+    expect(
+      validateEvidenceBundle({
+        summary: { ...baseSummary, migrations: badCountMigs },
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toContain("INVALID_CHECK_COUNTS(order=1)");
+
+    // connectionMode: none, unknown mode, NOT_VERIFIED, Vercel SSO blocked, wrong build SHA, unsupported schemaVersion
+    expect(
+      validateEvidenceBundle({
+        summary: makeValidSummary({ connectionMode: "none", remoteSchemaState: "NOT_VERIFIED" }),
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toEqual(expect.arrayContaining(["REMOTE_SCHEMA_NOT_VERIFIED", "INVALID_CONNECTION_MODE(none)"]));
+
+    expect(
+      validateEvidenceBundle({
+        summary: makeValidSummary({ schemaVersion: "1", connectionMode: "weird-mode" }),
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toEqual(expect.arrayContaining(["UNSUPPORTED_EVIDENCE_SCHEMA_VERSION(1)", "INVALID_CONNECTION_MODE(weird-mode)"]));
+
+    expect(
+      validateEvidenceBundle({
+        summary: makeValidSummary({
+          httpBuildCheck: { status: "BLOCKED_VERCEL_SSO", httpStatus: 302, redirectedToSso: true, buildIdentity: null },
+        }),
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toContain("BUILD_CHECK_NOT_VERIFIED(BLOCKED_VERCEL_SSO)");
+
+    expect(
+      validateEvidenceBundle({
+        summary: makeValidSummary({
+          httpBuildCheck: { status: "VERIFIED", buildIdentity: { commit: "other-sha" } },
+        }),
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toContain("DEPLOYED_BUILD_SHA_MISMATCH(other-sha)");
+
+    // Secret-like & PHI-like fields rejected
+    expect(
+      validateEvidenceBundle({
+        summary: makeValidSummary({ serviceRoleKey: "sb_secret_leaked", patientName: "Priya Sharma" }),
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toEqual(
+      expect.arrayContaining([
+        "FORBIDDEN_KEY(summary.serviceRoleKey)",
+        "FORBIDDEN_VALUE(summary.serviceRoleKey)",
+        "FORBIDDEN_KEY(summary.patientName)",
+      ])
+    );
+
+    // Incomplete manual dashboard evidence -> REVIEW_REQUIRED, not PLAN_READY_FOR_OWNER_REVIEW
+    const pendingManual = createDefaultManualDashboardEvidence(TARGET_PREVIEW_REF);
+    const rev = evaluateRolloutDisposition({
+      summary: makeValidSummary(),
+      manualEvidence: pendingManual,
+      rolloutPlan,
+      expectedSourceSha: EXPECTED_SHA,
+      nowIso: NOW_ISO,
+    });
+    expect(rev.sanitizedSummary.overallStatus).toBe("REVIEW_REQUIRED");
+    expect(rev.sanitizedSummary.hostedExecutionAuthorized).toBe(false);
+  });
+
+  it("maps ordinary classifications deterministically and enforces holds/blocks", () => {
+    const manual = makeValidManualEvidence();
+
+    // All 23 APPLIED_MATCH + verified manual => PLAN_READY_FOR_OWNER_REVIEW (still hostedExecutionAuthorized: false)
+    const allMatch = evaluateRolloutDisposition({
+      summary: makeValidSummary(),
+      manualEvidence: manual,
+      rolloutPlan,
+      expectedSourceSha: EXPECTED_SHA,
+      nowIso: NOW_ISO,
+    });
+    expect(allMatch.sanitizedSummary.overallStatus).toBe("PLAN_READY_FOR_OWNER_REVIEW");
+    expect(allMatch.sanitizedSummary.hostedExecutionAuthorized).toBe(false);
+    expect(allMatch.sanitizedSummary.dispositionCounts.SKIP_VERIFIED).toBe(22);
+    expect(allMatch.sanitizedSummary.seedDisposition.disposition).toBe("SEED_VERIFIED");
+
+    // Mixed APPLIED_MATCH + NOT_APPLIED
+    const mixedSummary = makeValidSummary();
+    mixedSummary.migrations[19].classification = "NOT_APPLIED";
+    mixedSummary.migrations[19].inLedger = false;
+    const mixed = evaluateRolloutDisposition({
+      summary: mixedSummary,
+      manualEvidence: manual,
+      rolloutPlan,
+      expectedSourceSha: EXPECTED_SHA,
+      nowIso: NOW_ISO,
+    });
+    expect(mixed.sanitizedSummary.overallStatus).toBe("PLAN_READY_FOR_OWNER_REVIEW");
+    expect(mixed.sanitizedSummary.orderedSchemaCandidates).toEqual([
+      { order: 20, file: "supabase/migrations/202612170001_m8_realtime_auth_and_cleanup.sql" },
+    ]);
+
+    // APPLIED_UNTRACKED => HOLD_MANUAL_REVIEW + REVIEW_REQUIRED
+    const untrackedSummary = makeValidSummary();
+    untrackedSummary.migrations[16].classification = "APPLIED_UNTRACKED";
+    untrackedSummary.migrations[16].inLedger = false;
+    const untracked = evaluateRolloutDisposition({
+      summary: untrackedSummary,
+      manualEvidence: manual,
+      rolloutPlan,
+      expectedSourceSha: EXPECTED_SHA,
+      nowIso: NOW_ISO,
+    });
+    expect(untracked.sanitizedSummary.overallStatus).toBe("REVIEW_REQUIRED");
+    expect(untracked.privateReport.migrations[16].disposition).toBe("HOLD_MANUAL_REVIEW");
+
+    // LEDGER_ONLY / PARTIAL_UNTRACKED / APPLIED_DRIFT => BLOCKED
+    for (const badClass of ["LEDGER_ONLY", "PARTIAL_UNTRACKED", "APPLIED_DRIFT"]) {
+      const s = makeValidSummary();
+      s.migrations[17].classification = badClass;
+      const res = evaluateRolloutDisposition({
+        summary: s,
+        manualEvidence: manual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      });
+      expect(res.sanitizedSummary.overallStatus).toBe("BLOCKED");
+    }
+
+    // UNKNOWN => NO_GO + BLOCKED disposition
+    const unkSummary = makeValidSummary();
+    unkSummary.migrations[17].classification = "UNKNOWN";
+    unkSummary.migrations[17].checksPassed = 0;
+    unkSummary.migrations[17].checksUnknown = 1;
+    const unkRes = evaluateRolloutDisposition({
+      summary: unkSummary,
+      manualEvidence: manual,
+      rolloutPlan,
+      expectedSourceSha: EXPECTED_SHA,
+      nowIso: NOW_ISO,
+    });
+    expect(unkRes.sanitizedSummary.overallStatus).toBe("NO_GO");
+    expect(unkRes.privateReport.migrations[17].disposition).toBe("BLOCKED");
+  });
+
+  it("enforces the strict 10-condition order-16 / order-23 remediation rule and rejects any deviation", () => {
+    const manual = makeValidManualEvidence();
+
+    // Happy remediation path: order 16 APPLIED_DRIFT with exact 2 forbidden grants + order 23 PARTIAL_UNTRACKED with exact same 2 grants
+    const remSummary = makeValidSummary();
+    remSummary.migrations[15].classification = "APPLIED_DRIFT";
+    remSummary.migrations[15].inLedger = true;
+    remSummary.migrations[15].checksFailed = 2;
+    remSummary.migrations[15].failedChecks = [...EXPECTED_ORDER_16_PRIVILEGE_DRIFT];
+    remSummary.migrations[22].classification = "PARTIAL_UNTRACKED";
+    remSummary.migrations[22].inLedger = false;
+    remSummary.migrations[22].checksFailed = 2;
+    remSummary.migrations[22].failedChecks = [...EXPECTED_ORDER_16_PRIVILEGE_DRIFT];
+
+    const rem = evaluateRolloutDisposition({
+      summary: remSummary,
+      manualEvidence: manual,
+      rolloutPlan,
+      expectedSourceSha: EXPECTED_SHA,
+      nowIso: NOW_ISO,
+    });
+    expect(rem.sanitizedSummary.overallStatus).toBe("PLAN_READY_FOR_OWNER_REVIEW");
+    expect(rem.sanitizedSummary.orderedRemediationCandidates).toEqual([
+      {
+        order: 23,
+        file: "supabase/migrations/202612180001_revoke_public_consultation_rpc_execute.sql",
+        remediatesOrder: 16,
+      },
+    ]);
+    expect(rem.privateReport.migrations[15].classification).toBe("APPLIED_DRIFT");
+
+    // Additional order-16 drift (e.g., PUBLIC grant present or missing service_role) => BLOCKED
+    const extraDrift = makeValidSummary();
+    extraDrift.migrations[15] = {
+      ...remSummary.migrations[15],
+      failedChecks: [...EXPECTED_ORDER_16_PRIVILEGE_DRIFT, "fn:public.create_consultation_atomic:forbidden_grant(PUBLIC)"],
+      checksFailed: 3,
+    };
+    extraDrift.migrations[22] = { ...remSummary.migrations[22] };
+    expect(
+      evaluateRolloutDisposition({
+        summary: extraDrift,
+        manualEvidence: manual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).sanitizedSummary.overallStatus
+    ).toBe("BLOCKED");
+
+    // Unrelated migration drift blocks remediation
+    const unrelatedDrift = structuredClone(remSummary);
+    unrelatedDrift.migrations[10].classification = "APPLIED_DRIFT";
+    expect(
+      evaluateRolloutDisposition({
+        summary: unrelatedDrift,
+        manualEvidence: manual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).sanitizedSummary.overallStatus
+    ).toBe("BLOCKED");
+
+    // Missing privilege evidence (unknownChecks) => NO_GO
+    const unknownPriv = structuredClone(remSummary);
+    unknownPriv.migrations[22].checksUnknown = 1;
+    unknownPriv.migrations[22].unknownChecks = ["fn:create_consultation_atomic:privilege_evidence_missing"];
+    expect(
+      evaluateRolloutDisposition({
+        summary: unknownPriv,
+        manualEvidence: manual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).sanitizedSummary.overallStatus
+    ).toBe("NO_GO");
+  });
+
+  it("handles all 5 order-15 seed outcomes separately from schema candidates", () => {
+    const manual = makeValidManualEvidence();
+
+    const absentSeed = makeValidSummary({ seedStatus: "SEED_ABSENT" });
+    absentSeed.migrations[14].classification = "NOT_APPLIED";
+    absentSeed.migrations[14].inLedger = false;
+    const rAbsent = evaluateRolloutDisposition({
+      summary: absentSeed,
+      manualEvidence: manual,
+      rolloutPlan,
+      expectedSourceSha: EXPECTED_SHA,
+      nowIso: NOW_ISO,
+    });
+    expect(rAbsent.sanitizedSummary.seedDisposition.disposition).toBe("SEED_CANDIDATE");
+    expect(rAbsent.sanitizedSummary.seedDisposition.requiresAuthLink).toBe(true);
+    expect(rAbsent.sanitizedSummary.orderedSchemaCandidates).toEqual([]);
+
+    const completeUntracked = makeValidSummary({ seedStatus: "SEED_COMPLETE" });
+    completeUntracked.migrations[14].classification = "APPLIED_UNTRACKED";
+    completeUntracked.migrations[14].inLedger = false;
+    const rUntracked = evaluateRolloutDisposition({
+      summary: completeUntracked,
+      manualEvidence: manual,
+      rolloutPlan,
+      expectedSourceSha: EXPECTED_SHA,
+      nowIso: NOW_ISO,
+    });
+    expect(rUntracked.sanitizedSummary.seedDisposition.disposition).toBe("HOLD_MANUAL_REVIEW");
+    expect(rUntracked.sanitizedSummary.overallStatus).toBe("REVIEW_REQUIRED");
+
+    for (const badSeed of ["SEED_PARTIAL", "SEED_UNEXPECTED", "INSUFFICIENT_EVIDENCE"]) {
+      const s = makeValidSummary({ seedStatus: badSeed });
+      const r = evaluateRolloutDisposition({
+        summary: s,
+        manualEvidence: manual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      });
+      expect(r.sanitizedSummary.seedDisposition.disposition).toBe("BLOCKED");
+      expect(r.sanitizedSummary.overallStatus).toBe("BLOCKED");
+    }
+  });
+
+  it("is byte-identical deterministic, rejects mutation CLI flags, and keeps SQL preflight/postflight read-only", () => {
+    const summaryA = makeValidSummary();
+    const summaryB = JSON.parse(
+      JSON.stringify({
+        goNoGoStatus: summaryA.goNoGoStatus,
+        migrations: [...summaryA.migrations].reverse(),
+        httpBuildCheck: summaryA.httpBuildCheck,
+        seedStatus: summaryA.seedStatus,
+        inspectedAt: summaryA.inspectedAt,
+        remoteSchemaState: summaryA.remoteSchemaState,
+        connectionMode: summaryA.connectionMode,
+        targetProjectRef: summaryA.targetProjectRef,
+        sourceSha: summaryA.sourceSha,
+        schemaVersion: summaryA.schemaVersion,
+      })
+    );
+    const manual = makeValidManualEvidence();
+    const outA = evaluateRolloutDisposition({ summary: summaryA, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO });
+    const outB = evaluateRolloutDisposition({ summary: summaryB, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO });
+    expect(JSON.stringify(outA)).toBe(JSON.stringify(outB));
+
+    // Zero remote client / fetch imports in pure planner
+    const plannerSrc = readFileSync(path.join(process.cwd(), "scripts/rollout-disposition.mjs"), "utf8");
+    expect(plannerSrc).not.toMatch(/createClient|from\s+["']pg["']|@supabase\/supabase-js|fetch\(/);
+
+    // Rejects mutation flags
+    for (const badFlag of ["--apply", "--execute", "--migrate", "--seed", "--push", "--deploy"]) {
+      expect(() => parsePlannerCliArgs([badFlag])).toThrow(/FORBIDDEN_MUTATION_FLAG/);
+    }
+
+    // Dry-run without evidence returns NO_GO
+    const noEvidence = evaluateRolloutDisposition({
+      summary: null,
+      manualEvidence: createDefaultManualDashboardEvidence(),
+      rolloutPlan,
+      expectedSourceSha: EXPECTED_SHA,
+      nowIso: NOW_ISO,
+    });
+    expect(noEvidence.sanitizedSummary.overallStatus).toBe("NO_GO");
+    expect(noEvidence.sanitizedSummary.hostedExecutionAuthorized).toBe(false);
+
+    // Read-only boundaries on preflight & postflight SQL
+    for (const rel of [
+      "scripts/optional-rollout-preflight.sql",
+      "scripts/optional-rollout-postflight.sql",
+      "scripts/optional-preservation-snapshot.sql",
+    ]) {
+      const sqlText = readFileSync(path.join(process.cwd(), rel), "utf8");
+      expect(sqlText).toMatch(/BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;/);
+      expect(sqlText).toMatch(/SET LOCAL statement_timeout/);
+      expect(sqlText).toMatch(/ROLLBACK;\s*$/);
+      expect(sqlText).not.toMatch(/\b(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE)\b/i);
+    }
+    const postflightSql = readFileSync(path.join(process.cwd(), "scripts/optional-rollout-postflight.sql"), "utf8");
+    expect(postflightSql).toContain("create_consultation_atomic");
+    expect(postflightSql).toContain("aclexplode");
+  });
+});
