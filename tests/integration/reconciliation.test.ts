@@ -209,6 +209,8 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
   it("rehearses Test A (14-version Group A) and Test B (13 baseline + 14 forward = 27 versions) with Supabase CLI migration list on disposable local DBs", () => {
     const dbA = "cliniq_m86_test_a";
     const dbB = "cliniq_m86_test_b";
+    const dbC = "cliniq_m86_test_c";
+    const legacy4 = ["001", "002", "003", "004"];
     const baseline13 = [
       "202610230001", "202610230002", "202610230003", "202610230004", "202610230005",
       "202610230006", "202610230007", "202610230008", "202610230009", "202610230010",
@@ -225,18 +227,11 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
     ];
 
     const parsePendingVersions = (listOutput: string) => {
-      const trimmed = listOutput.trim();
-      if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-        const parsed = JSON.parse(trimmed);
-        const rows = Array.isArray(parsed) ? parsed : parsed.migrations ?? [];
-        return rows
-          .filter((r: Record<string, unknown>) => !r.remote)
-          .map((r: Record<string, unknown>) => String(r.local ?? r.version ?? ""));
-      }
-      return trimmed
+      return listOutput
+        .trim()
         .split(/\r?\n/)
         .map((line) => {
-          const m = line.match(/^\s*[|│]?\s*([0-9]+)\s*[|│]\s*([0-9]*)\s*[|│]/);
+          const m = line.match(/^\s*[|│]?\s*`?\s*([0-9]+)\s*`?\s*[|│]\s*`?\s*([0-9]*)\s*`?\s*[|│]/);
           return m ? [m[1], m[2]] : [];
         })
         .filter((cols) => cols.length === 2 && cols[1] === "")
@@ -245,40 +240,53 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
 
     sql(`DROP DATABASE IF EXISTS ${dbA};`);
     sql(`DROP DATABASE IF EXISTS ${dbB};`);
+    sql(`DROP DATABASE IF EXISTS ${dbC};`);
     sql(`CREATE DATABASE ${dbA};`);
     sql(`CREATE DATABASE ${dbB};`);
+    sql(`CREATE DATABASE ${dbC};`);
     try {
       const urlA = `postgresql://postgres:postgres@127.0.0.1:54322/${dbA}`;
       execFileSync("npx", ["supabase", "migration", "repair", "--status", "applied", "--db-url", urlA, ...forward14], {
         cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       });
-      const listA = execFileSync("npx", ["supabase", "migration", "list", "--db-url", urlA, "--output", "json"], {
+      const listA = execFileSync("npx", ["supabase", "migration", "list", "--db-url", urlA], {
         cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       });
       const pendingA = parsePendingVersions(listA);
-      if (pendingA.length === 0) {
-        throw new Error(`EMPTY_PENDING_A_RAW:\n${listA}`);
-      }
-      // Test A proves the 13 accepted-baseline versions remain pending if omitted from Group A
       for (const b of baseline13) {
         expect(pendingA).toContain(b);
+      }
+      for (const l of legacy4) {
+        expect(pendingA).toContain(l);
       }
 
       const urlB = `postgresql://postgres:postgres@127.0.0.1:54322/${dbB}`;
       execFileSync("npx", ["supabase", "migration", "repair", "--status", "applied", "--db-url", urlB, ...baseline13, ...forward14], {
         cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       });
-      const listB = execFileSync("npx", ["supabase", "migration", "list", "--db-url", urlB, "--output", "json"], {
+      const listB = execFileSync("npx", ["supabase", "migration", "list", "--db-url", urlB], {
         cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       });
       const pendingB = parsePendingVersions(listB);
-      if (pendingB.length !== expectedPending9.length) {
-        throw new Error(`UNEXPECTED_PENDING_B(${JSON.stringify(pendingB)}):\n${listB}`);
+      // Proves 001..004 (5 files, with 002 appearing twice) are NOT ignored by CLI 2.122.0
+      expect(pendingB).toEqual(["001", "002", "002", "003", "004", ...expectedPending9]);
+
+      const urlC = `postgresql://postgres:postgres@127.0.0.1:54322/${dbC}`;
+      execFileSync("npx", ["supabase", "migration", "repair", "--status", "applied", "--db-url", urlC, ...legacy4, ...baseline13, ...forward14], {
+        cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      });
+      const listC = execFileSync("npx", ["supabase", "migration", "list", "--db-url", urlC], {
+        cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      });
+      const pendingC = parsePendingVersions(listC);
+      if (pendingC.length !== expectedPending9.length) {
+        throw new Error(`UNEXPECTED_PENDING_C(${JSON.stringify(pendingC)}):\n${listC}`);
       }
-      expect(pendingB).toEqual(expectedPending9);
+      expect(pendingC).toEqual(expectedPending9);
     } finally {
       sql(`DROP DATABASE IF EXISTS ${dbA};`);
       sql(`DROP DATABASE IF EXISTS ${dbB};`);
+      sql(`DROP DATABASE IF EXISTS ${dbC};`);
     }
   });
 });
