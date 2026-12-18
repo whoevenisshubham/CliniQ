@@ -42,7 +42,14 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
     expect(classified).toHaveLength(22);
 
     for (const m of classified.filter((x) => x.order !== 15)) {
-      if (!hasRealtimeMessages && (m.order === 20 || m.order === 21)) {
+      if (m.order === 16) {
+        // 202612150001 only revoked FROM PUBLIC, leaving Supabase default EXECUTE grants for anon & authenticated
+        expect(m.failedChecks).toEqual([
+          "fn:public.create_consultation_atomic(uuid,uuid,uuid,text,text,text,uuid,text,jsonb,uuid,text,text,timestamptz,text):forbidden_grant(anon)",
+          "fn:public.create_consultation_atomic(uuid,uuid,uuid,text,text,text,uuid,text,jsonb,uuid,text,text,timestamptz,text):forbidden_grant(authenticated)",
+        ]);
+        expect(m.classification).toBe("PARTIAL_UNTRACKED");
+      } else if (!hasRealtimeMessages && (m.order === 20 || m.order === 21)) {
         // tests/infra/supabase/config.toml sets [realtime] enabled = false, so realtime.messages does not exist locally
         expect(m.failedChecks).toEqual(["policy:realtime.messages:clinic_queue_private_read:missing"]);
         expect(m.classification).toBe("PARTIAL_UNTRACKED");
