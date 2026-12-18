@@ -1,6 +1,6 @@
 # M8 — Hosted Preview Release Runbook (`vjlbulywfkixfdsibqgc`)
 
-**Status:** M8.5A deterministic rollout planner & read-only evidence gate verified locally (`codex/v2-containment`), **hosted rollout `NO-GO` (`BLOCKED_CREDENTIALS + BLOCKED_VERCEL_SSO`)** until read-only evidence reconciliation and owner disposition review are completed. **No migrations, settings, or cron jobs have been applied to hosted preview `vjlbulywfkixfdsibqgc`.**
+**Status:** M8.5A.1 evidence-integrity planner & optional-object read-only SQL safety verified locally (`codex/v2-containment`), **hosted rollout `NO-GO` (`BLOCKED_CREDENTIALS + BLOCKED_VERCEL_SSO`)** until read-only evidence reconciliation and owner disposition review are completed. **No migrations, settings, or cron jobs have been applied to hosted preview `vjlbulywfkixfdsibqgc`.**
 
 See [`docs/rollout/M8_4_HOSTED_RECONCILIATION.md`](M8_4_HOSTED_RECONCILIATION.md) for the 6-layer verification model, 7-state migration classifications, and owner read-only inspection procedure. Note: CLI and SQL Editor outputs provide **read-only evidence only, never deployment authorization**.
 

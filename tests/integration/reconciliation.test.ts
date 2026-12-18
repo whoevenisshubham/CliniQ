@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { localConfiguration, root, sql } from "../../scripts/local-supabase.mjs";
+import { container, localConfiguration, root, sql } from "../../scripts/local-supabase.mjs";
 import {
   classifyForwardMigrations,
   inspectLocalPostgresForTest,
@@ -93,5 +94,87 @@ describe("M8.4.1 Read-only SQL & PostgreSQL catalog reconciliation against real 
     expect(parsed.anon_exec).toBe(false);
     expect(parsed.authenticated_exec).toBe(false);
     expect(parsed.service_role_exec).toBe(true);
+  });
+
+  it("executes optional-rollout-preflight.sql and optional-rollout-postflight.sql safely across absent, partial, and complete optional schemas under READ ONLY", () => {
+    const preflightSql = readFileSync(path.join(root, "scripts/optional-rollout-preflight.sql"), "utf8");
+    const postflightSql = readFileSync(path.join(root, "scripts/optional-rollout-postflight.sql"), "utf8");
+
+    // 1. Complete isolated schema (including storage.buckets, baseline, optional schema, order-23 corrected grants)
+    const livePreflight = sql(preflightSql);
+    expect(livePreflight).toContain("clinical-documents");
+    const livePostflight = sql(postflightSql);
+    expect(livePostflight).toContain("create_consultation_atomic");
+    expect(livePostflight).toContain("optional_capabilities");
+
+    // 2. Disposable database inside isolated container: empty -> partial -> order-23 drifted -> order-23 corrected + READ ONLY & permission error checks
+    const testDb = "cliniq_m85a_sql_test";
+    const runOnDb = (db: string, query: string) =>
+      execFileSync(
+        "docker",
+        ["exec", "-i", container, "psql", "-X", "-q", "-U", "postgres", "-d", db, "-v", "ON_ERROR_STOP=1", "-At"],
+        { input: query, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }
+      ).trim();
+
+    sql(`DROP DATABASE IF EXISTS ${testDb};`);
+    sql(`CREATE DATABASE ${testDb};`);
+    try {
+      // (a) Absent optional tables, absent optional functions, absent storage.buckets
+      const emptyPre = runOnDb(testDb, preflightSql);
+      expect(emptyPre).toContain("STORAGE_BUCKETS_ABSENT");
+      const emptyPost = runOnDb(testDb, postflightSql);
+      expect(emptyPost).toContain("ABSENT");
+      expect(emptyPost).toContain("STORAGE_BUCKETS_ABSENT");
+
+      // (b) Partial schema: create public.consultations + create_consultation_atomic WITHOUT order-23 revoke (drifted)
+      runOnDb(
+        testDb,
+        `
+        CREATE SCHEMA IF NOT EXISTS private;
+        CREATE FUNCTION private.validate_clinical_snapshot(s jsonb) RETURNS void LANGUAGE plpgsql AS $$ BEGIN END; $$;
+        CREATE TABLE public.consultations (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          patient_id uuid, doctor_id uuid, workspace_id uuid,
+          consultation_type text, chief_complaint text, mode text,
+          status text, started_at timestamptz, consent_recorded boolean, revision integer
+        );
+        CREATE TABLE public.clinical_drafts (consultation_id uuid, revision integer, snapshot jsonb, provenance jsonb, updated_by uuid);
+        CREATE TABLE public.audit_log (id uuid, consultation_id uuid, event_type text, actor_id uuid, actor_role text, payload jsonb, timestamp timestamptz, hash text, previous_hash text, workspace_id uuid, sequence_no integer, event_version integer);
+        CREATE FUNCTION public.create_consultation_atomic(
+          p_patient_id uuid, p_doctor_id uuid, p_workspace_id uuid, p_consultation_type text, p_chief_complaint text, p_mode text,
+          p_actor_id uuid, p_actor_role text, p_snapshot jsonb, p_audit_id uuid, p_audit_hash text, p_previous_hash text, p_started_at timestamptz, p_idempotency_key text DEFAULT NULL
+        ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$ BEGIN RETURN '{}'::jsonb; END; $$;
+        REVOKE ALL ON FUNCTION public.create_consultation_atomic(uuid,uuid,uuid,text,text,text,uuid,text,jsonb,uuid,text,text,timestamptz,text) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION public.create_consultation_atomic(uuid,uuid,uuid,text,text,text,uuid,text,jsonb,uuid,text,text,timestamptz,text) TO anon, authenticated, service_role;
+        `
+      );
+      const driftedPost = runOnDb(testDb, postflightSql);
+      expect(driftedPost).toContain("create_consultation_atomic|");
+      expect(driftedPost).toContain("|f|t|t|t"); // public_execute=f, anon=t, authenticated=t, service_role=t
+
+      // (c) Apply order-23 revoke => corrected matrix (f|f|f|t)
+      const m23Sql = readFileSync(
+        path.join(root, "supabase/migrations/202612180001_revoke_public_consultation_rpc_execute.sql"),
+        "utf8"
+      );
+      runOnDb(testDb, m23Sql);
+      const fixedPost = runOnDb(testDb, postflightSql);
+      expect(fixedPost).toContain("|f|f|f|t"); // public_execute=f, anon=f, authenticated=f, service_role=t
+
+      // (d) Read-only transaction enforcement & rollback after error (no writes)
+      expect(() =>
+        runOnDb(
+          testDb,
+          "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY; CREATE TABLE public.should_fail(x int); ROLLBACK;"
+        )
+      ).toThrow(/read-only transaction/i);
+
+      // (e) Permission error on restricted role
+      expect(() =>
+        runOnDb(testDb, "SET LOCAL ROLE anon; SELECT * FROM pg_authid;")
+      ).toThrow(/permission denied/i);
+    } finally {
+      sql(`DROP DATABASE IF EXISTS ${testDb};`);
+    }
   });
 });

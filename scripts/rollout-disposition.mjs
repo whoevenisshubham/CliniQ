@@ -1,4 +1,4 @@
-// Pure, deterministic, fail-closed rollout disposition engine (M8.5A).
+// Pure, deterministic, fail-closed rollout disposition engine (M8.5A / M8.5A.1).
 // Zero database clients, zero HTTP requests, zero Supabase imports, zero execution capability.
 
 export const EVIDENCE_SCHEMA_VERSION = "2";
@@ -7,6 +7,7 @@ export const DISPOSITION_SCHEMA_VERSION = "1";
 export const TARGET_PREVIEW_REF = "vjlbulywfkixfdsibqgc";
 export const MAX_EVIDENCE_AGE_MS = 24 * 60 * 60 * 1000;
 export const FUTURE_CLOCK_SKEW_MS = 60 * 1000;
+export const HEX_40_RE = /^[a-f0-9]{40}$/;
 
 export const ALLOWED_CONNECTION_MODES = new Set([
   "supabase-direct-session",
@@ -21,6 +22,14 @@ export const VALID_CLASSIFICATIONS = new Set([
   "APPLIED_UNTRACKED",
   "LEDGER_ONLY",
   "UNKNOWN",
+]);
+
+export const VALID_SEED_STATES = new Set([
+  "SEED_ABSENT",
+  "SEED_PARTIAL",
+  "SEED_COMPLETE",
+  "SEED_UNEXPECTED",
+  "INSUFFICIENT_EVIDENCE",
 ]);
 
 export const CREATE_CONSULTATION_ATOMIC_SIG =
@@ -39,6 +48,8 @@ export const REQUIRED_MANUAL_CHECKS = [
   "vercelPreviewEnvVarsVerified",
   "deployedPreviewCommitIdentityVerified",
 ];
+
+const REQUIRED_MANUAL_CHECK_SET = new Set(REQUIRED_MANUAL_CHECKS);
 
 const FORBIDDEN_KEY_RE =
   /^(password|secret|token|service_role|serviceRole|serviceRoleKey|anonKey|apiKey|databaseUrl|connectionString|oauthClientSecret|clientSecret|cookie|jwt|authorization|patientName|patientEmail|patientPhone|dob|chiefComplaint|transcript|clinicalNote|ssn|aadhaar|rawRecords?|prosrc)$/i;
@@ -101,6 +112,10 @@ function isPlainObject(v) {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
 }
 
+function isNonNegInt(v) {
+  return Number.isInteger(v) && v >= 0;
+}
+
 function parseIsoMs(value) {
   if (typeof value !== "string" || !value.trim()) return null;
   const ms = Date.parse(value);
@@ -119,6 +134,136 @@ function arraysEqual(a, b) {
   return true;
 }
 
+function validateUniqueStringArray(arr, label, order, errors) {
+  if (!Array.isArray(arr)) {
+    errors.push(`MALFORMED_${label}_ARRAY(order=${order})`);
+    return false;
+  }
+  const seen = new Set();
+  for (const item of arr) {
+    if (typeof item !== "string" || !item.trim()) {
+      errors.push(`INVALID_${label}_ENTRY(order=${order})`);
+      return false;
+    }
+    if (seen.has(item)) {
+      errors.push(`DUPLICATE_${label}_ENTRY(order=${order}:${item})`);
+      return false;
+    }
+    seen.add(item);
+  }
+  return true;
+}
+
+function isAbsenceCheckId(checkId) {
+  return checkId.endsWith(":missing") || checkId.startsWith("seed:SEED_ABSENT");
+}
+
+/**
+ * Validates per-migration check-array integrity and classification-to-ledger consistency.
+ */
+function validateMigrationEntry(m, exp, errors) {
+  const order = m.order;
+  if (m.file !== exp.file) {
+    errors.push(`MIGRATION_PATH_MISMATCH(order=${order})`);
+  }
+  const expVersion = exp.file.split("/").pop()?.split("_")[0];
+  if (m.version !== expVersion) {
+    errors.push(`MIGRATION_VERSION_MISMATCH(order=${order})`);
+  }
+  if (!VALID_CLASSIFICATIONS.has(m.classification)) {
+    errors.push(`INVALID_CLASSIFICATION(order=${order}:${String(m.classification)})`);
+    return;
+  }
+  if (m.classification === "UNKNOWN") {
+    errors.push(`UNKNOWN_CLASSIFICATION(order=${order})`);
+  }
+
+  const passed = m.checksPassed;
+  const failed = m.checksFailed;
+  const unk = m.checksUnknown;
+  const countsValid =
+    isNonNegInt(passed) &&
+    isNonNegInt(failed) &&
+    isNonNegInt(unk) &&
+    passed + failed + unk > 0;
+  if (!countsValid) {
+    errors.push(`INVALID_CHECK_COUNTS(order=${order})`);
+  }
+
+  const failedArrOk = validateUniqueStringArray(m.failedChecks, "FAILED_CHECKS", order, errors);
+  const unknownArrOk = validateUniqueStringArray(m.unknownChecks, "UNKNOWN_CHECKS", order, errors);
+
+  if (failedArrOk && isNonNegInt(failed) && m.failedChecks.length !== failed) {
+    errors.push(`FAILED_COUNT_ARRAY_MISMATCH(order=${order}:${failed}!=${m.failedChecks.length})`);
+  }
+  if (unknownArrOk && isNonNegInt(unk) && m.unknownChecks.length !== unk) {
+    errors.push(`UNKNOWN_COUNT_ARRAY_MISMATCH(order=${order}:${unk}!=${m.unknownChecks.length})`);
+  }
+  if ((unk ?? 0) > 0 || (Array.isArray(m.unknownChecks) && m.unknownChecks.length > 0)) {
+    errors.push(`UNRESOLVED_UNKNOWN_CHECKS(order=${order})`);
+  }
+
+  if (m.inLedger !== true && m.inLedger !== false && m.inLedger !== null) {
+    errors.push(`INVALID_IN_LEDGER_VALUE(order=${order})`);
+  }
+
+  if (!failedArrOk || !unknownArrOk || !countsValid) return;
+
+  switch (m.classification) {
+    case "APPLIED_MATCH":
+      if (m.inLedger !== true) {
+        errors.push(`CONTRADICTORY_APPLIED_MATCH_LEDGER(order=${order})`);
+      }
+      if (failed !== 0 || m.failedChecks.length !== 0 || unk !== 0 || m.unknownChecks.length !== 0) {
+        errors.push(`CONTRADICTORY_APPLIED_MATCH_CHECKS(order=${order})`);
+      }
+      break;
+    case "NOT_APPLIED":
+      if (m.inLedger !== false) {
+        errors.push(`CONTRADICTORY_NOT_APPLIED_LEDGER(order=${order})`);
+      }
+      if (unk !== 0 || m.unknownChecks.length !== 0) {
+        errors.push(`CONTRADICTORY_NOT_APPLIED_UNKNOWNS(order=${order})`);
+      }
+      if (m.failedChecks.some((c) => !isAbsenceCheckId(c))) {
+        errors.push(`CONTRADICTORY_NOT_APPLIED_DRIFT(order=${order})`);
+      }
+      break;
+    case "APPLIED_DRIFT":
+      if (m.inLedger !== true) {
+        errors.push(`CONTRADICTORY_APPLIED_DRIFT_LEDGER(order=${order})`);
+      }
+      if (m.failedChecks.length === 0) {
+        errors.push(`CONTRADICTORY_APPLIED_DRIFT_NO_FAILURES(order=${order})`);
+      }
+      break;
+    case "PARTIAL_UNTRACKED":
+      if (m.inLedger !== false) {
+        errors.push(`CONTRADICTORY_PARTIAL_UNTRACKED_LEDGER(order=${order})`);
+      }
+      if (m.failedChecks.length === 0) {
+        errors.push(`CONTRADICTORY_PARTIAL_UNTRACKED_NO_FAILURES(order=${order})`);
+      }
+      break;
+    case "APPLIED_UNTRACKED":
+      if (m.inLedger !== false) {
+        errors.push(`CONTRADICTORY_APPLIED_UNTRACKED_LEDGER(order=${order})`);
+      }
+      if (failed !== 0 || m.failedChecks.length !== 0 || unk !== 0 || m.unknownChecks.length !== 0 || passed === 0) {
+        errors.push(`CONTRADICTORY_APPLIED_UNTRACKED_CHECKS(order=${order})`);
+      }
+      break;
+    case "LEDGER_ONLY":
+      if (m.inLedger !== true) {
+        errors.push(`CONTRADICTORY_LEDGER_ONLY_LEDGER(order=${order})`);
+      }
+      if (m.failedChecks.length === 0) {
+        errors.push(`CONTRADICTORY_LEDGER_ONLY_NO_ABSENCE(order=${order})`);
+      }
+      break;
+  }
+}
+
 /**
  * Validates both the sanitized reconciliation summary and manual owner dashboard evidence.
  * @param {{ summary: Record<string, any> | null; manualEvidence?: Record<string, any> | null; rolloutPlan: Record<string, any>; expectedSourceSha?: string | null; nowIso?: string }} input
@@ -134,9 +279,18 @@ export function validateEvidenceBundle({
   const manualPending = [];
   const nowMs = parseIsoMs(nowIso) ?? Date.now();
 
-  if (!isPlainObject(rolloutPlan) || !Array.isArray(rolloutPlan.executionOrder)) {
+  if (
+    !isPlainObject(rolloutPlan) ||
+    !Array.isArray(rolloutPlan.executionOrder) ||
+    rolloutPlan.targetProjectRef !== TARGET_PREVIEW_REF ||
+    rolloutPlan.forwardMigrationCount !== rolloutPlan.executionOrder.length
+  ) {
     errors.push("INVALID_ROLLOUT_PLAN");
     return { valid: false, errors, manualValid: false, manualPending };
+  }
+
+  if (!expectedSourceSha || !HEX_40_RE.test(expectedSourceSha)) {
+    errors.push(`INVALID_EXPECTED_SOURCE_SHA(${String(expectedSourceSha ?? "missing")})`);
   }
 
   if (!isPlainObject(summary)) {
@@ -160,8 +314,10 @@ export function validateEvidenceBundle({
     errors.push(`TARGET_PROJECT_MISMATCH(${String(summary.targetProjectRef ?? "missing")})`);
   }
 
-  if (!expectedSourceSha || summary.sourceSha !== expectedSourceSha) {
-    errors.push(`SOURCE_SHA_MISMATCH(${String(summary.sourceSha ?? "missing")}!=${String(expectedSourceSha ?? "missing")})`);
+  if (typeof summary.sourceSha !== "string" || !HEX_40_RE.test(summary.sourceSha)) {
+    errors.push(`INVALID_SOURCE_SHA(${String(summary.sourceSha ?? "missing")})`);
+  } else if (expectedSourceSha && summary.sourceSha !== expectedSourceSha) {
+    errors.push(`SOURCE_SHA_MISMATCH(${summary.sourceSha}!=${expectedSourceSha})`);
   }
 
   const inspectedMs = parseIsoMs(summary.inspectedAt);
@@ -173,8 +329,8 @@ export function validateEvidenceBundle({
     errors.push("STALE_EVIDENCE_OVER_24H");
   }
 
-  if (summary.remoteSchemaState === "NOT_VERIFIED") {
-    errors.push("REMOTE_SCHEMA_NOT_VERIFIED");
+  if (summary.remoteSchemaState !== "INSPECTED") {
+    errors.push(`REMOTE_SCHEMA_NOT_INSPECTED(${String(summary.remoteSchemaState ?? "missing")})`);
   }
 
   if (!ALLOWED_CONNECTION_MODES.has(summary.connectionMode)) {
@@ -184,7 +340,8 @@ export function validateEvidenceBundle({
   if (summary.httpBuildCheck?.status !== "VERIFIED") {
     errors.push(`BUILD_CHECK_NOT_VERIFIED(${String(summary.httpBuildCheck?.status ?? "missing")})`);
   } else if (
-    !summary.httpBuildCheck?.buildIdentity?.commit ||
+    typeof summary.httpBuildCheck?.buildIdentity?.commit !== "string" ||
+    !HEX_40_RE.test(summary.httpBuildCheck.buildIdentity.commit) ||
     summary.httpBuildCheck.buildIdentity.commit !== expectedSourceSha
   ) {
     errors.push(
@@ -192,8 +349,60 @@ export function validateEvidenceBundle({
     );
   }
 
+  if (!Array.isArray(summary.unresolvedChecks) || summary.unresolvedChecks.length > 0) {
+    errors.push("NON_EMPTY_OR_MISSING_UNRESOLVED_CHECKS");
+  }
+
+  if (summary.goNoGoStatus !== "READY_FOR_OWNER_REVIEW") {
+    errors.push(`RECONCILIATION_NOT_READY(${String(summary.goNoGoStatus ?? "missing")})`);
+  }
+
+  if (!VALID_SEED_STATES.has(summary.seedStatus)) {
+    errors.push(`INVALID_SEED_STATUS(${String(summary.seedStatus ?? "missing")})`);
+  }
+
+  // Validate securitySummary completeness (missing fields are never treated as 0)
+  if (!isPlainObject(summary.securitySummary)) {
+    errors.push("MISSING_SECURITY_SUMMARY");
+  } else {
+    const sec = summary.securitySummary;
+    if (!isNonNegInt(sec.tablesMissingRlsCount)) errors.push("INVALID_SECURITY_FIELD(tablesMissingRlsCount)");
+    if (!isNonNegInt(sec.securityDefinerMissingSearchPathCount)) {
+      errors.push("INVALID_SECURITY_FIELD(securityDefinerMissingSearchPathCount)");
+    }
+    if (!isNonNegInt(sec.permissivePoliciesCount)) errors.push("INVALID_SECURITY_FIELD(permissivePoliciesCount)");
+    if (!isNonNegInt(sec.realtimePolicyCount)) errors.push("INVALID_SECURITY_FIELD(realtimePolicyCount)");
+    if (typeof sec.realtimeMessagesRls !== "boolean") {
+      errors.push("INVALID_SECURITY_FIELD(realtimeMessagesRls)");
+    } else if (!sec.realtimeMessagesRls) {
+      errors.push("REALTIME_MESSAGES_RLS_DISABLED");
+    }
+  }
+
+  // Validate storageMetadata structure
+  if (!Array.isArray(summary.storageMetadata)) {
+    errors.push("INVALID_STORAGE_METADATA");
+  } else {
+    for (const b of summary.storageMetadata) {
+      if (!isPlainObject(b) || typeof b.id !== "string" || typeof b.public !== "boolean") {
+        errors.push("INVALID_STORAGE_BUCKET_ENTRY");
+        break;
+      }
+    }
+  }
+
   const expectedOrder = rolloutPlan.executionOrder;
   const migrations = Array.isArray(summary.migrations) ? summary.migrations : null;
+  const actualClassCounts = {
+    APPLIED_MATCH: 0,
+    NOT_APPLIED: 0,
+    APPLIED_DRIFT: 0,
+    PARTIAL_UNTRACKED: 0,
+    APPLIED_UNTRACKED: 0,
+    LEDGER_ONLY: 0,
+    UNKNOWN: 0,
+  };
+
   if (!migrations) {
     errors.push("MISSING_MIGRATIONS_LIST");
   } else {
@@ -218,43 +427,53 @@ export function validateEvidenceBundle({
       }
       seenFiles.add(m.file);
 
+      if (VALID_CLASSIFICATIONS.has(m.classification)) {
+        actualClassCounts[m.classification] += 1;
+      }
+
       const exp = expectedByOrder.get(m.order);
       if (!exp) {
         errors.push(`UNEXPECTED_MIGRATION_ORDER(${m.order})`);
         continue;
       }
-      if (m.file !== exp.file) {
-        errors.push(`MIGRATION_PATH_MISMATCH(order=${m.order})`);
-      }
-      const expVersion = exp.file.split("/").pop()?.split("_")[0];
-      if (m.version !== expVersion) {
-        errors.push(`MIGRATION_VERSION_MISMATCH(order=${m.order})`);
-      }
-      if (!VALID_CLASSIFICATIONS.has(m.classification)) {
-        errors.push(`INVALID_CLASSIFICATION(order=${m.order}:${String(m.classification)})`);
-      }
-      if (m.classification === "UNKNOWN") {
-        errors.push(`UNKNOWN_CLASSIFICATION(order=${m.order})`);
-      }
-      const passed = m.checksPassed;
-      const failed = m.checksFailed;
-      const unk = m.checksUnknown;
-      if (
-        !Number.isInteger(passed) || passed < 0 ||
-        !Number.isInteger(failed) || failed < 0 ||
-        !Number.isInteger(unk) || unk < 0 ||
-        passed + failed + unk === 0
-      ) {
-        errors.push(`INVALID_CHECK_COUNTS(order=${m.order})`);
-      }
-      if ((unk ?? 0) > 0 || (Array.isArray(m.unknownChecks) && m.unknownChecks.length > 0)) {
-        errors.push(`UNRESOLVED_UNKNOWN_CHECKS(order=${m.order})`);
-      }
+      validateMigrationEntry(m, exp, errors);
     }
 
     for (const exp of expectedOrder) {
       if (!seenOrders.has(exp.order)) {
         errors.push(`MISSING_MIGRATION_ORDER(${exp.order})`);
+      }
+    }
+
+    // Cross-check classificationTotals against actual counts and expected total
+    if (!isPlainObject(summary.classificationTotals)) {
+      errors.push("MISSING_CLASSIFICATION_TOTALS");
+    } else {
+      let sum = 0;
+      for (const cls of VALID_CLASSIFICATIONS) {
+        const val = summary.classificationTotals[cls];
+        if (!isNonNegInt(val)) {
+          errors.push(`INVALID_CLASSIFICATION_TOTAL(${cls})`);
+        } else {
+          sum += val;
+          if (val !== actualClassCounts[cls]) {
+            errors.push(`CLASSIFICATION_TOTAL_MISMATCH(${cls}:${val}!=${actualClassCounts[cls]})`);
+          }
+        }
+      }
+      if (sum !== expectedOrder.length) {
+        errors.push(`CLASSIFICATION_TOTAL_SUM_MISMATCH(${sum}!=${expectedOrder.length})`);
+      }
+    }
+
+    // Cross-check order-15 seed status vs order-15 migration classification
+    const m15 = migrations.find((x) => x.order === 15);
+    if (m15 && VALID_SEED_STATES.has(summary.seedStatus)) {
+      if (summary.seedStatus === "SEED_ABSENT" && (m15.classification === "APPLIED_MATCH" || m15.classification === "APPLIED_UNTRACKED")) {
+        errors.push("SEED_CLASSIFICATION_MISMATCH(SEED_ABSENT_WITH_APPLIED)");
+      }
+      if (summary.seedStatus === "SEED_COMPLETE" && (m15.classification === "NOT_APPLIED" || m15.classification === "LEDGER_ONLY")) {
+        errors.push("SEED_CLASSIFICATION_MISMATCH(SEED_COMPLETE_WITH_ABSENT)");
       }
     }
   }
@@ -270,33 +489,54 @@ export function validateEvidenceBundle({
       errors.push(`MANUAL_EVIDENCE_PROJECT_MISMATCH(${String(manualEvidence.targetProjectRef ?? "missing")})`);
     }
     const checks = isPlainObject(manualEvidence.checks) ? manualEvidence.checks : {};
+    for (const extraKey of Object.keys(checks)) {
+      if (!REQUIRED_MANUAL_CHECK_SET.has(extraKey)) {
+        errors.push(`UNEXPECTED_MANUAL_CHECK_KEY(${extraKey})`);
+      }
+    }
     for (const key of REQUIRED_MANUAL_CHECKS) {
       const entry = checks[key];
       if (!isPlainObject(entry)) {
         manualPending.push(`MANUAL_CHECK_MISSING(${key})`);
         continue;
       }
-      if (key === "googleOAuthConfigVerified" && entry.status === "NOT_APPLICABLE_DISABLED") {
+      if (entry.status === "NOT_APPLICABLE_DISABLED") {
+        if (key !== "googleOAuthConfigVerified") {
+          errors.push(`INVALID_NOT_APPLICABLE_STATUS(${key})`);
+          continue;
+        }
+        const vMs = parseIsoMs(entry.verifiedAt);
+        if (typeof entry.reason !== "string" || !entry.reason.trim()) {
+          errors.push("MISSING_OAUTH_NOT_APPLICABLE_REASON");
+          continue;
+        }
+        if (vMs === null || vMs > nowMs + FUTURE_CLOCK_SKEW_MS || nowMs - vMs > MAX_EVIDENCE_AGE_MS) {
+          errors.push("INVALID_OR_STALE_OAUTH_NOT_APPLICABLE_TIMESTAMP");
+        }
         continue;
       }
       if (entry.status === "FAILED") {
         errors.push(`MANUAL_CHECK_FAILED(${key})`);
         continue;
       }
+      if (entry.status === "UNKNOWN") {
+        manualPending.push(`MANUAL_CHECK_UNKNOWN(${key})`);
+        continue;
+      }
       if (entry.status !== "VERIFIED") {
-        manualPending.push(`MANUAL_CHECK_${String(entry.status ?? "UNKNOWN")}(${key})`);
+        errors.push(`INVALID_MANUAL_CHECK_STATUS(${key}:${String(entry.status)})`);
         continue;
       }
       const vMs = parseIsoMs(entry.verifiedAt);
       if (vMs === null || vMs > nowMs + FUTURE_CLOCK_SKEW_MS || nowMs - vMs > MAX_EVIDENCE_AGE_MS) {
-        manualPending.push(`MANUAL_CHECK_STALE_OR_INVALID_TIMESTAMP(${key})`);
+        errors.push(`MANUAL_CHECK_STALE_OR_INVALID_TIMESTAMP(${key})`);
       }
-      if (
-        key === "deployedPreviewCommitIdentityVerified" &&
-        entry.observedSha &&
-        entry.observedSha !== expectedSourceSha
-      ) {
-        errors.push(`MANUAL_DEPLOYED_SHA_MISMATCH(${entry.observedSha})`);
+      if (key === "deployedPreviewCommitIdentityVerified") {
+        if (typeof entry.observedSha !== "string" || !HEX_40_RE.test(entry.observedSha)) {
+          errors.push("MISSING_OR_INVALID_MANUAL_OBSERVED_SHA");
+        } else if (expectedSourceSha && entry.observedSha !== expectedSourceSha) {
+          errors.push(`MANUAL_DEPLOYED_SHA_MISMATCH(${entry.observedSha})`);
+        }
       }
     }
   }
@@ -317,8 +557,8 @@ function canRemediateOrder16ViaOrder23(migrationsByOrder, seedDisposition) {
   if (m16.classification !== "APPLIED_DRIFT" || m16.inLedger !== true) {
     return { eligible: false, reason: "Order 16 is not APPLIED_DRIFT with an existing ledger entry." };
   }
-  if ((m16.checksUnknown ?? 0) > 0 || (m16.unknownChecks?.length ?? 0) > 0) {
-    return { eligible: false, reason: "Order 16 has unknown privilege checks." };
+  if ((m16.checksUnknown ?? 0) > 0 || (m16.unknownChecks?.length ?? 0) > 0 || m16.checksFailed !== 2) {
+    return { eligible: false, reason: "Order 16 has unknown privilege checks or inconsistent failure count." };
   }
   const m16Failed = sortedStrings(m16.failedChecks);
   if (!arraysEqual(m16Failed, EXPECTED_ORDER_16_PRIVILEGE_DRIFT)) {
@@ -328,8 +568,8 @@ function canRemediateOrder16ViaOrder23(migrationsByOrder, seedDisposition) {
   if (m23.inLedger !== false || m23.classification !== "PARTIAL_UNTRACKED") {
     return { eligible: false, reason: "Order 23 is not in the expected pre-remediation PARTIAL_UNTRACKED state." };
   }
-  if ((m23.checksUnknown ?? 0) > 0 || (m23.unknownChecks?.length ?? 0) > 0) {
-    return { eligible: false, reason: "Order 23 has unknown privilege checks." };
+  if ((m23.checksUnknown ?? 0) > 0 || (m23.unknownChecks?.length ?? 0) > 0 || m23.checksFailed !== 2) {
+    return { eligible: false, reason: "Order 23 has unknown privilege checks or inconsistent failure count." };
   }
   const m23Failed = sortedStrings(m23.failedChecks);
   if (!arraysEqual(m23Failed, EXPECTED_ORDER_16_PRIVILEGE_DRIFT)) {
@@ -546,7 +786,7 @@ export function evaluateRolloutDisposition({
       blockers.push(`SECURITY_SUMMARY: tablesMissingRlsCount=${summary.securitySummary.tablesMissingRlsCount}`);
     }
     if ((summary.securitySummary.securityDefinerMissingSearchPathCount ?? 0) > 0) {
-      blockers.push(`SECURITY_SUMMARY: securityDefinerMissingSearchPathCount=${summary.securityDefinerMissingSearchPathCount}`);
+      blockers.push(`SECURITY_SUMMARY: securityDefinerMissingSearchPathCount=${summary.securitySummary.securityDefinerMissingSearchPathCount}`);
     }
     if ((summary.securitySummary.permissivePoliciesCount ?? 0) > 0) {
       blockers.push(`SECURITY_SUMMARY: permissivePoliciesCount=${summary.securitySummary.permissivePoliciesCount}`);

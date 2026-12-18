@@ -8,7 +8,28 @@ import {
   TARGET_PREVIEW_REF,
   validateEvidenceBundle,
 } from "../../scripts/rollout-disposition.mjs";
-import { parsePlannerCliArgs } from "../../scripts/plan-preview-rollout.mjs";
+import {
+  parsePlannerCliArgs,
+  resolveSafeRepoPath,
+  verifyRolloutProvenance,
+} from "../../scripts/plan-preview-rollout.mjs";
+
+function syncTotals(summary: ReturnType<typeof makeValidSummary>) {
+  const totals = {
+    APPLIED_MATCH: 0,
+    NOT_APPLIED: 0,
+    APPLIED_DRIFT: 0,
+    PARTIAL_UNTRACKED: 0,
+    APPLIED_UNTRACKED: 0,
+    LEDGER_ONLY: 0,
+    UNKNOWN: 0,
+  };
+  for (const m of summary.migrations) {
+    totals[m.classification as keyof typeof totals] += 1;
+  }
+  summary.classificationTotals = totals;
+  return summary;
+}
 
 const rolloutPlan = JSON.parse(
   readFileSync(path.join(process.cwd(), "docs/rollout/generated-rollout-plan.json"), "utf8")
@@ -98,7 +119,7 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
       }).sanitizedSummary
     ).toMatchObject({ overallStatus: "NO_GO", hostedExecutionAuthorized: false });
 
-    // Wrong source SHA
+    // Malformed & wrong source SHA
     expect(
       validateEvidenceBundle({
         summary: makeValidSummary({ sourceSha: "deadbeef" }),
@@ -107,7 +128,17 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
         expectedSourceSha: EXPECTED_SHA,
         nowIso: NOW_ISO,
       }).errors
-    ).toContain(`SOURCE_SHA_MISMATCH(deadbeef!=${EXPECTED_SHA})`);
+    ).toContain("INVALID_SOURCE_SHA(deadbeef)");
+    const otherSha = "a".repeat(40);
+    expect(
+      validateEvidenceBundle({
+        summary: makeValidSummary({ sourceSha: otherSha }),
+        manualEvidence: validManual,
+        rolloutPlan,
+        expectedSourceSha: EXPECTED_SHA,
+        nowIso: NOW_ISO,
+      }).errors
+    ).toContain(`SOURCE_SHA_MISMATCH(${otherSha}!=${EXPECTED_SHA})`);
 
     // Stale > 24h & future timestamp
     expect(
@@ -174,7 +205,7 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
         expectedSourceSha: EXPECTED_SHA,
         nowIso: NOW_ISO,
       }).errors
-    ).toEqual(expect.arrayContaining(["REMOTE_SCHEMA_NOT_VERIFIED", "INVALID_CONNECTION_MODE(none)"]));
+    ).toEqual(expect.arrayContaining(["REMOTE_SCHEMA_NOT_INSPECTED(NOT_VERIFIED)", "INVALID_CONNECTION_MODE(none)"]));
 
     expect(
       validateEvidenceBundle({
@@ -260,6 +291,10 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     const mixedSummary = makeValidSummary();
     mixedSummary.migrations[19].classification = "NOT_APPLIED";
     mixedSummary.migrations[19].inLedger = false;
+    mixedSummary.migrations[19].checksPassed = 0;
+    mixedSummary.migrations[19].checksFailed = 1;
+    mixedSummary.migrations[19].failedChecks = ["policy:realtime.messages:clinic_queue_private_read:missing"];
+    syncTotals(mixedSummary);
     const mixed = evaluateRolloutDisposition({
       summary: mixedSummary,
       manualEvidence: manual,
@@ -276,6 +311,7 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     const untrackedSummary = makeValidSummary();
     untrackedSummary.migrations[16].classification = "APPLIED_UNTRACKED";
     untrackedSummary.migrations[16].inLedger = false;
+    syncTotals(untrackedSummary);
     const untracked = evaluateRolloutDisposition({
       summary: untrackedSummary,
       manualEvidence: manual,
@@ -290,6 +326,12 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     for (const badClass of ["LEDGER_ONLY", "PARTIAL_UNTRACKED", "APPLIED_DRIFT"]) {
       const s = makeValidSummary();
       s.migrations[17].classification = badClass;
+      s.migrations[17].inLedger = badClass !== "PARTIAL_UNTRACKED";
+      s.migrations[17].checksFailed = 1;
+      s.migrations[17].failedChecks = [
+        badClass === "LEDGER_ONLY" ? "table:public.demo_storage_cleanup_queue:missing" : "table:public.demo_storage_cleanup_queue:rls_disabled",
+      ];
+      syncTotals(s);
       const res = evaluateRolloutDisposition({
         summary: s,
         manualEvidence: manual,
@@ -305,6 +347,8 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     unkSummary.migrations[17].classification = "UNKNOWN";
     unkSummary.migrations[17].checksPassed = 0;
     unkSummary.migrations[17].checksUnknown = 1;
+    unkSummary.migrations[17].unknownChecks = ["INSUFFICIENT_PERMISSION(pg_class)"];
+    syncTotals(unkSummary);
     const unkRes = evaluateRolloutDisposition({
       summary: unkSummary,
       manualEvidence: manual,
@@ -329,6 +373,7 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     remSummary.migrations[22].inLedger = false;
     remSummary.migrations[22].checksFailed = 2;
     remSummary.migrations[22].failedChecks = [...EXPECTED_ORDER_16_PRIVILEGE_DRIFT];
+    syncTotals(remSummary);
 
     const rem = evaluateRolloutDisposition({
       summary: remSummary,
@@ -355,6 +400,7 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
       checksFailed: 3,
     };
     extraDrift.migrations[22] = { ...remSummary.migrations[22] };
+    syncTotals(extraDrift);
     expect(
       evaluateRolloutDisposition({
         summary: extraDrift,
@@ -368,6 +414,9 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     // Unrelated migration drift blocks remediation
     const unrelatedDrift = structuredClone(remSummary);
     unrelatedDrift.migrations[10].classification = "APPLIED_DRIFT";
+    unrelatedDrift.migrations[10].checksFailed = 1;
+    unrelatedDrift.migrations[10].failedChecks = ["table:public.safety_alerts:rls_disabled"];
+    syncTotals(unrelatedDrift);
     expect(
       evaluateRolloutDisposition({
         summary: unrelatedDrift,
@@ -399,6 +448,7 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     const absentSeed = makeValidSummary({ seedStatus: "SEED_ABSENT" });
     absentSeed.migrations[14].classification = "NOT_APPLIED";
     absentSeed.migrations[14].inLedger = false;
+    syncTotals(absentSeed);
     const rAbsent = evaluateRolloutDisposition({
       summary: absentSeed,
       manualEvidence: manual,
@@ -413,6 +463,7 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     const completeUntracked = makeValidSummary({ seedStatus: "SEED_COMPLETE" });
     completeUntracked.migrations[14].classification = "APPLIED_UNTRACKED";
     completeUntracked.migrations[14].inLedger = false;
+    syncTotals(completeUntracked);
     const rUntracked = evaluateRolloutDisposition({
       summary: completeUntracked,
       manualEvidence: manual,
@@ -442,9 +493,13 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     const summaryB = JSON.parse(
       JSON.stringify({
         goNoGoStatus: summaryA.goNoGoStatus,
-        migrations: [...summaryA.migrations].reverse(),
+        unresolvedChecks: summaryA.unresolvedChecks,
         httpBuildCheck: summaryA.httpBuildCheck,
         seedStatus: summaryA.seedStatus,
+        storageMetadata: summaryA.storageMetadata,
+        securitySummary: summaryA.securitySummary,
+        migrations: [...summaryA.migrations].reverse(),
+        classificationTotals: summaryA.classificationTotals,
         inspectedAt: summaryA.inspectedAt,
         remoteSchemaState: summaryA.remoteSchemaState,
         connectionMode: summaryA.connectionMode,
@@ -493,5 +548,80 @@ describe("M8.5A deterministic rollout planner & evidence gate", () => {
     const postflightSql = readFileSync(path.join(process.cwd(), "scripts/optional-rollout-postflight.sql"), "utf8");
     expect(postflightSql).toContain("create_consultation_atomic");
     expect(postflightSql).toContain("aclexplode");
+  });
+
+  it("enforces M8.5A.1 evidence consistency, security summary, manual SHA/OAuth rules, and provenance guards", () => {
+    const manual = makeValidManualEvidence();
+
+    // Contradictory APPLIED_MATCH with failed checks or inLedger: false
+    const badMatch = makeValidSummary();
+    badMatch.migrations[0].inLedger = false;
+    expect(
+      validateEvidenceBundle({ summary: badMatch, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toContain("CONTRADICTORY_APPLIED_MATCH_LEDGER(order=1)");
+
+    const badMatchChecks = makeValidSummary();
+    badMatchChecks.migrations[0].failedChecks = ["table:public.users:missing"];
+    badMatchChecks.migrations[0].checksFailed = 1;
+    expect(
+      validateEvidenceBundle({ summary: badMatchChecks, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toContain("CONTRADICTORY_APPLIED_MATCH_CHECKS(order=1)");
+
+    // NOT_APPLIED with inLedger: true, APPLIED_UNTRACKED with inLedger: true, count/array mismatch, duplicate check IDs
+    const badNotApplied = makeValidSummary();
+    badNotApplied.migrations[1].classification = "NOT_APPLIED";
+    badNotApplied.migrations[1].inLedger = true;
+    syncTotals(badNotApplied);
+    expect(
+      validateEvidenceBundle({ summary: badNotApplied, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toContain("CONTRADICTORY_NOT_APPLIED_LEDGER(order=2)");
+
+    const dupChecks = makeValidSummary();
+    dupChecks.migrations[2].classification = "APPLIED_DRIFT";
+    dupChecks.migrations[2].checksFailed = 2;
+    dupChecks.migrations[2].failedChecks = ["fn:a:missing", "fn:a:missing"];
+    syncTotals(dupChecks);
+    expect(
+      validateEvidenceBundle({ summary: dupChecks, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toContain("DUPLICATE_FAILED_CHECKS_ENTRY(order=3:fn:a:missing)");
+
+    // Contradictory classificationTotals, missing securitySummary, non-empty unresolvedChecks, non-GO status
+    const badTotals = makeValidSummary();
+    badTotals.classificationTotals.APPLIED_MATCH = 22;
+    expect(
+      validateEvidenceBundle({ summary: badTotals, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toEqual(expect.arrayContaining(["CLASSIFICATION_TOTAL_MISMATCH(APPLIED_MATCH:22!=23)", "CLASSIFICATION_TOTAL_SUM_MISMATCH(22!=23)"]));
+
+    const missingSec = makeValidSummary({ securitySummary: null, unresolvedChecks: ["Pending check"], goNoGoStatus: "NO_GO" });
+    expect(
+      validateEvidenceBundle({ summary: missingSec, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toEqual(expect.arrayContaining(["MISSING_SECURITY_SUMMARY", "NON_EMPTY_OR_MISSING_UNRESOLVED_CHECKS", "RECONCILIATION_NOT_READY(NO_GO)"]));
+
+    // Seed state/classification mismatch
+    const badSeedCombo = makeValidSummary({ seedStatus: "SEED_ABSENT" });
+    expect(
+      validateEvidenceBundle({ summary: badSeedCombo, manualEvidence: manual, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toContain("SEED_CLASSIFICATION_MISMATCH(SEED_ABSENT_WITH_APPLIED)");
+
+    // Manual dashboard rules: missing observedSha, mismatched observedSha, invalid NOT_APPLICABLE_DISABLED, missing OAuth reason
+    const noObservedSha = makeValidManualEvidence();
+    noObservedSha.checks.deployedPreviewCommitIdentityVerified = { status: "VERIFIED", verifiedAt: NOW_ISO } as never;
+    expect(
+      validateEvidenceBundle({ summary: makeValidSummary(), manualEvidence: noObservedSha, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toContain("MISSING_OR_INVALID_MANUAL_OBSERVED_SHA");
+
+    const badOAuth = makeValidManualEvidence();
+    badOAuth.checks.vercelPreviewEnvVarsVerified = { status: "NOT_APPLICABLE_DISABLED", verifiedAt: NOW_ISO } as never;
+    badOAuth.checks.googleOAuthConfigVerified = { status: "NOT_APPLICABLE_DISABLED", verifiedAt: NOW_ISO } as never;
+    expect(
+      validateEvidenceBundle({ summary: makeValidSummary(), manualEvidence: badOAuth, rolloutPlan, expectedSourceSha: EXPECTED_SHA, nowIso: NOW_ISO }).errors
+    ).toEqual(expect.arrayContaining(["INVALID_NOT_APPLICABLE_STATUS(vercelPreviewEnvVarsVerified)", "MISSING_OAUTH_NOT_APPLICABLE_REASON"]));
+
+    // Provenance guards: reject --source-sha override, reject path outside repository, verify authoritative plan
+    expect(() => parsePlannerCliArgs(["--source-sha=deadbeef"])).toThrow(/FORBIDDEN_SOURCE_SHA_OVERRIDE/);
+    expect(() => resolveSafeRepoPath(process.cwd(), "../outside.json")).toThrow(/PATH_OUTSIDE_REPOSITORY/);
+    const prov = verifyRolloutProvenance(process.cwd());
+    expect(prov.headSha).toMatch(/^[a-f0-9]{40}$/);
+    expect(prov.rolloutPlan.forwardMigrationCount).toBe(23);
   });
 });
